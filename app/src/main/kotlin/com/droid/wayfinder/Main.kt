@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -66,6 +67,8 @@ val LocalWindowCloser = staticCompositionLocalOf<() -> Unit> { {} }
 
 /** Starts a native drag of local files out of the current window. */
 val LocalFileDragOut = staticCompositionLocalOf<(List<String>) -> Unit> { {} }
+
+private val WINDOW_SIZE = DpSize(1360.dp, 1000.dp)
 
 private data class WindowSpec(val id: Int, val options: LaunchOptions)
 
@@ -115,10 +118,14 @@ private fun WayfinderWindow(options: LaunchOptions, systemDark: Boolean, openWin
         delay(1_500)
         visible = true
     }
+    // Hyprland sizes the window itself. Whatever size is asked for first shows black until Compose draws,
+    // so ask for almost nothing there: the rest of the window already has the theme colour.
+    val tiling = System.getenv("HYPRLAND_INSTANCE_SIGNATURE") != null
+    val windowState = rememberWindowState(size = if (tiling) DpSize(1.dp, 1.dp) else WINDOW_SIZE)
     Window(
         onCloseRequest = onClose,
         visible = visible,
-        state = rememberWindowState(width = 1360.dp, height = 1000.dp),
+        state = windowState,
         title = "Wayfinder",
         // onKeyEvent (not onPreviewKeyEvent): runs only when nothing inside the window used the key (D17).
         onKeyEvent = { e -> e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch() },
@@ -138,6 +145,8 @@ private fun WayfinderWindow(options: LaunchOptions, systemDark: Boolean, openWin
             Trace.mark("first frame after listing")
             delay(1_000)
             vm.startBackgroundWork()
+            // A window rule that floats Wayfinder leaves it at the size first asked for.
+            if (window.width < 200 || window.height < 200) windowState.size = WINDOW_SIZE
             delay(2_000)
             Trace.thumbnailsSettled()
         }

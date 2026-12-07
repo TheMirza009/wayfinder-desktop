@@ -298,6 +298,7 @@ M1, M6 and M7 are from `packaging/bench.sh` on `~/Downloads` (medians of 5, thro
 **Implementation notes**
 - P2.8: the slow part of the constructor was building the SMB client (BouncyCastle) and the HTTP clients (trusted certificates). They are now built on first use; view-model setup went from about 300 ms to 10 ms.
 - P2.1: the Network section has no expand control, so a scan starts on opening a network location or pressing Rescan.
+- P1.2: colouring the AWT components had no effect, and the light-grey strip remained. The native window takes Swing's `control` colour at creation, so that default is now set to the theme colour first. Verified by frame captures on Hyprland (dark theme). The black rectangle that remained was the size first asked for, so on Hyprland the window now asks for 1×1 and the tiling sets the real size. Captures in light and dark theme show one colour until the UI appears.
 - P3.1: uses the two-step form (`AOTMode=record`, then `create`) through the installed launcher. A damaged or missing cache prints JVM warnings and the app still starts. The cache is about 90 MB.
 - P3.3: the runtime is 114 MB, not the estimated 60 MB.
 - P4.2: an explicit memory cache key does the job of the planned `Keyer`.
