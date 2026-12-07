@@ -4,15 +4,31 @@
 package com.droid.wayfinder.ui
 
 import com.droid.wayfinder.data.Marks
+import com.droid.wayfinder.data.NetworkDiscovery
 import com.droid.wayfinder.data.Settings
 import com.droid.wayfinder.data.SidebarModule
 import com.droid.wayfinder.data.SidebarVisibility
 import com.droid.wayfinder.data.TagIndex
 import com.droid.wayfinder.data.ThemeMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
+
+/** One network scan and host list for all windows; scanning stops when the last window closes. */
+internal object SharedDiscovery {
+    private val instance = NetworkDiscovery(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    private var windows = 0
+
+    @Synchronized
+    fun acquire(): NetworkDiscovery { windows++; return instance }
+
+    @Synchronized
+    fun release() { if (--windows == 0) instance.stop() }
+}
 
 /**
  * Process-wide preferences shared by every window: stars/color tags, theme, and sidebar module visibility.

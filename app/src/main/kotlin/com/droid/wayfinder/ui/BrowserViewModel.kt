@@ -26,7 +26,7 @@ import com.droid.wayfinder.data.IndexedDirectory
 import com.droid.wayfinder.data.FsPath
 import com.droid.wayfinder.data.GvfsNames
 import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.NetworkDiscovery
+import com.droid.wayfinder.data.StartupListing
 import com.droid.wayfinder.data.DropboxAccount
 import com.droid.wayfinder.data.DropboxAccountStore
 import com.droid.wayfinder.data.DropboxAuthManager
@@ -109,6 +109,8 @@ data class LaunchOptions(
     val startPath: String? = null,
     /** True for windows opened with Ctrl+N: they do not save their tabs. */
     val secondaryWindow: Boolean = false,
+    /** The window calls [BrowserViewModel.startBackgroundWork] itself, after its first frame. */
+    val deferBackgroundWork: Boolean = false,
 )
 
 /** State holder for one window. */
@@ -122,6 +124,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         internal const val REMOTE_THUMB_MAX_IMAGE_BYTES = 40L * 1024 * 1024
         internal const val REMOTE_THUMB_VIDEO_PREFIX_BYTES = 16L * 1024 * 1024
         internal const val EPHEMERAL_TOAST_DURATION_MS = 1_500L
+        private val indexDispatcher = Dispatchers.IO.limitedParallelism(1)
         private val ADDRESS_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
     }
 
@@ -140,7 +143,9 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     internal val dropbox = DropboxRestFileSystem(AppDirs.cache, dropboxStore, dropboxAuth)
     private val primary: String = AppDirs.home.path
     private val trash = TrashManager()
-    private val discovery = NetworkDiscovery(viewModelScope)
+    private val discovery = SharedDiscovery.acquire()
+    internal val scanProgress: StateFlow<Float> = discovery.progress
+    private var backgroundWorkStarted = false
     private val repo = FileRepository(
         LocalFileSystem(), smb, trash, networkRoot = { networkEntries() },
         byScheme = mapOf(
@@ -203,8 +208,6 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     init {
         com.droid.wayfinder.data.CacheJanitor.registerSession(vmSessionId)
         SharedUi.init()
-        // Downloaded network files / extracted archive entries may be sensitive: don't keep them around forever.
-        viewModelScope.launch(Dispatchers.IO) { cleanCaches() }
         val roots = loadRoots()
         val pins = settings.pins ?: defaultPins()
 
@@ -262,12 +265,12 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             sidebarVisibility = initialVisibility,
         )
         refreshMounts()
-        refreshDirectoryIndex()
         if (!secondaryWindow && start != null) persist()
         tabs.forEachIndexed { i, t -> load(t.id, select = startFile?.second?.takeIf { i == initialActiveIdx }) }
         revealInTree(_state.value.active.path)
         roots.firstOrNull()?.let { ensureChildren(it.path) }
-        if (initialVisibility.networkAndCloud) discovery.start()
+        // Scanning the network is on demand: only when a network location is shown.
+        _state.value.active.path.let { if (it == FsPath.SMB_ROOT || FsPath.isSmb(it)) discovery.start() }
         viewModelScope.launch {
             discovery.hosts.collect { _state.update { s -> s.copy(network = networkEntries()) } }
         }
@@ -288,6 +291,16 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         viewModelScope.launch { SharedUi.theme.collect { t -> _state.update { it.copy(theme = t) } } }
         viewModelScope.launch { SharedUi.sidebarVisibility.collect { vis -> onSidebarVisibilityUpdated(vis) } }
         watchShownFolders()
+        if (!launch.deferBackgroundWork) startBackgroundWork()
+    }
+
+    /** Work that nothing on the first frame depends on: cache cleanup, the folder index and the drive watcher. */
+    fun startBackgroundWork() {
+        if (backgroundWorkStarted) return
+        backgroundWorkStarted = true
+        // Downloaded network files / extracted archive entries may be sensitive: don't keep them around forever.
+        viewModelScope.launch(Dispatchers.IO) { cleanCaches() }
+        refreshDirectoryIndex()
         watchDriveFolders()
     }
 
@@ -375,7 +388,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     override fun onCleared() {
         folderWatcher.close()
         driveWatcher.close()
-        discovery.stop()
+        SharedDiscovery.release()
         zipVerifyJob?.cancel()
         zipVerifyJob = null
         pendingZipAction = null
@@ -399,11 +412,11 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
 
     /** Sidebar roots: Home, the whole file system, removable drives, and GVfs mounts (SMB, MTP phones, …). */
     private fun loadRoots(): List<RootVolume> = buildList {
-        add(RootVolume(primary, "Home", removable = false, subtitle = freeSpaceLabel(primary)))
-        add(RootVolume("/", "File System", removable = false, subtitle = freeSpaceLabel("/")))
+        add(RootVolume(primary, "Home", removable = false))
+        add(RootVolume("/", "File System", removable = false))
         val user = System.getProperty("user.name")
         File("/run/media/$user").listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }?.forEach {
-            add(RootVolume(it.path, it.name, removable = true, subtitle = freeSpaceLabel(it.path)))
+            add(RootVolume(it.path, it.name, removable = true))
         }
         System.getenv("XDG_RUNTIME_DIR")?.let { File(it, "gvfs") }?.listFiles()?.filter { it.isDirectory }
             ?.sortedBy { it.name }?.forEach { add(RootVolume(it.path, GvfsNames.label(it.name), removable = true)) }
@@ -411,6 +424,17 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
 
     private fun freeSpaceLabel(path: String): String? =
         FileInfo.space(path)?.let { "${it.free / (1024L * 1024 * 1024)} GB free" }
+
+    /** Reads free space off the UI thread: a hung mount must not freeze the window. GVfs mounts have none. */
+    private fun refreshFreeSpace(roots: List<RootVolume>) {
+        val gvfs = System.getenv("XDG_RUNTIME_DIR")?.let { "$it/gvfs/" }
+        roots.filter { gvfs == null || !it.path.startsWith(gvfs) }.forEach { root ->
+            viewModelScope.launch {
+                val label = withContext(Dispatchers.IO) { freeSpaceLabel(root.path) }
+                _state.update { s -> s.copy(roots = s.roots.map { if (it.path == root.path) it.copy(subtitle = label) else it }) }
+            }
+        }
+    }
 
     private fun defaultPins(): List<String> =
         listOf("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos")
@@ -434,7 +458,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         val persistedPins = settings.pins
         val updatedRoots = loadRoots() // drives and mounts can appear at any time
         _state.update { it.copy(
-            roots = updatedRoots,
+            // Keep the free space already shown until the new value arrives.
+            roots = updatedRoots.map { root -> root.copy(subtitle = it.roots.firstOrNull { old -> old.path == root.path }?.subtitle) },
             pins = persistedPins ?: it.pins,
             savedServers = saved,
             mounts = currentMounts,
@@ -444,6 +469,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             dropboxAccounts = dropboxStore.accounts(),
             dropboxDefaultAppKey = dropboxStore.defaultAppKey,
         ) }
+        refreshFreeSpace(updatedRoots)
     }
 
     /** The Network root listing: mounts first, then servers seen this session or found on the LAN. */
@@ -520,7 +546,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         updateTab(id) { it.copy(loading = true, error = null) }
         loadJobs[id] = viewModelScope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { listAny(path) }
+                val list = StartupListing.take(path) ?: withContext(Dispatchers.IO) { listAny(path) }
                 if (recordRecent && _state.value.tabById(id)?.path == path) {
                     noteRecent(path)
                 }
@@ -1619,11 +1645,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         if (prev != vis) {
             _state.update { it.copy(sidebarVisibility = vis) }
         }
-        if (!vis.networkAndCloud) {
-            discovery.stop()
-        } else if (!discovery.isStarted) {
-            discovery.start()
-        }
+        if (!vis.networkAndCloud) discovery.stop()
     }
 
     fun setSidebarModuleVisible(module: SidebarModule, visible: Boolean, withUndoToast: Boolean = false) {
@@ -3037,7 +3059,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         val pinCandidates = snapshotState.pins
         directoryIndexJob = viewModelScope.launch {
             try {
-                val (pinnedDirs, scanned) = withContext(Dispatchers.IO) {
+                // One thread: the walk must not compete with folder loads and thumbnails.
+                val (pinnedDirs, scanned) = withContext(indexDispatcher) {
                     val ioCtx = kotlin.coroutines.coroutineContext
                     val overrideFs = FileRepository.localTestOverride
                     val rootPathsNow = allKnownRootPaths()

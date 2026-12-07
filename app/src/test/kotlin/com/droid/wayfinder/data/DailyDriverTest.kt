@@ -39,6 +39,12 @@ class DailyDriverTest {
         assertEquals(emptyList<String>(), FileUris.parse("# comment\nhttps://example.com/a"))
     }
 
+    @Test fun startArgumentsBecomeAbsolutePaths() {
+        assertEquals(File("").absolutePath, FileUris.startPath("."))
+        assertEquals("/tmp/a b", FileUris.startPath("file:///tmp/a%20b"))
+        assertEquals("smb://host/share", FileUris.startPath("smb://host/share"))
+    }
+
     @Test fun xbelKeepsLocalBookmarks() {
         val xml = """<?xml version="1.0" encoding="UTF-8"?>
             <xbel version="1.0">

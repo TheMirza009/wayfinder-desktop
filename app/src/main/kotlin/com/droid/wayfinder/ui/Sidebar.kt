@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -372,8 +373,10 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     text = stringResource(R.string.network_and_cloud_section),
                     onSecondary = { menu.show(it, sidebarSectionMenu(vm, com.droid.wayfinder.data.SidebarModule.NetworkAndCloud)) },
                     trailing = {
-                        if (s.scanning) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        else HeaderAction(Icons.Outlined.Refresh, stringResource(R.string.action_rescan_network)) { vm.navigate(FsPath.SMB_ROOT); vm.refresh() }
+                        if (s.scanning) {
+                            val progress by vm.scanProgress.collectAsState()
+                            CircularProgressIndicator({ progress }, Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else HeaderAction(Icons.Outlined.Refresh, stringResource(R.string.action_rescan_network)) { vm.navigate(FsPath.SMB_ROOT); vm.refresh() }
                     },
                 )
             }
@@ -669,7 +672,7 @@ private fun SidebarItem(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (loading) {
-                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                        DelayedLoadingIndicator(Modifier.size(18.dp))
                     } else {
                         Icon(
                             if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null,
@@ -680,7 +683,7 @@ private fun SidebarItem(
             }
         } else {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                if (loading) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                if (loading) DelayedLoadingIndicator(Modifier.size(18.dp))
             }
         }
         if (iconComposable != null) {

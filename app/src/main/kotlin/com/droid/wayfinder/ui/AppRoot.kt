@@ -3,6 +3,7 @@
 
 package com.droid.wayfinder.ui
 
+import com.droid.wayfinder.LocalFileDragOut
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
@@ -16,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -232,7 +232,7 @@ internal class TransientSnackbarController(
 private fun Modifier.reclaimFocus(vm: BrowserViewModel, fm: FocusManager, focusCoord: FocusCoordinator, root: FocusRequester): Modifier =
     pointerInput(Unit) {
         awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            awaitAnyDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (vm.state.value.textFocus) {
                 fm.clearFocus()
                 if (!focusCoord.focusFileList()) runCatching { root.requestFocus() }
@@ -262,6 +262,7 @@ fun AppRoot(vm: BrowserViewModel) {
     val cs = MaterialTheme.colorScheme
     val openWindow = LocalWindowOpener.current
     val closeWindow = LocalWindowCloser.current
+    val dragOut = LocalFileDragOut.current
     val menu = remember { MenuController() }
     val drag = remember { DragController() }
     val windowDragId = remember(drag) { System.identityHashCode(drag) }
@@ -328,6 +329,12 @@ fun AppRoot(vm: BrowserViewModel) {
 
     SideEffect {
         drag.onDrop = { t, p, copy -> vm.dropOn(t, p, copy) }
+        drag.onLeaveWindow = { paths ->
+            // Archive entries and network files have no local file another app could read.
+            val local = paths.all { FsPath.isLocalFile(it) }
+            if (local) dragOut(paths)
+            local
+        }
     }
     LaunchedEffect(anyChildFocused, s.dialog == null, s.addressEditing, s.paletteOpen, s.active.path, s.active.loading) {
         if (!anyChildFocused && s.dialog == null && !s.addressEditing && !s.paletteOpen && !s.active.loading) {

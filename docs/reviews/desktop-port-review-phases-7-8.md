@@ -2,7 +2,7 @@
 
 ## Context
 
-Compose Desktop (JVM) port of Wayfinder for Linux, branch `desktop-port`. Compare the uncommitted working tree with `HEAD` (`db74e2c`), including untracked files. Spec: `MASTER PLAN.md`, Phases 7 and 8. Rules: `AGENTS.md`, `CONTRIBUTING.md`, `docs/workflows/`. Use read-only git. Earlier phases: `docs/desktop-port-review-phases-1-6.md` (its risk R8 is now resolved).
+Compose Desktop (JVM) port of Wayfinder for Linux, branch `desktop-port`. Review `git diff db74e2c bf7227c`. Spec: `MASTER PLAN.md`, Phases 7 and 8. Rules: `AGENTS.md`, `CONTRIBUTING.md`, `docs/workflows/`. Use read-only git. Earlier phases: `docs/reviews/desktop-port-review-phases-1-6.md` (its risk R8 is now resolved).
 
 ## State
 
@@ -30,9 +30,16 @@ Paths are relative to `app/src/main/kotlin/com/droid/wayfinder/`.
 
 ## Gaps and deviations
 
-- Dragging files out to other apps or between windows is not implemented.
-- Animated GIF/WebP show the first frame only.
-- Playback keyboard hooks (`QuickLookMediaActions`) no longer have a caller.
+- Playback seek/mute hooks in `QuickLookMediaActions` have no caller (play/pause is used by animations).
 - Files copied in another app take priority over the in-app clipboard (the plan said the opposite order).
 - The eject-failure and "no application registered" messages are hardcoded English.
 - No tests for the clipboard bridge, drop handling, Quick Look or PDF rendering.
+
+## Follow-up after `bf7227c` (uncommitted)
+
+| Feature | Files | Review focus |
+|---|---|---|
+| Drag files out (copy only) | `platform/FileDragOut` (new), `platform/FileClipboard`, `ui/{Gestures,AppRoot}`, `Main.kt` | Hand-off when the pointer leaves the window; pointer state after the native drag; untested by hand |
+| Animated GIF/WebP | `ui/{QuickLookMedia,QuickLook}`, `ui/AnimatedImageTest` | Per-frame allocation; decode cost for long animations; `Codec` is left to the garbage collector |
+
+Dragging out and back in, or between two windows, copies rather than moves.

@@ -3,6 +3,8 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -563,4 +565,16 @@ fun LazyGridScrollbar(state: LazyGridState, modifier: Modifier = Modifier) {
 @Composable
 fun ColumnScrollbar(state: ScrollState, modifier: Modifier = Modifier) {
     VerticalScrollbar(state = state, modifier = modifier, tag = "scroll")
+}
+
+/** M3 Expressive loading indicator for waits of unknown length; short waits show nothing. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun DelayedLoadingIndicator(modifier: Modifier = Modifier) {
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(300)
+        show = true
+    }
+    if (show) LoadingIndicator(modifier) else Box(modifier)
 }

@@ -27,6 +27,9 @@ object FileClipboard {
         }
     }
 
+    /** The same formats, for files dragged out of the window. */
+    fun transferable(paths: List<String>): Transferable = FileTransferable(paths, cut = false)
+
     /** Files on the clipboard that still exist, or null. */
     fun read(): Files? = runCatching {
         val content = Toolkit.getDefaultToolkit().systemClipboard.getContents(null) ?: return null

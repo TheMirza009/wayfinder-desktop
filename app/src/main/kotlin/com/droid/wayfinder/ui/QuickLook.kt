@@ -3,6 +3,7 @@
 
 package com.droid.wayfinder.ui
 
+import com.droid.wayfinder.data.MediaPreviewSupport
 import com.droid.wayfinder.platform.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -284,7 +285,9 @@ private fun Body(vm: BrowserViewModel, e: FileEntry) {
         LocalPreviewSafety.Safe -> {
             val ext = e.extension.lowercase()
             when {
-                e.kind == FileKind.Image -> ImagePreview(e)
+                e.kind == FileKind.Image ->
+                    if (MediaPreviewSupport.isAnimatedImageExtension(e.extension)) AnimatedImagePreview(e, File(e.path))
+                    else ImagePreview(e)
                 e.kind == FileKind.Video -> MediaFilePreview(vm, e)
                 e.kind == FileKind.Pdf -> PdfPreview(e)
                 e.kind == FileKind.Audio -> MediaFilePreview(vm, e)
@@ -458,6 +461,13 @@ internal fun rememberQuickLookBodyLastRequester(): FocusRequester {
 /** Images and videos on network/cloud storage (SMB, NAS, WebDAV, FTP, cloud), fetched into the thumbnail cache. */
 @Composable
 private fun RemoteMediaPreview(vm: BrowserViewModel, e: FileEntry) {
+    if (e.kind == FileKind.Image && MediaPreviewSupport.isAnimatedImageExtension(e.extension)) {
+        val cached = rememberThumbnailFile(vm, e)
+        if (cached != null) {
+            AnimatedImagePreview(e, cached)
+            return
+        }
+    }
     Box(contentAlignment = Alignment.Center) {
         EntryThumbnail(
             vm, e,

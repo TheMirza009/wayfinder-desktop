@@ -2480,11 +2480,11 @@ Update this section at the end of every phase: tick boxes, fill dates and notes.
 | 4 BrowserViewModel | ✅ | yes | 2026-12-07 | | UiEvent.Finish kept |
 | 5 UI port | ✅ | yes | 2026-12-07 | |  |
 | 6 App shell (M1) | ✅ | yes | 2026-12-07 | db74e2c | User: "seemed to be working fine" (items not reported one by one) |
-| 7 Daily driver | 🔄 | build only | 2026-12-07 | | Drag-out not done; manual checks pending |
+| 7 Daily driver | 🔄 | build only | 2026-12-07 | | Drag-out added after bf7227c; manual checks pending |
 | 8 Quick Look | 🔄 | build only | 2026-12-07 | | Manual checks pending |
 | 9 Network shares | ⬜ | | | | |
 | 10 Cloud accounts | ⬜ | | | | |
-| 11 Packaging | ⬜ | | | | |
+| 11 Packaging | 🔄 | | 2026-12-07 | | 11.1-11.2 done early at the user's request |
 | 12 Cleanup | ⬜ | | | | |
 
 Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why in Notes)
@@ -2589,7 +2589,7 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 - [x] 7.1 Folder watcher
 - [x] 7.2 Open with
 - [x] 7.3 File clipboard
-- [ ] 7.4 Drag and drop
+- [x] 7.4 Drag and drop
 - [x] 7.5 Recents (xbel)
 - [x] 7.6 Drive hot-plug and eject
 - [x] 7.7 Video thumbnails
@@ -2617,8 +2617,8 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 - [ ] Gate
 
 **Phase 11**
-- [ ] 11.1 Distributable
-- [ ] 11.2 install.sh, launcher, desktop entry, icon
+- [x] 11.1 Distributable
+- [x] 11.2 install.sh, launcher, desktop entry, icon
 - [ ] 11.3 Default handler command given to user
 - [ ] 11.4 Startup measured
 - [ ] 11.5 Scrolling measured
@@ -2652,3 +2652,9 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 | 2026-12-07 | 8.2 | Coil on desktop shows only the first frame of GIF/WebP | Static for now; ask user |
 | 2026-12-07 | 8.4 | Playback keyboard hooks in FocusCoordinator/AppRoot now have no caller | Left in place until the player question is settled |
 | 2026-12-07 | F.5 | Tests now run with java.awt.headless=true so they never touch the real clipboard | Done (agent) |
+| 2026-12-07 | 7.4 | Drag-out | Bridged to Java native drag once the pointer leaves the window; copy only, so dragging out and back, or between windows, copies (user chose this route) |
+| 2026-12-07 | 8.2 | Animated GIF/WebP | Decoded with Skia, which Compose already ships (user) |
+| 2026-12-07 | 11.1 | The app image bundles the JDK 27 runtime that Gradle runs on (code still targets 25) | Left as is; revisit in 11 |
+| 2026-12-07 | 5 | Right and middle click did nothing: desktop `awaitFirstDown` reports the left button only | Fixed with `awaitAnyDown` (agent), reported by user |
+| 2026-12-07 | 6.4 | Few animations | Never there: the Android code had the same 5 animation calls; none lost in the port (agent) |
+| 2026-12-07 | 11.4–11.5 | Slow start, grey frames, late thumbnails, idle repaints (user recording) | Plan in `docs/performance-plan.md`; user approved D1–D4 (network scan on demand, shared thumbnail cache, trimmed runtime, row restructuring). Goal: beat Dolphin; the user alone decides the default file manager |

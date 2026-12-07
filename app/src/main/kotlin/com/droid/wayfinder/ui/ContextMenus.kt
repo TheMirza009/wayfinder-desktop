@@ -8,7 +8,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -242,12 +241,12 @@ private fun ContextMenuItemRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 44.dp)
             .background(rowBg)
             .then(if (keyboardRing) Modifier.border(1.5.dp, cs.primary, RoundedCornerShape(6.dp)) else Modifier)
             .then(focusMod)
             .then(clickMod)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -257,7 +256,7 @@ private fun ContextMenuItemRow(
         Text(
             text = entry.label,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = labelColor,
             maxLines = 1,
             softWrap = false,
@@ -319,7 +318,7 @@ fun MenuHost(menu: MenuController) {
     ) {
         val marginPx = with(density) { 8.dp.roundToPx() }
         val gapPx = with(density) { 2.dp.roundToPx() }
-        val menuShape = RoundedCornerShape(8.dp)
+        val menuShape = RoundedCornerShape(16.dp)
 
         LaunchedEffect(at, menu.items) {
             val firstIdx = enabledMenuIndices(menu.items).firstOrNull()
@@ -466,7 +465,7 @@ fun MenuHost(menu: MenuController) {
                         .fillMaxSize()
                         .pointerInput(menu) {
                             awaitEachGesture {
-                                val down = awaitFirstDown()
+                                val down = awaitAnyDown()
                                 down.consume()
                                 waitForUpOrCancellation()?.consume()
                                 if (!menu.openingGestureActive) menu.dismiss()
@@ -484,13 +483,13 @@ fun MenuHost(menu: MenuController) {
                     Column(
                         Modifier
                             .width(IntrinsicSize.Max)
-                            .widthIn(min = 204.dp, max = 360.dp)
+                            .widthIn(min = 264.dp, max = 360.dp)
                             .verticalScroll(parentScroll)
                             .padding(vertical = 8.dp),
                     ) {
                         menu.items.forEachIndexed { idx, e ->
                             when (e) {
-                                MenuEntry.Divider -> HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                                MenuEntry.Divider -> HorizontalDivider(Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
                                 is MenuEntry.Item -> {
                                     val isSubOpen = activeSubmenuIndex == idx
                                     val req = if (e.enabled) parentRequesters.getOrPut(idx) { FocusRequester() } else null
@@ -578,13 +577,13 @@ fun MenuHost(menu: MenuController) {
                         Column(
                             Modifier
                                 .width(IntrinsicSize.Max)
-                                .widthIn(min = 196.dp, max = 340.dp)
+                                .widthIn(min = 224.dp, max = 340.dp)
                                 .verticalScroll(subScroll)
                                 .padding(vertical = 8.dp),
                         ) {
                             activeSubmenuItems.forEachIndexed { subIdx, subEntry ->
                                 when (subEntry) {
-                                    MenuEntry.Divider -> HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                                    MenuEntry.Divider -> HorizontalDivider(Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
                                     is MenuEntry.Item -> {
                                         val subReq = if (subEntry.enabled) subRequesters.getOrPut(subIdx) { FocusRequester() } else null
                                         ContextMenuItemRow(

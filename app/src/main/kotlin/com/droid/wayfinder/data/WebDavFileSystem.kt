@@ -27,14 +27,17 @@ import java.util.concurrent.TimeUnit
  */
 class WebDavFileSystem(private val creds: CredentialProvider) : RemoteFileSystem {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        // Redirects are validated manually in exec() so cross-origin redirects are never followed.
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
+    // Built on first use, like every HTTP client here: loading the trusted certificates is slow.
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            // Redirects are validated manually in exec() so cross-origin redirects are never followed.
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     private val xmlType = "application/xml; charset=utf-8".toMediaType()
 

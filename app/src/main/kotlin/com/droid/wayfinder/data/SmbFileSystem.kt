@@ -41,19 +41,24 @@ class SmbAuthException(host: String, cause: Throwable? = null) : RemoteAuthExcep
  */
 class SmbFileSystem(
     private val creds: CredentialProvider,
-    private val client: SMBClient = SMBClient(
-        SmbConfig.builder()
-            .withTimeout(20, TimeUnit.SECONDS)
-            // Keep smbj's default soTimeout = 0 so DirectTcpTransport's background reader thread does not drop idle mounts after 60s.
-            .withMultiProtocolNegotiate(true)
-            // Kerberos/SPNEGO depend on JDK classes missing on Android; NTLM is what home/office shares use.
-            .withAuthenticators(listOf<Factory.Named<Authenticator>>(NtlmAuthenticator.Factory()))
-            .build(),
-    ),
+    client: SMBClient? = null,
     private val serverServiceFactory: (Session) -> ServerService = { s ->
         ServerService(SMBTransportFactories.SRVSVC.getTransport(s))
     },
 ) : RemoteFileSystem {
+
+    // Built on first use: it loads BouncyCastle, which would slow every launch.
+    private val smbClient: SMBClient by lazy {
+        client ?: SMBClient(
+            SmbConfig.builder()
+                .withTimeout(20, TimeUnit.SECONDS)
+                // Keep smbj's default soTimeout = 0 so DirectTcpTransport's background reader thread does not drop idle mounts after 60s.
+                .withMultiProtocolNegotiate(true)
+                // Kerberos/SPNEGO depend on JDK classes missing on Android; NTLM is what home/office shares use.
+                .withAuthenticators(listOf<Factory.Named<Authenticator>>(NtlmAuthenticator.Factory()))
+                .build(),
+        )
+    }
 
     private val sessions = HashMap<String, Session>()
     private val shares = HashMap<String, DiskShare>()
@@ -77,7 +82,7 @@ class SmbFileSystem(
         val credKey = RemoteUri.credKey(Protocol.SMB, server, port)
         val cred = creds.get(credKey)
         val conn: Connection = try {
-            client.connect(server.removePrefix("[").removeSuffix("]"), port)
+            smbClient.connect(server.removePrefix("[").removeSuffix("]"), port)
         } catch (e: Exception) {
             throw IOException("Can't reach $host. Check the address and your network.", e)
         }

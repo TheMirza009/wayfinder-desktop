@@ -94,13 +94,15 @@ class DropboxAuthManager(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     clientOverride: OkHttpClient? = null,
 ) {
-    private val http: OkHttpClient = clientOverride ?: OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
+    private val http: OkHttpClient by lazy {
+            clientOverride ?: OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val refreshLocks = ConcurrentHashMap<String, Any>()

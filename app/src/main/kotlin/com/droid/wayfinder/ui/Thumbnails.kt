@@ -17,9 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
+import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import com.droid.wayfinder.data.FileEntry
+import com.droid.wayfinder.data.FreedesktopThumbnails
+import com.droid.wayfinder.platform.Trace
 import java.io.File
 
 /**
@@ -45,20 +49,27 @@ internal fun EntryThumbnail(
     contentScale: ContentScale,
     modifier: Modifier = Modifier,
 ) {
-    val file = if (vm.canThumbnail(e)) rememberThumbnailFile(vm, e) else null
-    var loaded by remember(e.path, e.modified, file) { mutableStateOf(false) }
+    if (!vm.canThumbnail(e)) {
+        Box(modifier, contentAlignment = Alignment.Center) { Icon(e.icon(), null, Modifier.size(iconSize), tint = e.tint()) }
+        return
+    }
+    // Thumbnail sizes come in classes, so zooming only decodes again when it crosses one.
+    val size = if (sizePx > FreedesktopThumbnails.MAX_SIZE) sizePx else FreedesktopThumbnails.sizeClass(sizePx)
+    val key = "thumb|${e.path}|${e.size}|${e.modified}|$size"
+    val ctx = LocalPlatformContext.current
+    // A thumbnail already in memory is drawn on the first frame, so no icon is shown behind it.
+    var loaded by remember(key) { mutableStateOf(SingletonImageLoader.get(ctx).memoryCache?.get(MemoryCache.Key(key)) != null) }
     Box(modifier, contentAlignment = Alignment.Center) {
         if (!loaded) Icon(e.icon(), null, Modifier.size(iconSize), tint = e.tint())
-        if (file != null) {
-            val ctx = LocalPlatformContext.current
-            AsyncImage(
-                model = remember(file, e.modified) { ImageRequest.Builder(ctx).data(file).size(sizePx).build() },
-                contentDescription = e.name,
-                contentScale = contentScale,
-                modifier = Modifier.matchParentSize(),
-                onSuccess = { loaded = true },
-                onError = { loaded = false },
-            )
-        }
+        AsyncImage(
+            model = remember(key, vm) {
+                ImageRequest.Builder(ctx).data(Thumb(vm, e, size)).size(size).memoryCacheKey(key).build()
+            },
+            contentDescription = e.name,
+            contentScale = contentScale,
+            modifier = Modifier.matchParentSize(),
+            onSuccess = { loaded = true; Trace.thumbnailLoaded() },
+            onError = { loaded = false },
+        )
     }
 }

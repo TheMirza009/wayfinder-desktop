@@ -36,7 +36,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -78,7 +77,6 @@ import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material.icons.outlined.WifiFind
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -184,7 +182,7 @@ private fun Pane(vm: BrowserViewModel, s: AppState, tab: TabState, right: Boolea
             // Any press inside a pane focuses it first, so the click acts on that pane.
             .pointerInput(right) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    awaitAnyDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     vm.activatePane(right)
                 }
             },
@@ -200,7 +198,7 @@ private fun Pane(vm: BrowserViewModel, s: AppState, tab: TabState, right: Boolea
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.StartEllipsis,
                 color = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant,
             )
-            if (tab.loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            if (tab.loading) DelayedLoadingIndicator(Modifier.size(18.dp))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) { FolderView(vm, s, tab, active) }
     }
@@ -249,7 +247,7 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
                 tab.viewMode == ViewMode.Columns && tab.searchResults == null && tab.error == null -> MillerColumns(vm, s, tab, visible, active)
                 tab.error != null && visible.isEmpty() -> ErrorView(vm, tab)
                 tab.loading && (tab.entries.isEmpty() || (tab.path == FsPath.RECENTS_ROOT && visible.isEmpty())) && tab.searchResults == null ->
-                    Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    Box(Modifier.fillMaxSize(), Alignment.Center) { DelayedLoadingIndicator() }
                 visible.isEmpty() -> EmptyView(vm, s, tab)
                 else -> EntryList(vm, s, tab, visible, active)
             }
@@ -329,7 +327,7 @@ private fun EmptyView(vm: BrowserViewModel, s: AppState, tab: TabState) {
     Box(
         Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.pointerInput(Unit) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = true)
+                val down = awaitAnyDown(requireUnconsumed = true)
                 if (currentEvent.buttons.isSecondaryPressed) {
                     down.consume()
                     menu.show(origin + down.position, backgroundMenu(vm, vm.state.value))
@@ -387,7 +385,7 @@ private fun EmptyView(vm: BrowserViewModel, s: AppState, tab: TabState) {
         },
     ) {
         when {
-            tab.query.isNotBlank() -> if (tab.searching) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            tab.query.isNotBlank() -> if (tab.searching) Box(Modifier.fillMaxSize(), Alignment.Center) { DelayedLoadingIndicator() }
             else CenterMessage(
                 Icons.Outlined.SearchOff, stringResource(R.string.empty_search_title),
                 "Nothing matches “${tab.query}” " + (if (tab.searchFilter.scope == SearchScope.Everywhere) "on this device" else "in this folder or its subfolders") +
@@ -606,7 +604,7 @@ private fun DetailsHeader(vm: BrowserViewModel, s: AppState, tab: TabState, widt
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val down = awaitAnyDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         if (currentEvent.buttons.isSecondaryPressed) {
                             down.consume(); menu.show(origin + down.position, columnsMenu(vm, vm.state.value))
                         }
@@ -626,7 +624,7 @@ private fun DetailsHeader(vm: BrowserViewModel, s: AppState, tab: TabState, widt
                         .pointerInput(key, fontScale, width) {
                             val minTriggerPx = 40.dp.toPx()
                             awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val down = awaitAnyDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 if (currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
                                 val touchSlopPx = viewConfiguration.touchSlop
                                 val startRootX = (coordsHolder[0]?.positionInRoot()?.x ?: 0f) + down.position.x
@@ -735,7 +733,7 @@ private fun ColumnDividerHandle(
             .pointerInput(col, fontScale, containerWidth) {
                 var lastTapUpUptimeMs = -10_000L
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitAnyDown(requireUnconsumed = false)
                     if (currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
                     val downTime = down.uptimeMillis
                     val startRootX = (coordsHolder[0]?.positionInRoot()?.x ?: 0f) + down.position.x
@@ -1083,7 +1081,9 @@ private fun GridCell(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
             contentAlignment = Alignment.Center,
         ) {
             // Thumbnails for local and network/cloud (SMB, NAS, WebDAV, FTP, SAF) images and videos.
-            EntryThumbnail(vm, e, sizePx = 360, iconSize = 44.dp, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            // The cell's real width picks the thumbnail size class, so cached thumbnails can be used.
+            val cellPx = with(LocalDensity.current) { s.gridSize.dp.roundToPx() }
+            EntryThumbnail(vm, e, sizePx = cellPx, iconSize = 44.dp, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             MarkBadges(s, e.path, Modifier.align(Alignment.TopEnd).padding(6.dp), dot = 10.dp)
         }
         Text(
@@ -1300,7 +1300,7 @@ private fun CurrentColumn(vm: BrowserViewModel, s: AppState, tab: TabState, entr
             ),
         ) {
             when {
-                tab.loading && tab.entries.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
+                tab.loading && tab.entries.isEmpty() -> DelayedLoadingIndicator(Modifier.align(Alignment.Center))
                 entries.isEmpty() -> Text("Empty folder", Modifier.align(Alignment.Center), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                 else -> {
                     LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(vertical = 4.dp)) {

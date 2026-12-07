@@ -8,7 +8,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
@@ -424,7 +423,7 @@ private fun TabItem(
                 }
 
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitAnyDown(requireUnconsumed = false)
                     val downRoot = toRoot(down.position)
                     if (closeBoundsInRoot?.contains(downRoot) == true) return@awaitEachGesture
 

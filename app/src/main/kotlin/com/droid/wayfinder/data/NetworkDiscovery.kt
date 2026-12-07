@@ -45,6 +45,9 @@ class NetworkDiscovery @JvmOverloads constructor(
     val hosts: StateFlow<List<DiscoveredHost>> = _hosts
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning
+    private val _progress = MutableStateFlow(0f)
+    /** Fraction of the subnet probed by the current scan, in steps of 5%. */
+    val progress: StateFlow<Float> = _progress
 
     @Volatile private var started = false
     val isStarted: Boolean
@@ -97,6 +100,7 @@ class NetworkDiscovery @JvmOverloads constructor(
             if (scanJob?.isActive == true) return
             if (!force && hasCompletedScan && clockMs() - lastScanFinishedAtMs < minScanIntervalMs) return
             _scanning.value = true
+            _progress.value = 0f
             lateinit var launched: Job
             launched = scope.launch(Dispatchers.IO) {
                 var completedCleanly = false
@@ -107,6 +111,7 @@ class NetworkDiscovery @JvmOverloads constructor(
 
                     val workerCount = maxConcurrentProbes.coerceIn(1, 32)
                     val nextHostOctet = AtomicInteger(1)
+                    val probed = AtomicInteger(0)
                     (0 until workerCount).map {
                         async {
                             while (true) {
@@ -118,6 +123,8 @@ class NetworkDiscovery @JvmOverloads constructor(
                                 if (open445(ip)) {
                                     add(DiscoveredHost(ip, ip))
                                 }
+                                val step = probed.incrementAndGet() * 20 / 253
+                                _progress.update { maxOf(it, (step / 20f).coerceAtMost(1f)) }
                                 if (probeDelayMs > 0L) {
                                     delay(probeDelayMs)
                                 }

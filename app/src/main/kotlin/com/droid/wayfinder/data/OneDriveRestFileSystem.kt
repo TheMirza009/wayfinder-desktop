@@ -108,13 +108,15 @@ class OneDriveRestFileSystem(
         }
     }
 
-    private val http: OkHttpClient = clientOverride ?: OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
+    private val http: OkHttpClient by lazy {
+            clientOverride ?: OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     private val jsonMedia: MediaType = "application/json; charset=utf-8".toMediaType()
     private val binaryMedia: MediaType = "application/octet-stream".toMediaType()

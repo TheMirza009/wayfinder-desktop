@@ -27,10 +27,10 @@ object MediaThumbnails {
     }
 
     /** A frame of the video [source] in [target]; null when none can be read. */
-    suspend fun videoFrame(source: File, target: File): File? = cached(target) { part ->
+    suspend fun videoFrame(source: File, target: File, width: Int = WIDTH_PX): File? = cached(target) { part ->
         // Clips shorter than a second have no frame at 1 s, so fall back to the start.
         listOf("1", "0").any { at ->
-            ffmpeg(listOf("-ss", at), source, listOf("-frames:v", "1", "-vf", "scale=$WIDTH_PX:-1"), part) && part.length() > 0
+            ffmpeg(listOf("-ss", at), source, listOf("-frames:v", "1", "-vf", "scale=$width:-1"), part) && part.length() > 0
         }
     }
 

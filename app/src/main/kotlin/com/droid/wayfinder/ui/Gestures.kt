@@ -3,9 +3,12 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -72,6 +75,20 @@ object PointerSource {
 
 /** True for mouse and trackpad input (desktop semantics), false for touchscreen/stylus. */
 fun PointerInputChange.isPrecise(): Boolean = type == PointerType.Mouse || PointerSource.precise
+
+/**
+ * The first press of any mouse button (or a touch). Compose's `awaitFirstDown` reports only the left
+ * button on desktop, which would lose right and middle clicks; handlers check the button themselves.
+ */
+internal suspend fun AwaitPointerEventScope.awaitAnyDown(
+    requireUnconsumed: Boolean = true,
+    pass: PointerEventPass = PointerEventPass.Main,
+): PointerInputChange {
+    while (true) {
+        val changes = awaitPointerEvent(pass).changes
+        if (changes.all { if (requireUnconsumed) it.changedToDown() else it.changedToDownIgnoreConsumed() }) return changes[0]
+    }
+}
 
 /**
  * When true (narrow/phone viewports `<= 960.dp`), touch long-press on a file or folder enters
@@ -141,7 +158,7 @@ fun Modifier.mouseGestures(
             var lastUpTime = 0L
             var lastUpPos = Offset.Zero
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitAnyDown(requireUnconsumed = false)
                 val ev = currentEvent
                 val mouse = down.isPrecise()
                 val rootPos = holder[0]?.localToRoot(down.position) ?: down.position
@@ -314,6 +331,9 @@ class DragController {
     private val targets = LinkedHashMap<Any, DropTarget>()
     var onDrop: (target: String, paths: List<String>, copy: Boolean) -> Unit = { _, _, _ -> }
 
+    /** Takes over a drag that left the window; returns false if these items cannot leave the app. */
+    var onLeaveWindow: (paths: List<String>) -> Boolean = { false }
+
     fun register(k: Any, t: DropTarget) { targets[k] = t }
     fun unregister(k: Any) { targets.remove(k) }
 
@@ -388,7 +408,7 @@ fun Modifier.dragSource(
         .onGloballyPositioned { holder[0] = it }
         .pointerInput(key) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitAnyDown(requireUnconsumed = false)
                 val mouse = down.isPrecise()
                 if (mouse && !currentEvent.isPrimaryMouseAction()) return@awaitEachGesture
                 val origin = holder[0]?.positionInRoot() ?: Offset.Zero
@@ -428,12 +448,24 @@ fun Modifier.dragSource(
                 val startPos = origin + dragStartChange.position
                 drag.start(p, startPos, initCopy)
                 var lastCtrl = initCopy
+                var handedOff = false
                 val completed = drag(dragStartChange.id) { change ->
+                    if (handedOff) return@drag
+                    val window = holder[0]?.takeIf { it.isAttached }?.findRootCoordinates()?.size
+                    val at = origin + change.position
+                    if (mouse && window != null && (at.x < 0 || at.y < 0 || at.x > window.width || at.y > window.height) &&
+                        drag.onLeaveWindow(p)
+                    ) {
+                        handedOff = true
+                        drag.cancel()
+                        change.consume()
+                        return@drag
+                    }
                     lastCtrl = currentEvent.keyboardModifiers.isCtrlPressed || currentEvent.keyboardModifiers.isMetaPressed
                     drag.move(origin + change.position, lastCtrl)
                     change.consume()
                 }
-                if (completed) drag.finish() else drag.cancel()
+                if (completed && !handedOff) drag.finish() else drag.cancel()
             }
         }
 }
@@ -562,7 +594,7 @@ fun Modifier.rubberBand(
         .onGloballyPositioned { holder[0] = it }
         .pointerInput(state) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val down = awaitAnyDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val origin = holder[0]?.positionInRoot() ?: Offset.Zero
                 val downRoot = origin + down.position
 

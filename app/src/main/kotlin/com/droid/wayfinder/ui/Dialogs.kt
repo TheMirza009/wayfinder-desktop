@@ -4,6 +4,19 @@
 package com.droid.wayfinder.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.outlined.AppRegistration
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.droid.wayfinder.platform.AppChoice
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.svg.SVGDOM
+import org.jetbrains.skia.svg.SVGLengthUnit
+import org.jetbrains.skia.Image as SkiaImage
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -136,9 +149,10 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
             onDismissRequest = vm::dismissDialog,
             title = { Text(stringResource(R.string.action_open_with)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    d.apps.forEach { app ->
-                        TextButton({ vm.openWithApp(app, d.path) }, Modifier.fillMaxWidth()) { Text(app.name) }
+                Column(Modifier.width(360.dp)) {
+                    Text(FsPath.name(d.path), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Column(Modifier.padding(top = 12.dp).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        d.apps.forEach { app -> OpenWithRow(app) { vm.openWithApp(app, d.path) } }
                     }
                 }
             },
@@ -150,6 +164,43 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
         is Dialog.Settings -> SettingsDialog(vm, s, d.initialSection)
     }
 }
+
+@Composable
+private fun OpenWithRow(app: AppChoice, onClick: () -> Unit) {
+    val icon by produceState<ImageBitmap?>(null, app.icon) {
+        value = withContext(Dispatchers.IO) { app.icon?.let(::loadAppIcon) }
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+            .heightIn(min = 52.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        val bitmap = icon
+        if (bitmap != null) Image(bitmap, null, Modifier.size(32.dp))
+        else Icon(Icons.Outlined.AppRegistration, null, Modifier.size(32.dp))
+        Text(
+            app.name, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (app.isDefault) Text("Default", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Decodes a PNG or SVG application icon; null if Skia can't read it. */
+internal fun loadAppIcon(file: File): ImageBitmap? = runCatching {
+    val bytes = file.readBytes()
+    if (!file.name.endsWith(".svg")) return@runCatching SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+    val size = 96f
+    val svg = SVGDOM(Data.makeFromBytes(bytes))
+    val root = checkNotNull(svg.root)
+    val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(size.toInt(), size.toInt())
+    svg.setContainerSize(size, size)
+    // A fixed width and height draws at that size, so scale it; percentages already fill the container.
+    if (root.width.unit != SVGLengthUnit.PERCENTAGE) surface.canvas.scale(size / root.width.value, size / root.height.value)
+    svg.render(surface.canvas)
+    surface.makeImageSnapshot().toComposeImageBitmap()
+}.getOrNull()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

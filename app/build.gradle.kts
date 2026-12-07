@@ -77,7 +77,15 @@ compose.desktop.application {
     targetFormats(TargetFormat.AppImage)
     packageName = "wayfinder"
     packageVersion = "3.1.0"
-    includeAllModules = true
+    // `./gradlew :app:suggestRuntimeModules` plus what is only loaded through reflection or service lookup.
+    // A missing module fails at run time, so check every protocol and preview after changing this.
+    modules(
+      "java.instrument", "java.management", "java.naming", "java.rmi", "java.security.jgss", "java.sql", "jdk.unsupported",
+      "jdk.crypto.cryptoki", "jdk.crypto.ec", // TLS: OneDrive, Dropbox, WebDAV, FTPS
+      "jdk.naming.dns", "jdk.security.auth", // SMB
+      "jdk.charsets", "jdk.localedata", "jdk.zipfs",
+      "jdk.jfr", // packaging/bench.sh --jfr
+    )
   }
 }
 

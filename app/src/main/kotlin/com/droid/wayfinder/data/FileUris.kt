@@ -8,6 +8,16 @@ import java.net.URI
 
 /** The `file://` list formats that file managers put on the clipboard. */
 object FileUris {
+    /**
+     * A command-line argument as a start folder: `file://` URIs and relative paths (`wayfinder .`) become
+     * absolute paths; network addresses pass through.
+     */
+    fun startPath(argument: String): String? = when {
+        argument.startsWith("file:") -> parse(argument).firstOrNull()
+        "://" in argument -> argument
+        else -> File(argument).absoluteFile.normalize().path
+    }
+
     fun uri(path: String): String = File(path).toPath().toUri().toString().removeSuffix("/")
 
     fun uriList(paths: List<String>): String = paths.joinToString("") { uri(it) + "\r\n" }

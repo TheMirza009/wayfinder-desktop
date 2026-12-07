@@ -29,11 +29,25 @@ object DesktopOpen {
             .substringAfter("standard::content-type: ", "").substringBefore('\n').trim()
         if (type.isEmpty()) return emptyList()
         val dirs = listOf(File(AppDirs.home, ".local/share/applications"), File("/usr/share/applications"))
-        return parseGioMime(output("gio", "mime", type)).mapNotNull { id ->
+        val mime = output("gio", "mime", type)
+        // The first line reads "Default application for “type”: id.desktop".
+        val default = mime.substringBefore('\n').substringAfterLast(": ").trim()
+        return parseGioMime(mime).sortedByDescending { it == default }.mapNotNull { id ->
             val file = dirs.map { File(it, id) }.firstOrNull { it.isFile } ?: return@mapNotNull null
-            val name = file.useLines { lines -> lines.firstOrNull { it.startsWith("Name=") } }?.removePrefix("Name=")
-            AppChoice(name ?: id.removeSuffix(".desktop"), file.path)
+            val lines = file.readLines()
+            fun value(key: String) = lines.firstOrNull { it.startsWith("$key=") }?.substringAfter('=')
+            AppChoice(value("Name") ?: id.removeSuffix(".desktop"), file.path, value("Icon")?.let(::iconFile), id == default)
         }
+    }
+
+    /** The image for a desktop file's `Icon=` value: a path, or a name in the hicolor theme or pixmaps. */
+    private fun iconFile(icon: String): File? {
+        if (icon.startsWith("/")) return File(icon).takeIf { it.isFile }
+        val themes = listOf(File(AppDirs.home, ".local/share/icons/hicolor"), File("/usr/share/icons/hicolor"))
+        val inThemes = listOf("128x128", "96x96", "256x256", "64x64", "scalable", "48x48", "512x512").asSequence()
+            .flatMap { size -> themes.asSequence().map { File(it, "$size/apps/$icon.${if (size == "scalable") "svg" else "png"}") } }
+        val pixmaps = sequenceOf("png", "svg").map { File("/usr/share/pixmaps/$icon.$it") }
+        return (inThemes + pixmaps).firstOrNull { it.isFile }
     }
 
     /** Desktop file ids from the indented lines of `gio mime <type>` output. */
@@ -60,4 +74,4 @@ object DesktopOpen {
     }
 }
 
-data class AppChoice(val name: String, val desktopFile: String)
+data class AppChoice(val name: String, val desktopFile: String, val icon: File? = null, val isDefault: Boolean = false)

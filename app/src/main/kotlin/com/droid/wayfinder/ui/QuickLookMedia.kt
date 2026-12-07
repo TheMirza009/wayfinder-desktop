@@ -3,6 +3,25 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.droid.wayfinder.data.MediaPreviewSupport
+import kotlinx.coroutines.delay
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Codec
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.Image as SkiaImage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,3 +96,72 @@ internal fun MediaFilePreview(vm: BrowserViewModel, e: FileEntry) {
         info?.let { Text(MediaFormatters.formatSummary(it), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
     }
 }
+
+/** Animated GIF and WebP, decoded frame by frame with Skia (part of Compose). Space or a click pauses. */
+@Composable
+internal fun AnimatedImagePreview(e: FileEntry, file: File) {
+    val opened by produceState<Result<Codec?>?>(null, file, e.modified) {
+        value = withContext(Dispatchers.IO) { runCatching { openAnimation(file) } }
+    }
+    val result = opened ?: run { CircularProgressIndicator(); return }
+    val codec = result.getOrNull()
+    if (codec == null) {
+        // Oversized or unreadable files are not handed to the still-image decoder either.
+        if (result.isFailure) {
+            Text(stringResource(R.string.quicklook_cant_render_image), style = MaterialTheme.typography.bodyLarge)
+        } else {
+            AsyncImage(file, e.name, Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit)
+        }
+        return
+    }
+
+    var playing by remember(codec) { mutableStateOf(true) }
+    var index by remember(codec) { mutableIntStateOf(0) }
+    var frame by remember(codec) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(codec, playing) {
+        val bitmap = Bitmap().apply { allocPixels(codec.imageInfo) }
+        val durations = codec.framesInfo.map { it.duration }
+        while (playing || frame == null) {
+            val started = System.nanoTime()
+            frame = withContext(Dispatchers.IO) {
+                codec.readPixels(bitmap, index)
+                SkiaImage.makeFromBitmap(bitmap).toComposeImageBitmap()
+            }
+            if (!playing) break
+            val shownFor = durations[index].takeIf { it > MIN_FRAME_MS } ?: DEFAULT_FRAME_MS
+            delay((shownFor - (System.nanoTime() - started) / 1_000_000).coerceAtLeast(1))
+            index = (index + 1) % durations.size
+        }
+    }
+
+    val focusCoord = LocalFocusCoordinator.current
+    val actions = remember(codec) {
+        QuickLookMediaActions(mode = QuickLookMediaMode.AnimatedImage, togglePlayPause = { playing = !playing })
+    }
+    DisposableEffect(focusCoord, actions) {
+        focusCoord.activeQuickLookMediaActions = actions
+        onDispose {
+            if (focusCoord.activeQuickLookMediaActions === actions) focusCoord.activeQuickLookMediaActions = null
+        }
+    }
+    val shown = frame ?: run { CircularProgressIndicator(); return }
+    Image(
+        shown, e.name,
+        Modifier.fillMaxSize().padding(8.dp).focusProperties { canFocus = false }
+            .clickable(remember { MutableInteractionSource() }, indication = null) { playing = !playing },
+        contentScale = ContentScale.Fit,
+    )
+}
+
+/** Null for a still image; throws when the file or its canvas is too large or cannot be decoded. */
+internal fun openAnimation(file: File): Codec? {
+    require(file.length() <= MediaPreviewSupport.MAX_ANIMATED_FILE_BYTES) { "Animation file too large" }
+    val codec = Codec.makeFromData(Data.makeFromBytes(file.readBytes()))
+    require(MediaPreviewSupport.isValidAnimatedCanvasSize(codec.width, codec.height)) { "Animation canvas too large" }
+    return codec.takeIf { it.frameCount > 1 }
+}
+
+// ── Control Panel ──
+/** Browsers treat delays this short as "unspecified" and use [DEFAULT_FRAME_MS]. */
+private const val MIN_FRAME_MS = 10
+private const val DEFAULT_FRAME_MS = 100
