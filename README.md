@@ -1,3 +1,5 @@
+> **Wayfinder Desktop** is an unofficial Linux/Windows fork of [Wayfinder](https://github.com/parijat-star/wayfinder) by parijat-star, modified to run on desktop. **Work in progress, not usable yet.** The original README follows.
+
 <p align="center">
   <img src="docs/images/icon.svg" width="112" alt="Wayfinder icon: an orange folder" />
 </p>
