@@ -3,8 +3,7 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import android.content.SharedPreferences
+import com.droid.wayfinder.platform.Prefs
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -57,15 +56,12 @@ data class DropboxTokens(
 /**
  * Persists connected [DropboxAccount] profiles and hardware-encrypted OAuth 2.0 refresh tokens.
  *
- * `dropbox_accounts.xml` is explicitly excluded from Android cloud backup and device-to-device
- * transfer in `res/xml/backup_rules.xml` and `res/xml/data_extraction_rules.xml`.
+ * Stored in `dropbox_accounts.json` in the app config folder; refresh tokens are only written encrypted.
  */
 class DropboxAccountStore(
-    context: Context,
     private val cipher: TokenCipher = KeystoreTokenCipher(alias = KEYSTORE_ALIAS),
+    private val prefs: Prefs = Prefs.open(PREFS_NAME),
 ) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val sessionTokens = ConcurrentHashMap<String, DropboxTokens>()
 
     companion object {

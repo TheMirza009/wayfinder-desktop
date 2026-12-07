@@ -3,7 +3,6 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
@@ -49,7 +48,7 @@ import java.util.concurrent.TimeUnit
  *   `POST .../createUploadSession` with `320 KiB`-aligned streaming range `PUT` chunks.
  */
 class OneDriveRestFileSystem(
-    private val context: Context? = null,
+    private val tempDir: File? = null,
     private val auth: OneDriveAuthManager,
     private val graphBaseUrl: String = OneDriveAuthManager.DEFAULT_GRAPH_BASE_URL,
     private val simpleUploadLimitBytes: Long = DEFAULT_SIMPLE_UPLOAD_LIMIT_BYTES,
@@ -325,7 +324,7 @@ class OneDriveRestFileSystem(
         // Ensure credentials exist upfront before buffering data.
         auth.validAccessToken(accountId)
 
-        val cacheDir = runCatching { context?.cacheDir }.getOrNull()
+        val cacheDir = tempDir
         val tmp = File.createTempFile(TEMP_UPLOAD_PREFIX, TEMP_UPLOAD_SUFFIX, cacheDir)
         val fos = try {
             FileOutputStream(tmp).buffered(256 * 1024)

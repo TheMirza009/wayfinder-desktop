@@ -3,11 +3,10 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
+import com.droid.wayfinder.platform.Prefs
 
 /** Persistent UI preferences: pinned folders, open tabs, view options. */
-class Settings(context: Context) {
-    private val p = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+class Settings(private val p: Prefs = Prefs.open("settings")) {
 
     private fun list(key: String): List<String> =
         p.getString(key, null)?.split('\n')?.filter { it.isNotEmpty() } ?: emptyList()
@@ -95,11 +94,6 @@ class Settings(context: Context) {
         get() = p.getBoolean("statusBar", true)
         set(v) = p.edit().putBoolean("statusBar", v).apply()
 
-    /** Whether to hide the Android system status bar across fullscreen Wayfinder windows. */
-    var hideStatusBar: Boolean
-        get() = p.getBoolean("hideStatusBar", false)
-        set(v) = p.edit().putBoolean("hideStatusBar", v).apply()
-
     var columnOrder: List<SortKey>
         get() = parseColumnOrder(p.getString("columnOrder", null))
         set(v) = p.edit().putString("columnOrder", normalizeColumnOrder(v).joinToString(",") { it.name }).apply()
@@ -155,26 +149,6 @@ class Settings(context: Context) {
             .remove("columnWidths")
             .apply()
     }
-
-    /** Mounted document trees (cloud drives, USB, ...), see [SafMount.serialize]. */
-    var safMounts: List<SafMount>
-        get() = SafMount.parse(p.getString("safMounts", null))
-        set(v) = p.edit().putString("safMounts", SafMount.serialize(v)).apply()
-
-    /** Whether to show the SAF pre-flight helper dialog before launching the system folder picker. */
-    var showSafMountTip: Boolean
-        get() = p.getBoolean("showSafMountTip", true)
-        set(v) = p.edit().putBoolean("showSafMountTip", v).apply()
-
-    /** Last observed Cross-Device `QuickAccessDocumentsProvider` `COLUMN_ROOT_ID` (`<deviceId>`) for `EXTRA_INITIAL_URI`. */
-    var lastQuickAccessRootId: String?
-        get() = p.getString("lastQuickAccessRootId", null)?.takeIf { it.isNotBlank() }
-        set(v) = p.edit().putString("lastQuickAccessRootId", v?.trim()).apply()
-
-    /** Whether the first-install "Make Wayfinder your default file handler?" prompt has been shown. */
-    var shownDefaultHandlerPrompt: Boolean
-        get() = p.getBoolean("shownDefaultHandlerPrompt", false)
-        set(v) = p.edit().putBoolean("shownDefaultHandlerPrompt", v).apply()
 
     /** Optional sidebar modules hidden by user preference (all visible when empty). */
     var sidebarVisibility: SidebarVisibility

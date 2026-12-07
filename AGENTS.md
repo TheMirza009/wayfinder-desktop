@@ -10,6 +10,5 @@ Read and follow the [Contributing guidelines](CONTRIBUTING.md) in full before ma
 
 This fork is porting Wayfinder from Android to a desktop-only Compose Desktop (JVM) app for Linux (Windows later). It is not Kotlin Multiplatform, so don't use the `kmp-migration` skill or keep code just for Android compatibility.
 
-Before finishing any change, run both of these and make sure they pass:
-- `./gradlew assembleDebug`
-- `./gradlew testDebugUnitTest`
+Before finishing any change, run this and make sure it passes:
+- `./gradlew :app:build`

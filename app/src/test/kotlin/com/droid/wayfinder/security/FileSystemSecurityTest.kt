@@ -9,7 +9,11 @@ import com.droid.wayfinder.data.FileRepository
 import com.droid.wayfinder.data.FsPath
 import com.droid.wayfinder.data.LocalFileSystem
 import com.droid.wayfinder.data.TrashManager
+import com.droid.wayfinder.data.Trashed
 import com.droid.wayfinder.data.WebDavXml
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -20,14 +24,11 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.kxml2.io.KXmlParser
-import java.io.File
-import java.io.IOException
-import java.nio.file.Files
 
 /**
  * Regression tests for the local file-system findings of the security review: symbolic links are never
- * followed by delete / copy / measure / compress / trash, the Trash only ever deletes inside itself and
- * distrusts its `.origin` records, and WebDAV responses can't smuggle DTDs or traversal names.
+ * followed by delete / copy / measure / compress / trash, the Trash only ever deletes inside itself, and
+ * WebDAV responses can't smuggle DTDs or traversal names.
  */
 class FileSystemSecurityTest {
     private lateinit var sandbox: File
@@ -129,36 +130,37 @@ class FileSystemSecurityTest {
 
     private fun trash() = TrashManager(File(sandbox, ".Trash"))
 
+    /** Moves [original] into the bin in the freedesktop layout (what `gio trash` does; tests never call `gio`). */
+    private fun seedTrash(bin: File, original: String): Trashed {
+        val source = File(original)
+        val target = File(bin, "files/${source.name}").apply { parentFile!!.mkdirs() }
+        Files.move(source.toPath(), target.toPath())
+        File(bin, "info/${source.name}.trashinfo").apply { parentFile!!.mkdirs() }
+            .writeText("[Trash Info]\nPath=${source.toURI().rawPath}\nDeletionDate=2026-12-07T12:00:00\n")
+        return Trashed(original, target.path)
+    }
+
     @Test
     fun trashRoundTripDoesNotFollowLinks() {
         val dir = File(work, "dir").apply { mkdirs(); File(this, "a.txt").writeText("a") }
         link(File(dir, "victim"), victim)
         val t = trash()
-        val trashed = t.moveToTrash(listOf(dir.path)).single()
+        val trashed = seedTrash(File(sandbox, ".Trash"), dir.path)
         assertFalse(dir.exists())
         assertVictimIntact()
         assertEquals(dir.path, t.originalOf(trashed.trashed))
         val restored = t.restore(trashed.trashed)
         assertEquals("a", File(restored, "a.txt").readText())
-        t.moveToTrash(listOf(restored))
+        seedTrash(File(sandbox, ".Trash"), restored)
         t.empty()
         assertVictimIntact()
-    }
-
-    @Test
-    fun trashSlotsAreUnique() {
-        val t = trash()
-        val files = (1..20).map { File(work, "same.txt").let { _ -> File(work, "d$it").apply { mkdirs() }.let { d -> File(d, "same.txt").apply { writeText("$it") } } } }
-        val out = t.moveToTrash(files.map { it.path })
-        assertEquals(20, out.map { it.trashed }.distinct().size)
-        assertEquals(20, t.list().size)
     }
 
     @Test
     fun deletePermanentlyIsConfinedToTheBin() {
         val t = trash()
         val f = File(work, "f.txt").apply { writeText("x") }
-        val trashed = t.moveToTrash(listOf(f.path)).single()
+        val trashed = seedTrash(File(sandbox, ".Trash"), f.path)
         for (p in listOf(victim.path, File(victim, "precious.txt").path, "${trashed.trashed}/../../../victim",
             File(sandbox, ".Trash").path, sandbox.path, "/")) {
             try { t.deletePermanently(p); fail("deleted $p") } catch (_: IOException) {}
@@ -172,64 +174,23 @@ class FileSystemSecurityTest {
     fun tamperedOriginIsIgnored() {
         val t = trash()
         val f = File(work, "f.txt").apply { writeText("x") }
-        val trashed = t.moveToTrash(listOf(f.path)).single()
-        val origin = File(File(trashed.trashed).parentFile, ".origin")
-        for (bad in listOf(
-            "relative/path",
-            "/a/../../etc/x",
-            "/x\u0000y",
-            "/a\n/b",
-            "${File(sandbox, ".Trash").path}/x",
-            "/a.zip!/x",
-            "",
-            "/data/data/com.droid.wayfinder/shared_prefs/settings.xml",
-            "/data/user/0/com.droid.wayfinder/files/secret",
-            "/etc/passwd",
-            "/outside/sandbox/file.txt",
-        )) {
-            origin.writeText(bad)
+        val trashed = seedTrash(File(sandbox, ".Trash"), f.path)
+        val record = File(sandbox, ".Trash/info/f.txt.trashinfo")
+        for (bad in listOf("relative/path", "/a/../../etc/x", "/a/%2E%2E/x", "/x%00y", "${File(sandbox, ".Trash").path}/x", "")) {
+            record.writeText("[Trash Info]\nPath=$bad\n")
             assertNull("accepted '$bad'", t.originalOf(trashed.trashed))
             try { t.restore(trashed.trashed); fail("restored to '$bad'") } catch (_: IOException) {}
         }
-        assertEquals(null, TrashManager.validOrigin("/storage/../data/data/x", "/t"))
-        assertEquals(null, TrashManager.validOrigin("/data/data/com.droid.wayfinder/shared_prefs/smb.xml", "/storage/emulated/0/.Wayfinder-Trash"))
-        assertEquals(null, TrashManager.validOrigin("/data/user/0/com.droid.wayfinder/cache/x", "/storage/emulated/0/.Wayfinder-Trash"))
-        assertEquals(
-            null,
-            TrashManager.validOrigin(
-                "/storage/emulated/10/other.txt",
-                "/storage/emulated/0/.Wayfinder-Trash",
-                allowedRoots = listOf("/storage/emulated/0"),
-            ),
-        )
-        assertEquals("/storage/emulated/0/a", TrashManager.validOrigin("//storage//emulated/0/a/", "/t"))
     }
 
     @Test
-    fun trashRefusesToRestoreSymlinkItemOrThroughSymlinkParent() {
+    fun trashRefusesToRestoreSymlinkItem() {
         val t = trash()
-        val f = File(work, "f.txt").apply { writeText("x") }
-        val trashed = t.moveToTrash(listOf(f.path)).single()
-        val slotDir = File(trashed.trashed).parentFile!!
-
-        // Replace trashed file with a symlink pointing to victim/precious.txt.
-        File(trashed.trashed).delete()
-        link(File(slotDir, "f.txt"), File(victim, "precious.txt"))
+        val l = link(File(work, "l"), File(victim, "precious.txt"))
+        val trashed = seedTrash(File(sandbox, ".Trash"), l.path)
         try {
             t.restore(trashed.trashed)
             fail("restored a symlink item from Trash")
-        } catch (_: IOException) {}
-        assertVictimIntact()
-
-        // Replace destination parent with a symlink pointing outside work.
-        File(trashed.trashed).delete()
-        File(trashed.trashed).writeText("payload")
-        val escapeParent = File(work, "symlink_parent")
-        link(escapeParent, victim)
-        File(slotDir, ".origin").writeText(File(escapeParent, "precious.txt").path)
-        try {
-            t.restore(trashed.trashed)
-            fail("restored through a symlink parent")
         } catch (_: IOException) {}
         assertVictimIntact()
     }

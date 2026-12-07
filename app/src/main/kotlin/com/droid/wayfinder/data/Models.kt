@@ -49,12 +49,9 @@ val SortKey.headerLabel: String
 enum class ThemeMode(val label: String) { System("System"), Light("Light"), Dark("Dark") }
 
 enum class SidebarModule {
-    GoogleDrive,
     OneDrive,
     Dropbox,
     NetworkAndCloud,
-    Phone,
-    LinuxFiles,
     ColorTags,
 }
 
@@ -63,12 +60,9 @@ data class SidebarVisibility(
 ) {
     fun isVisible(module: SidebarModule): Boolean = module !in hidden
 
-    val googleDrive: Boolean get() = isVisible(SidebarModule.GoogleDrive)
     val oneDrive: Boolean get() = isVisible(SidebarModule.OneDrive)
     val dropbox: Boolean get() = isVisible(SidebarModule.Dropbox)
     val networkAndCloud: Boolean get() = isVisible(SidebarModule.NetworkAndCloud)
-    val phone: Boolean get() = isVisible(SidebarModule.Phone)
-    val linuxFiles: Boolean get() = isVisible(SidebarModule.LinuxFiles)
     val colorTags: Boolean get() = isVisible(SidebarModule.ColorTags)
 
     fun withVisible(module: SidebarModule, visible: Boolean): SidebarVisibility =
@@ -94,32 +88,6 @@ enum class SettingsSection {
     FilesAndView,
     SystemAndAbout,
 }
-
-/** Google Drive account discovered on the device. */
-data class DriveAccount(
-    val email: String,
-    val title: String = "Drive",
-    val mountPath: String? = null,
-    val isMounted: Boolean = mountPath != null,
-)
-
-enum class PhoneTransport {
-    QUICK_ACCESS,
-    USB_MTP,
-    STORAGE_VOLUME,
-    BLUETOOTH_UNMOUNTED,
-}
-
-/** Paired smartphone (e.g. Pixel 9) discovered on the device. */
-data class PairedPhone(
-    val name: String = "Pixel 9",
-    val subtitle: String = "Internal Storage",
-    val path: String = FsPath.PHONE_ROOT,
-    val isConnected: Boolean = true,
-    val authority: String? = null,
-    val isMounted: Boolean = path != FsPath.PHONE_ROOT,
-    val transport: PhoneTransport = PhoneTransport.QUICK_ACCESS,
-)
 
 /** Finder-style color labels; [argb] is the dot color. */
 enum class ColorTag(val label: String, val argb: Long) {

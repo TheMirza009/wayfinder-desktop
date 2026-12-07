@@ -139,7 +139,7 @@ fun formatDate(ms: Long, locale: Locale = Locale.getDefault()): String {
     val sameYear = now.get(Calendar.YEAR) == c.get(Calendar.YEAR)
     return if (sameYear) {
         runCatching {
-            android.icu.text.DateFormat.getInstanceForSkeleton("MMMdjm", locale).format(d)
+            com.ibm.icu.text.DateFormat.getInstanceForSkeleton("MMMdjm", locale).format(d)
         }.getOrElse {
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale).format(d)
         }

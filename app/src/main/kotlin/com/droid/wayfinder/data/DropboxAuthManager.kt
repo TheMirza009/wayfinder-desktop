@@ -3,7 +3,6 @@
 
 package com.droid.wayfinder.data
 
-import android.net.Uri
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,7 +38,7 @@ internal data class DropboxRedirectResult(
 )
 
 /**
- * In-memory handoff channel between [com.droid.wayfinder.DropboxOAuthCallbackActivity] and
+ * In-memory handoff channel between the OAuth redirect receiver and
  * [DropboxAuthManager.authorizeViaRedirect]. Only accepts a callback when an interactive sign-in
  * coroutine is actively awaiting one, and never persists callback query parameters to disk.
  */
@@ -54,7 +53,7 @@ internal object DropboxOAuthCallbackBus {
         pending.compareAndSet(deferred, null)
     }
 
-    fun deliver(uri: Uri?): Boolean {
+    fun deliver(uri: java.net.URI?): Boolean {
         if (uri == null) return false
         if (!uri.scheme.equals(DropboxAuthManager.REDIRECT_SCHEME, ignoreCase = true) ||
             !uri.host.equals(DropboxAuthManager.REDIRECT_HOST, ignoreCase = true)
@@ -64,13 +63,22 @@ internal object DropboxOAuthCallbackBus {
         val waiter = pending.getAndSet(null) ?: return false
         return waiter.complete(
             DropboxRedirectResult(
-                code = uri.getQueryParameter("code")?.take(1024),
-                state = uri.getQueryParameter("state")?.take(512),
-                error = uri.getQueryParameter("error")?.take(256),
-                errorDescription = uri.getQueryParameter("error_description")?.take(512),
+                code = queryParameter(uri, "code")?.take(1024),
+                state = queryParameter(uri, "state")?.take(512),
+                error = queryParameter(uri, "error")?.take(256),
+                errorDescription = queryParameter(uri, "error_description")?.take(512),
             ),
         )
     }
+
+    // First value of query parameter [name] in [uri], URL-decoded; null when absent.
+    private fun queryParameter(uri: java.net.URI, name: String): String? =
+        uri.rawQuery?.split('&')?.firstNotNullOfOrNull { part ->
+            val key = part.substringBefore('=')
+            if (java.net.URLDecoder.decode(key, Charsets.UTF_8) == name) {
+                java.net.URLDecoder.decode(part.substringAfter('=', ""), Charsets.UTF_8)
+            } else null
+        }
 }
 
 /**

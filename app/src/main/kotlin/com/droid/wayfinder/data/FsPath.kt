@@ -17,9 +17,9 @@ data class SmbPath(
 )
 
 /**
- * Path helpers working for local paths (`/storage/...`), SMB (`smb://host/share/x`), virtual roots
+ * Path helpers working for local paths (`/home/...`), SMB (`smb://host/share/x`), virtual roots
  * (Network, Trash, Recents, Starred, `tag://Name`) and read-only zip paths (`/dir/a.zip!/inner/file`).
- * WebDAV (`dav://`, `davs://`), FTP (`ftp://`, `ftps://`) and SAF mounts (`saf://<mountId>/x`) share the
+ * WebDAV (`dav://`, `davs://`), FTP (`ftp://`, `ftps://`) and cloud accounts (`onedrive://`, `dropbox://`) share the
  * SMB path shape `scheme://authority/seg/...`; see [isRemote].
  */
 object FsPath {
@@ -27,20 +27,15 @@ object FsPath {
     const val TRASH_ROOT = "trash://"
     const val RECENTS_ROOT = "recents://"
     const val STARRED_ROOT = "starred://"
-    const val PHONE_ROOT = "phone://"
     const val TAG_PREFIX = "tag://"
 
     fun isSmb(p: String) = p.startsWith(SMB_ROOT)
-    fun isPhone(p: String) = p == PHONE_ROOT || p.startsWith(PHONE_ROOT)
-    /** Any network or SAF location (SMB, WebDAV, FTP, cloud/document providers): not readable via java.io.File. */
+    /** Any network location (SMB, WebDAV, FTP, cloud accounts): not readable via java.io.File. */
     fun isRemote(p: String) = RemoteUri.schemeOf(p) != null
-    fun isSaf(p: String) = p.startsWith(RemoteUri.SAF_SCHEME + "://")
-    fun isDoc(p: String) = p.startsWith(RemoteUri.DOC_SCHEME + "://")
-    fun isGdrive(p: String) = p.startsWith("gdrive://")
     fun isOneDrive(p: String) = p.startsWith(RemoteUri.ONEDRIVE_SCHEME + "://")
     fun isDropbox(p: String) = p.startsWith(RemoteUri.DROPBOX_SCHEME + "://")
     fun isLocal(p: String) = p.startsWith("/")
-    fun isVirtual(p: String) = p == SMB_ROOT || p == TRASH_ROOT || isCollection(p) || p == PHONE_ROOT
+    fun isVirtual(p: String) = p == SMB_ROOT || p == TRASH_ROOT || isCollection(p)
     /** Virtual listings gathered from many folders (Recents, Starred, color tags). */
     fun isCollection(p: String) = p == RECENTS_ROOT || p == STARRED_ROOT || p.startsWith(TAG_PREFIX)
     fun tagPath(tag: ColorTag) = TAG_PREFIX + tag.name
@@ -86,11 +81,6 @@ object FsPath {
     fun zipRoot(zipFile: String) = normalize(zipFile) + "!"
 
     fun normalize(p: String): String = when {
-        isPhone(p) -> {
-            val sub = collapseSlashes(p.removePrefix(PHONE_ROOT))
-            if (sub.isEmpty()) PHONE_ROOT else "$PHONE_ROOT$sub"
-        }
-        isDoc(p) -> "doc://" + p.removePrefix("doc://").trimEnd('/')
         isRemote(p) -> {
             val scheme = p.substringBefore("://") + "://"
             scheme + collapseSlashes(p.removePrefix(scheme))
@@ -104,9 +94,6 @@ object FsPath {
         p == TRASH_ROOT -> "Trash"
         p == RECENTS_ROOT -> "Recents"
         p == STARRED_ROOT -> "Starred"
-        p == PHONE_ROOT || (isPhone(p) && normalize(p) == PHONE_ROOT) -> "Phone"
-        isPhone(p) -> normalize(p).removePrefix(PHONE_ROOT).substringAfterLast('/')
-        isDoc(p) -> SystemDocumentsBridge.displayNameOf(p) ?: SystemDocumentsBridge.fallbackNameOf(p)
         p.startsWith(TAG_PREFIX) -> tagOf(p)?.label ?: p.removePrefix(TAG_PREFIX)
         p == "/" -> "/"
         else -> {
@@ -118,14 +105,7 @@ object FsPath {
     fun parent(p: String): String? {
         val n = normalize(p)
         return when {
-            n == "/" || isVirtual(n) || n == PHONE_ROOT -> null
-            isPhone(n) -> {
-                val sub = n.removePrefix(PHONE_ROOT).trim('/')
-                if (!sub.contains('/')) PHONE_ROOT else "$PHONE_ROOT${sub.substringBeforeLast('/')}"
-            }
-            isDoc(n) -> {
-                SystemDocumentsBridge.parentOf(n)
-            }
+            n == "/" || isVirtual(n) -> null
             isOneDrive(n) -> {
                 val scheme = RemoteUri.ONEDRIVE_SCHEME + "://"
                 val rest = n.removePrefix(scheme)
@@ -223,29 +203,6 @@ object FsPath {
     fun breadcrumbs(p: String, rootLabels: Map<String, String>): List<Pair<String, String>> {
         val n = normalize(p)
         if (isVirtual(n)) return listOf(name(n) to n)
-        if (isPhone(n)) {
-            val out = mutableListOf((rootLabels[PHONE_ROOT] ?: "Phone") to PHONE_ROOT)
-            val rest = n.removePrefix(PHONE_ROOT).trim('/')
-            if (rest.isNotEmpty()) {
-                var cur = PHONE_ROOT
-                rest.split('/').filter { it.isNotEmpty() }.forEach { seg ->
-                    cur = if (cur.endsWith('/')) "$cur$seg" else "$cur/$seg"
-                    out += seg to cur
-                }
-            }
-            return out
-        }
-        if (isDoc(n)) {
-            val chain = ArrayDeque<Pair<String, String>>()
-            var cur: String? = n
-            val visited = HashSet<String>()
-            while (cur != null && visited.add(cur)) {
-                val label = rootLabels[cur] ?: SystemDocumentsBridge.displayNameOf(cur) ?: name(cur)
-                chain.addFirst(label to cur)
-                cur = SystemDocumentsBridge.parentOf(cur)
-            }
-            return chain.toList()
-        }
         if (isOneDrive(n)) {
             val root = RemoteUri.rootOf(n) ?: return listOf("OneDrive" to n)
             val out = mutableListOf((rootLabels[root] ?: name(root)) to root)
@@ -290,22 +247,6 @@ object FsPath {
             }
             return out
         }
-        // Hide internal `.Wayfinder-Trash/<slot>` segments so Miller columns, pane headers, and Location rows stay rooted at Trash.
-        val allSegments = n.split('/').filter { it.isNotEmpty() }
-        val trashIdx = allSegments.indexOf(".Wayfinder-Trash")
-        if (trashIdx >= 0 && allSegments.none { it == ".." }) {
-            val trashLabel = rootLabels[TRASH_ROOT] ?: "Trash"
-            val out = mutableListOf(trashLabel to TRASH_ROOT)
-            if (allSegments.size >= trashIdx + 3) {
-                var cur = "/" + allSegments.take(trashIdx + 3).joinToString("/")
-                out += crumbLabel(allSegments[trashIdx + 2]) to cur
-                for (seg in allSegments.drop(trashIdx + 3)) {
-                    cur = "$cur/$seg"
-                    out += crumbLabel(seg) to cur
-                }
-            }
-            return out
-        }
         val root = rootLabels.keys.filter { isWithin(it, n) }.maxByOrNull { it.length }
         val out = mutableListOf<Pair<String, String>>()
         var cur: String
@@ -326,19 +267,19 @@ object FsPath {
     }
 
     /**
-     * Formats [p] as a human-friendly path using [rootLabels] and [breadcrumbs] (e.g. `Pixel 8a/Documents`
-     * or `Internal storage/Download`) instead of raw `doc://...` or `/storage/emulated/...` URIs.
+     * Formats [p] as a human-friendly path using [rootLabels] and [breadcrumbs] (e.g. `Home/Documents`)
+     * instead of raw URIs or absolute paths.
      */
     fun friendlyPath(p: String, rootLabels: Map<String, String>, separator: String = "/"): String {
         val n = normalize(p)
         if (isVirtual(n)) return rootLabels[n] ?: name(n)
-        val crumbs = breadcrumbs(n, rootLabels)
-        val displayCrumbs = if ((isSaf(n) || isGdrive(n)) && crumbs.size >= 2 && crumbs[0].second == SMB_ROOT) {
-            crumbs.drop(1)
-        } else {
-            crumbs
-        }
-        return displayCrumbs.joinToString(separator) { it.first }
+        return breadcrumbs(n, rootLabels).joinToString(separator) { it.first }
+    }
+
+    /** True for archive file names Wayfinder can browse (`.zip`, `.tar.gz`, `.tgz`, `.tar`). */
+    fun isSupportedArchiveName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".zip") || lower.endsWith(".tar.gz") || lower.endsWith(".tgz") || lower.endsWith(".tar")
     }
 
     private fun crumbLabel(seg: String) = if (seg.endsWith('!')) seg.dropLast(1) else seg

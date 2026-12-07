@@ -3,7 +3,6 @@
 
 package com.droid.wayfinder.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,8 +56,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.ArrowDownward
@@ -133,10 +130,9 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
@@ -153,7 +149,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.droid.wayfinder.R
 import com.droid.wayfinder.data.AddressSuggestion
-import com.droid.wayfinder.data.DirectoryIndex
 import com.droid.wayfinder.data.DirectorySource
 import com.droid.wayfinder.data.FileEntry
 import com.droid.wayfinder.data.FsPath
@@ -167,6 +162,8 @@ import com.droid.wayfinder.data.ViewMode
 import com.droid.wayfinder.data.computeAddressInlineHint
 import com.droid.wayfinder.data.sanitizeAddressDisplay
 import com.droid.wayfinder.data.selectionToolbarState
+import com.droid.wayfinder.platform.BackHandler
+import com.droid.wayfinder.platform.stringResource
 
 @Composable
 fun Toolbar(
@@ -418,176 +415,6 @@ private fun NavButton(icon: ImageVector, tooltip: String, contentDesc: String, e
     }
 }
 
-private fun sanitizeLocalResolvedAddress(raw: String): String? {
-    val slashNormalized = raw.replace('\\', '/')
-    val zipParts = FsPath.zipSplit(slashNormalized)
-    if (zipParts != null) {
-        val (archive, inner) = zipParts
-        val archSegs = archive.split('/').filter { it.isNotEmpty() }
-        if (archSegs.isEmpty() || archSegs.size > FsPath.MAX_DEPTH ||
-            archSegs.any { !FsPath.isSafeName(it) || it == ".Wayfinder-Trash" }
-        ) {
-            return null
-        }
-        val cleanArchive = "/" + archSegs.joinToString("/")
-        if (DirectoryIndex.FORBIDDEN_LOCAL_PREFIXES.any { FsPath.isWithin(it, cleanArchive) }) return null
-        if (DirectoryIndex.hasRestrictedAndroidAppSegment(cleanArchive)) return null
-        if (inner.isEmpty()) return "$cleanArchive!"
-        val innerSegs = inner.split('/').filter { it.isNotEmpty() }
-        if (innerSegs.size > FsPath.MAX_DEPTH ||
-            innerSegs.any { !FsPath.isSafeName(it) || it == ".Wayfinder-Trash" }
-        ) {
-            return null
-        }
-        return "$cleanArchive!/${innerSegs.joinToString("/")}"
-    }
-    val segs = slashNormalized.split('/').filter { it.isNotEmpty() }
-    if (segs.isEmpty() || segs.size > FsPath.MAX_DEPTH ||
-        segs.any { !FsPath.isSafeName(it) || it == ".Wayfinder-Trash" }
-    ) {
-        return null
-    }
-    val clean = "/" + segs.joinToString("/")
-    if (DirectoryIndex.FORBIDDEN_LOCAL_PREFIXES.any { FsPath.isWithin(it, clean) }) return null
-    if (DirectoryIndex.hasRestrictedAndroidAppSegment(clean)) return null
-    return clean
-}
-
-internal fun resolveAddress(
-    input: String,
-    s: AppState? = null,
-    allowPrimaryRelativeFallback: Boolean = true,
-): String? {
-    val t = input.trim()
-    if (t.isEmpty() || t.length > DirectoryIndex.MAX_PATH_CHARS) return null
-    if (t.any { it == '\u0000' || it < ' ' || it == '\u007f' }) return null
-    when {
-        t.startsWith("//") && t.substring(2).substringBefore('/').substringBefore('\\').let {
-            it.isNotEmpty() && it != "." && it != ".."
-        } -> return null
-        t.startsWith("/") -> return sanitizeLocalResolvedAddress(t)
-        t == "~" || t.startsWith("~/") || t.startsWith("~\\") -> {
-            val primaryRoot = s?.primaryRootPath ?: return null
-            val rawSub = if (t.length > 1) t.substring(2).replace('\\', '/').trim('/') else ""
-            if (rawSub.isEmpty()) return sanitizeLocalResolvedAddress(primaryRoot)
-            val subSegs = rawSub.split('/').filter { it.isNotEmpty() }
-            return if (subSegs.isNotEmpty() && subSegs.size <= FsPath.MAX_DEPTH &&
-                subSegs.all { FsPath.isSafeName(it) && !it.contains('\\') && it != ".Wayfinder-Trash" }
-            ) {
-                sanitizeLocalResolvedAddress("$primaryRoot/${subSegs.joinToString("/")}")
-            } else null
-        }
-        t.equals("trash", true) -> return FsPath.TRASH_ROOT
-        t.equals("network", true) -> return FsPath.SMB_ROOT
-        t.equals("recents", true) || t == FsPath.RECENTS_ROOT -> return FsPath.RECENTS_ROOT
-        t.equals("starred", true) || t == FsPath.STARRED_ROOT -> return FsPath.STARRED_ROOT
-        t.startsWith(FsPath.TAG_PREFIX) && FsPath.tagOf(t) != null -> return t
-        FsPath.isPhone(t) -> {
-            val sub = t.removePrefix(FsPath.PHONE_ROOT).trim('/')
-            if (sub.isEmpty()) return FsPath.PHONE_ROOT
-            val segs = sub.split('/').filter { it.isNotEmpty() }
-            return if (segs.isNotEmpty() && segs.size <= FsPath.MAX_DEPTH &&
-                segs.all { FsPath.isSafeName(it) && !it.contains('\\') && it != ".Wayfinder-Trash" }
-            ) {
-                "${FsPath.PHONE_ROOT}${segs.joinToString("/")}"
-            } else null
-        }
-        FsPath.isOneDrive(t) -> {
-            val rest = t.removePrefix("onedrive://").trim('/')
-            val segs = rest.split('/').filter { it.isNotEmpty() }
-            return if (segs.isNotEmpty() && segs.size <= FsPath.MAX_DEPTH &&
-                segs.all { FsPath.isSafeName(it) && !it.contains('\\') && it != ".Wayfinder-Trash" }
-            ) {
-                "onedrive://${segs.joinToString("/")}"
-            } else null
-        }
-        FsPath.isDropbox(t) -> {
-            val rest = t.removePrefix("dropbox://").trim('/')
-            val segs = rest.split('/').filter { it.isNotEmpty() }
-            return if (segs.isNotEmpty() && segs.size <= FsPath.MAX_DEPTH &&
-                segs.all { FsPath.isSafeName(it) && !it.contains('\\') && it != ".Wayfinder-Trash" }
-            ) {
-                "dropbox://${segs.joinToString("/")}"
-            } else null
-        }
-        FsPath.isDoc(t) -> {
-            val rest = t.removePrefix("doc://").trimEnd('/')
-            if (rest.isEmpty() || rest.contains('\\')) return null
-            val rawSegs = rest.split('/')
-            return if (rawSegs.size <= FsPath.MAX_DEPTH && rawSegs.none { it == "." || it == ".." || it == ".Wayfinder-Trash" }) {
-                "doc://$rest"
-            } else null
-        }
-    }
-    if (t.equals("phone", ignoreCase = true) || t.startsWith("phone/", ignoreCase = true) || t.startsWith("phone\\", ignoreCase = true)) {
-        val rawSub = if (t.length > 5) t.substring(6).replace('\\', '/').trim('/') else ""
-        val subSegs = if (rawSub.isEmpty()) emptyList() else rawSub.split('/').filter { it.isNotEmpty() }
-        if (rawSub.isNotEmpty() && (
-                subSegs.isEmpty() || subSegs.size > FsPath.MAX_DEPTH ||
-                    subSegs.any { !FsPath.isSafeName(it) || it.contains('\\') || it == ".Wayfinder-Trash" }
-                )
-        ) {
-            return null
-        }
-        val cleanSub = subSegs.joinToString("/")
-        val phoneRoot = s?.pairedPhone?.takeIf { it.isMounted && it.path != FsPath.PHONE_ROOT }?.path
-        return when {
-            phoneRoot != null && FsPath.isDoc(phoneRoot) -> com.droid.wayfinder.data.SystemDocumentsBridge.childPath(phoneRoot, cleanSub)
-            phoneRoot != null -> {
-                val cand = if (cleanSub.isEmpty()) FsPath.normalize(phoneRoot) else FsPath.normalize("$phoneRoot/$cleanSub")
-                if (FsPath.isLocal(cand)) sanitizeLocalResolvedAddress(cand) else cand
-            }
-            cleanSub.isEmpty() -> FsPath.PHONE_ROOT
-            else -> FsPath.normalize("${FsPath.PHONE_ROOT}$cleanSub")
-        }
-    }
-    if (s != null) {
-        val normalizedSlashes = t.replace('\\', '/')
-        val match = s.rootLabels.entries
-            .sortedByDescending { it.value.length }
-            .firstOrNull { (_, label) ->
-                label.isNotBlank() && (
-                    normalizedSlashes.equals(label, ignoreCase = true) ||
-                        normalizedSlashes.startsWith("$label/", ignoreCase = true)
-                    )
-            }
-        if (match != null) {
-            val (rootPath, label) = match
-            val rawSub = if (normalizedSlashes.length > label.length) normalizedSlashes.substring(label.length + 1).trim('/') else ""
-            val subSegs = if (rawSub.isEmpty()) emptyList() else rawSub.split('/').filter { it.isNotEmpty() }
-            if (rawSub.isNotEmpty() && (
-                    subSegs.isEmpty() || subSegs.size > FsPath.MAX_DEPTH ||
-                        subSegs.any { !FsPath.isSafeName(it) || it.contains('\\') || it == ".Wayfinder-Trash" }
-                    )
-            ) {
-                return null
-            }
-            val cleanSub = subSegs.joinToString("/")
-            return when {
-                cleanSub.isEmpty() -> if (FsPath.isLocal(rootPath)) sanitizeLocalResolvedAddress(rootPath) else FsPath.normalize(rootPath)
-                FsPath.isDoc(rootPath) -> com.droid.wayfinder.data.SystemDocumentsBridge.childPath(rootPath, cleanSub)
-                FsPath.isLocal(rootPath) -> sanitizeLocalResolvedAddress("$rootPath/$cleanSub")
-                else -> FsPath.normalize("$rootPath/$cleanSub")
-            }
-        }
-        val primaryRoot = s.primaryRootPath
-        if (allowPrimaryRelativeFallback && primaryRoot != null &&
-            !t.contains("://") && !t.startsWith("\\\\") && !t.startsWith("~")
-        ) {
-            val segs = normalizedSlashes.split('/').filter { it.isNotEmpty() }
-            val firstSeg = segs.firstOrNull().orEmpty()
-            val looksLikeAuthority = firstSeg.any { it == '@' || it == ':' || it == '[' || it == ']' }
-            if (!looksLikeAuthority && segs.isNotEmpty() && segs.size <= FsPath.MAX_DEPTH &&
-                segs.all { FsPath.isSafeName(it) && !it.contains('\\') && it != ".Wayfinder-Trash" }
-            ) {
-                return sanitizeLocalResolvedAddress("$primaryRoot/${segs.joinToString("/")}")
-            }
-        }
-    }
-    // Network addresses (smb://, \\server\share, dav(s)://, ftp(s)://, saf://, bare host/share) go through BrowserViewModel.openAddress.
-    return null
-}
-
 @Composable
 private fun PathBar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
@@ -610,7 +437,7 @@ private fun PathBar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
         var barSize by remember { mutableStateOf(IntSize.Zero) }
         var hadFocus by remember(tab.id) { mutableStateOf(false) }
 
-        val suggestions = remember(tf.text, userEdited, s.directoryIndex, s.rootLabels, s.primaryRootPath, tab.path, s.showHidden, s.picker?.mode) {
+        val suggestions = remember(tf.text, userEdited, s.directoryIndex, s.rootLabels, s.primaryRootPath, tab.path, s.showHidden) {
             if (!userEdited) emptyList()
             else s.directoryIndex.suggest(
                 query = tf.text,
@@ -618,7 +445,6 @@ private fun PathBar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                 currentPath = tab.path,
                 showHidden = s.showHidden,
                 compactRootPath = s.primaryRootPath,
-                pickerMode = s.picker?.mode,
             )
         }
         val clampedIndex = if (suggestions.isEmpty()) 0 else selectedIndex.coerceIn(0, suggestions.lastIndex)
@@ -922,7 +748,6 @@ private fun PathBar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                                         path == FsPath.TRASH_ROOT -> Icons.Outlined.Delete
                                         path == FsPath.RECENTS_ROOT -> Icons.Outlined.History
                                         path == FsPath.STARRED_ROOT -> Icons.Outlined.StarOutline
-                                        com.droid.wayfinder.data.SystemDocumentsBridge.isPhonePath(path) -> Icons.Outlined.Smartphone
                                         FsPath.tagOf(path) != null -> Icons.Filled.Circle
                                         else -> rootIcon(s.roots.firstOrNull { it.path == path }?.removable == true)
                                     }
@@ -953,12 +778,12 @@ private fun AddressSuggestionsDropdown(
     onSelect: (AddressSuggestion) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val config = LocalConfiguration.current
     val density = LocalDensity.current
-    val screenMaxWidthDp = (config.screenWidthDp.dp - 32.dp).coerceAtLeast(220.dp)
+    val windowSize = LocalWindowInfo.current.containerSize
+    val screenMaxWidthDp = (with(density) { windowSize.width.toDp() } - 32.dp).coerceAtLeast(220.dp)
     val popupWidthDp = maxOf(widthDp, 440.dp).coerceAtMost(screenMaxWidthDp)
     val imeBottomDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
-    val maxPopupHeightDp = (config.screenHeightDp.dp - imeBottomDp - 96.dp).coerceIn(112.dp, 340.dp)
+    val maxPopupHeightDp = (with(density) { windowSize.height.toDp() } - imeBottomDp - 96.dp).coerceIn(112.dp, 340.dp)
     val scrollState = rememberScrollState()
     val approxRowPx = with(density) { 50.dp.roundToPx() }
     val normalizedTyped = remember(typedText) { typedText.trim().replace('\\', '/').trimEnd('/') }
@@ -1055,7 +880,6 @@ private fun AddressSuggestionsDropdown(
                                 item.path == FsPath.STARRED_ROOT -> Icons.Outlined.StarOutline
                                 item.path == FsPath.TRASH_ROOT -> Icons.Outlined.Delete
                                 item.path == FsPath.SMB_ROOT -> Icons.Outlined.Dns
-                                com.droid.wayfinder.data.SystemDocumentsBridge.isPhonePath(item.path) -> Icons.Outlined.Smartphone
                                 tag != null -> Icons.Filled.Circle
                                 item.source == DirectorySource.PINNED -> Icons.Outlined.PushPin
                                 item.source == DirectorySource.ROOT ->
@@ -1795,14 +1619,6 @@ private fun SelectionActionButtons(
                 colors = colors,
             ) { vm.requestCompress() }
         }
-        val shareLabel = stringResource(R.string.action_share)
-        SelectionActionButton(
-            icon = Icons.Outlined.Share,
-            tooltip = shareLabel,
-            contentDesc = shareLabel,
-            enabled = actions.canShare,
-            colors = colors,
-        ) { vm.share() }
         SelectionActionButton(
             icon = Icons.Outlined.Delete,
             tooltip = stringResource(R.string.tooltip_delete),

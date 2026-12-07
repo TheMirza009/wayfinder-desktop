@@ -3,7 +3,6 @@
 
 package com.droid.wayfinder.ui
 
-import android.content.Context
 import com.droid.wayfinder.data.Marks
 import com.droid.wayfinder.data.Settings
 import com.droid.wayfinder.data.SidebarModule
@@ -20,32 +19,25 @@ import kotlinx.coroutines.flow.updateAndGet
  * Keeping a single source avoids two windows overwriting each other's saved state.
  */
 object SharedUi {
-    private var appContext: Context? = null
     private var settings: Settings? = null
     private val _marks = MutableStateFlow(Marks())
     private val _theme = MutableStateFlow(ThemeMode.System)
-    private val _hideStatusBar = MutableStateFlow(false)
     private val _sidebarVisibility = MutableStateFlow(SidebarVisibility())
     val marks: StateFlow<Marks> = _marks.asStateFlow()
     val theme: StateFlow<ThemeMode> = _theme.asStateFlow()
-    val hideStatusBar: StateFlow<Boolean> = _hideStatusBar.asStateFlow()
     val sidebarVisibility: StateFlow<SidebarVisibility> = _sidebarVisibility.asStateFlow()
 
     @Synchronized
-    fun init(context: Context) {
-        val ctx = context.applicationContext ?: context
-        if (settings != null && appContext === ctx) {
-            val s = settings!!
-            _sidebarVisibility.value = s.sidebarVisibility
+    fun init() {
+        if (settings != null) {
+            _sidebarVisibility.value = settings!!.sidebarVisibility
             return
         }
-        appContext = ctx
-        val s = Settings(ctx)
+        val s = Settings()
         settings = s
         _marks.value = Marks.parse(s.marks)
         TagIndex.marks = _marks.value
         _theme.value = s.themeMode
-        _hideStatusBar.value = s.hideStatusBar
         _sidebarVisibility.value = s.sidebarVisibility
     }
 
@@ -58,11 +50,6 @@ object SharedUi {
     fun setTheme(t: ThemeMode) {
         _theme.value = t
         settings?.themeMode = t
-    }
-
-    fun setHideStatusBar(hide: Boolean) {
-        _hideStatusBar.value = hide
-        settings?.hideStatusBar = hide
     }
 
     fun setSidebarVisibility(visibility: SidebarVisibility) {

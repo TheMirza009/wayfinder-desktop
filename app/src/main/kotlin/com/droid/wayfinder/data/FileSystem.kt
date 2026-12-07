@@ -47,11 +47,23 @@ inline fun <R> OutputStream.useCommit(block: (OutputStream) -> R): R =
 
 class LocalFileSystem : FileSystem {
     private fun toEntry(f: File): FileEntry {
-        val mode = FileInfo.mode(f.path)
+        val path = f.toPath()
+        val attrs = runCatching {
+            java.nio.file.Files.readAttributes(path, "unix:mode,size,lastModifiedTime", java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }.getOrNull()
+        val mode = (attrs?.get("mode") as? Int) ?: 0
+        val isLink = (mode and 0xF000) == 0xA000
+        // A link counts as a folder when its target is one (one extra stat, links only).
+        val isDir = if (isLink) java.nio.file.Files.isDirectory(path) else (mode and 0xF000) == 0x4000
+        val size = when {
+            isDir -> 0L
+            isLink -> runCatching { java.nio.file.Files.size(path) }.getOrDefault(0L)
+            else -> (attrs?.get("size") as? Long) ?: 0L
+        }
+        val modified = (attrs?.get("lastModifiedTime") as? java.nio.file.attribute.FileTime)?.toMillis() ?: 0L
         return FileEntry(
-            path = f.path, name = f.name, isDir = f.isDirectory,
-            size = if (f.isDirectory) 0 else f.length(), modified = f.lastModified(), isHidden = f.isHidden || f.name.startsWith("."),
-            mode = mode, isLink = if (mode != 0) FileInfo.typeChar(mode) == 'l' else FileInfo.isSymlink(f.path),
+            path = f.path, name = f.name, isDir = isDir, size = size, modified = modified,
+            isHidden = f.name.startsWith("."), mode = mode, isLink = isLink,
         )
     }
 

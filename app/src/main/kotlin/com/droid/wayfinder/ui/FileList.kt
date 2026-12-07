@@ -17,13 +17,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.res.stringResource
 import com.droid.wayfinder.R
 import com.droid.wayfinder.data.sortEntries
-import android.app.Activity
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Star
@@ -31,10 +28,6 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.draganddrop.DragAndDropEvent
-import androidx.compose.ui.draganddrop.DragAndDropTarget
-import androidx.compose.ui.draganddrop.mimeTypes
-import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.text.font.FontFamily
 import com.droid.wayfinder.data.FileInfo
 import com.droid.wayfinder.data.RecentsFilter
@@ -77,13 +70,10 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material.icons.outlined.WifiFind
@@ -127,7 +117,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -149,10 +138,9 @@ import com.droid.wayfinder.data.SortKey
 import com.droid.wayfinder.data.ViewMode
 import com.droid.wayfinder.data.formatSize
 import com.droid.wayfinder.data.headerLabel
-import android.view.PointerIcon as AndroidPointerIcon
+import com.droid.wayfinder.platform.stringResource
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** Holds per-tab scroll state so switching tabs keeps your place. */
 class ScrollStates {
@@ -206,12 +194,7 @@ private fun Pane(vm: BrowserViewModel, s: AppState, tab: TabState, right: Boolea
                 .dropTarget(tab.path.takeIf { !FsPath.isVirtual(it) }).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val paneIcon = if (com.droid.wayfinder.data.SystemDocumentsBridge.isPhonePath(tab.path)) {
-                Icons.Outlined.Smartphone
-            } else {
-                Icons.Outlined.FolderOpen
-            }
-            Icon(paneIcon, null, Modifier.size(16.dp), tint = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant)
+            Icon(Icons.Outlined.FolderOpen, null, Modifier.size(16.dp), tint = if (active) cs.onSecondaryContainer else cs.onSurfaceVariant)
             Text(
                 s.displayPath(tab.path, " / "), Modifier.weight(1f).padding(start = 8.dp),
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.StartEllipsis,
@@ -246,12 +229,7 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
         }
     }
 
-    Column(Modifier.fillMaxSize().externalDrop(vm, tab.path)) {
-        if (tab.path == FsPath.PHONE_ROOT && (s.phoneConnected || s.quickAccessAvailable)) {
-            Box(Modifier.trackContentAuxFocus("phone_banner")) {
-                PhoneQuickAccessBanner(vm, s.pairedPhone, s.quickAccessAvailable)
-            }
-        }
+    Column(Modifier.fillMaxSize()) {
         BoxWithConstraints(
             Modifier.weight(1f).fillMaxWidth().then(
                 if (emptyPaneFocusable) {
@@ -277,146 +255,6 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
             }
         }
     }
-}
-
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-internal fun PhoneQuickAccessBanner(
-    vm: BrowserViewModel,
-    phone: com.droid.wayfinder.data.PairedPhone?,
-    quickAccessAvailable: Boolean,
-) {
-    val cs = MaterialTheme.colorScheme
-    val phoneName = phone?.name ?: "Phone"
-    val subtitle = phone?.subtitle ?: if (quickAccessAvailable) "Cross-Device Services" else "Internal Storage"
-    val btnMod = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).focusRing(RoundedCornerShape(20.dp))
-    Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = cs.surfaceContainerHigh,
-        tonalElevation = 1.dp,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val compact = maxWidth < 620.dp
-            val actions: @Composable () -> Unit = {
-                if (quickAccessAvailable) {
-                    Button(onClick = { vm.openCrossDevicePhoneInSystemFiles() }, modifier = btnMod, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                        Icon(Icons.Outlined.Smartphone, null, Modifier.size(16.dp))
-                        Text("Browse in Files", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(onClick = { vm.openQuickShareFolder() }, modifier = btnMod, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                        Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp))
-                        Text("Quick Share", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                    }
-                } else {
-                    Button(onClick = { vm.openQuickShareFolder() }, modifier = btnMod, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                        Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp))
-                        Text("Quick Share", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                    }
-                }
-                OutlinedButton(onClick = { vm.openPhoneHubSettings() }, modifier = btnMod, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                    Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp))
-                    Text("Phone Hub", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                }
-            }
-            if (compact) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Smartphone, null, Modifier.size(24.dp), tint = cs.primary)
-                        Column(Modifier.padding(start = 12.dp)) {
-                            Text("$phoneName · $subtitle", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            Text("Paired with laptop via Cross-Device Services / Phone Hub", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                            Text(stringResource(R.string.phone_privilege_note), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        }
-                    }
-                    androidx.compose.foundation.layout.FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) { actions() }
-                }
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.Smartphone, null, Modifier.size(24.dp), tint = cs.primary)
-                        Column(Modifier.padding(start = 12.dp, end = 12.dp)) {
-                            Text("$phoneName · $subtitle", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            Text("Paired with laptop via Cross-Device Services / Phone Hub", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                            Text(stringResource(R.string.phone_privilege_note), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        }
-                    }
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) { actions() }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Accepts files dragged in from other apps (system drag and drop) and copies them into [dest].
- * In-app drags use [DragController] instead, so they never reach this target.
- */
-@Composable
-private fun Modifier.externalDrop(vm: BrowserViewModel, dest: String): Modifier {
-    val activity = LocalContext.current.findActivity()
-    val windowDragId = LocalWindowDragId.current
-    val cs = MaterialTheme.colorScheme
-    val hovering = remember { mutableStateOf(false) }
-    val target = remember(dest, activity, windowDragId) {
-        object : DragAndDropTarget {
-            override fun onDrop(event: DragAndDropEvent): Boolean {
-                hovering.value = false
-                val de = event.toAndroidDragEvent()
-                val sameWinState = de.localState as? WayfinderDragLocalState
-                if (sameWinState != null && sameWinState.windowId == windowDragId) {
-                    return false
-                }
-                @Suppress("UNCHECKED_CAST")
-                val localPaths = sameWinState?.paths ?: (de.localState as? List<String>)
-                if (!localPaths.isNullOrEmpty()) {
-                    val copy = sameWinState?.initialCopyMode ?: false
-                    if (dest !in localPaths && (copy || localPaths.any { FsPath.parent(it) != dest })) {
-                        vm.dropOn(dest, localPaths, copy = copy)
-                    }
-                    return true
-                }
-                val clip = de.clipData ?: return false
-                val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
-                if (uris.isEmpty()) return false
-                val perms = activity?.requestDragAndDropPermissions(de)
-                vm.importUris(uris, dest) { perms?.release() }
-                return true
-            }
-            override fun onEntered(event: DragAndDropEvent) { hovering.value = true }
-            override fun onExited(event: DragAndDropEvent) { hovering.value = false }
-            override fun onEnded(event: DragAndDropEvent) { hovering.value = false }
-        }
-    }
-    return this
-        .dragAndDropTarget(
-            shouldStartDragAndDrop = { e ->
-                val mimes = e.mimeTypes()
-                if (com.droid.wayfinder.data.MIME_WAYFINDER_TAB in mimes) {
-                    false
-                } else {
-                    val local = runCatching { e.toAndroidDragEvent().localState as? WayfinderDragLocalState }.getOrNull()
-                    if (local != null && local.windowId == windowDragId) {
-                        false
-                    } else {
-                        (!FsPath.isReadOnly(dest) || dest == FsPath.PHONE_ROOT) && mimes.isNotEmpty()
-                    }
-                }
-            },
-            target = target,
-        )
-        .then(if (hovering.value) Modifier.border(2.dp, cs.primary, RoundedCornerShape(12.dp)).background(cs.primary.copy(alpha = 0.06f)) else Modifier)
 }
 
 /** Pin, star, and color-tag badges shown next to an item's name. */
@@ -467,10 +305,6 @@ private fun ErrorView(vm: BrowserViewModel, tab: TabState) {
     val e = tab.error!!
     val btnMod = emptyBtnMod()
     CenterMessage(Icons.Outlined.ErrorOutline, "Can't open this location", e.message) {
-        if (FsPath.isGdrive(tab.path)) {
-            val email = tab.path.removePrefix("gdrive://").substringBefore('/')
-            Button({ vm.requestMountSaf(email) }, modifier = btnMod) { Text("Mount via File Picker (SAF)") }
-        }
         if (e.authHost != null) {
             if (FsPath.isOneDrive(e.authHost)) {
                 val accId = e.authHost.removePrefix("onedrive://").substringBefore('/').takeIf { it.isNotBlank() }
@@ -570,54 +404,6 @@ private fun EmptyView(vm: BrowserViewModel, s: AppState, tab: TabState) {
             }
             tab.path == FsPath.RECENTS_ROOT -> CenterMessage(Icons.Outlined.History, stringResource(R.string.empty_recents_title), "Files changed in the last 30 days appear here.")
             tab.path == FsPath.STARRED_ROOT -> CenterMessage(Icons.Outlined.StarOutline, stringResource(R.string.empty_starred_title), "Right-click a file or folder and choose “Add to Starred”.")
-            tab.path == FsPath.PHONE_ROOT -> {
-                val isUsbMtp = s.pairedPhone?.transport == com.droid.wayfinder.data.PhoneTransport.USB_MTP
-                val note = stringResource(R.string.phone_privilege_note)
-                val btnMod = emptyBtnMod()
-                CenterMessage(
-                    Icons.Outlined.Smartphone,
-                    s.pairedPhone?.name ?: if (s.quickAccessAvailable) "Cross-Device Phone" else "Connect Phone Storage",
-                    when {
-                        s.pairedPhone != null && !s.pairedPhone.isMounted && isUsbMtp ->
-                            "Select ${s.pairedPhone.name} in the system folder picker once to browse all folders over USB File Transfer (MTP)."
-                        s.quickAccessAvailable ->
-                            "Open your Cross-Device phone in a side-by-side Files window (and drag files straight into Wayfinder), import files wirelessly, or connect over USB File Transfer (MTP) to mount phone folders."
-                        s.pairedPhone != null && !s.pairedPhone.isMounted ->
-                            "Import files wirelessly from ${s.pairedPhone.name} via Cross-Device Services, or connect over USB File Transfer (MTP) to mount full phone folders."
-                        else ->
-                            "Import files wirelessly from a phone linked in Cross-Device Services (Phone Hub), or connect via USB File Transfer (MTP) to mount phone folders."
-                    } + "\n\n$note",
-                ) {
-                    if (isUsbMtp) {
-                        Button({ vm.requestMountPhoneStorage(s.pairedPhone) }, modifier = btnMod) {
-                            Icon(Icons.Outlined.Smartphone, null, Modifier.size(18.dp))
-                            Text("Mount USB phone folders…", Modifier.padding(start = 6.dp))
-                        }
-                        if (s.quickAccessAvailable) {
-                            OutlinedButton({ vm.openCrossDevicePhoneInSystemFiles() }, modifier = btnMod) { Text("Browse phone in Files window") }
-                        }
-                        OutlinedButton({ vm.requestImportFromPhone() }, modifier = btnMod) { Text("Import files…") }
-                    } else if (s.quickAccessAvailable) {
-                        Button({ vm.openCrossDevicePhoneInSystemFiles() }, modifier = btnMod) {
-                            Icon(Icons.Outlined.Smartphone, null, Modifier.size(18.dp))
-                            Text("Browse phone in Files window", Modifier.padding(start = 6.dp))
-                        }
-                        OutlinedButton({ vm.requestImportFromPhone() }, modifier = btnMod) { Text("Import files from phone…") }
-                        OutlinedButton({ vm.requestMountPhoneStorage(s.pairedPhone) }, modifier = btnMod) { Text("Mount USB phone (MTP)…") }
-                    } else {
-                        Button({ vm.requestImportFromPhone() }, modifier = btnMod) {
-                            Icon(Icons.Outlined.Smartphone, null, Modifier.size(18.dp))
-                            Text("Import files from phone…", Modifier.padding(start = 6.dp))
-                        }
-                        OutlinedButton({ vm.requestMountPhoneStorage(s.pairedPhone) }, modifier = btnMod) { Text("Mount USB phone (MTP)…") }
-                    }
-                    if (!s.bluetoothPermissionGranted) {
-                        OutlinedButton({ vm.requestBluetoothPermission() }, modifier = btnMod) { Text("Allow Bluetooth detection") }
-                    }
-                    OutlinedButton({ vm.openPhoneHubSettings() }, modifier = btnMod) { Text("Phone Hub settings") }
-                    OutlinedButton({ vm.openQuickShareFolder() }, modifier = btnMod) { Text("Quick Share folder") }
-                }
-            }
             FsPath.tagOf(tab.path) != null -> CenterMessage(Icons.AutoMirrored.Outlined.Label, "Nothing tagged “${FsPath.name(tab.path)}”", "Right-click items and choose Color tags to label them.")
             FsPath.isZip(tab.path) -> CenterMessage(Icons.Outlined.FolderOpen, "This folder in the archive is empty", null)
             tab.path == FsPath.SMB_ROOT -> CenterMessage(
@@ -784,27 +570,6 @@ private fun interiorVisibleGridPaths(state: LazyGridState): List<String> {
     return mapped.ifEmpty { info.mapNotNull { it.key as? String } }
 }
 
-private const val ROW_FIXED_OVERHEAD_DP = 82f // 48dp row horizontal padding + 34dp leading icon/gap
-
-/** Returns the visible metadata columns in order that fit within [widthDp] while keeping `Name >= 140.dp`. */
-internal fun visibleColumnsForWidthDp(s: AppState, widthDp: Float, fontScale: Float = 1f): List<SortKey> {
-    val scale = fontScale.coerceIn(1f, 1.35f)
-    val availableForMetadataDp = (widthDp - ROW_FIXED_OVERHEAD_DP - MIN_NAME_COLUMN_WIDTH_DP).coerceAtLeast(0f)
-    val out = ArrayList<SortKey>(s.columnOrder.size)
-    var usedDp = 0f
-    for (col in s.columnOrder) {
-        if (col == SortKey.Name || !s.isColumnVisible(col)) continue
-        val colWidthDp = s.columnWidth(col) * scale
-        if (usedDp + colWidthDp <= availableForMetadataDp + 0.5f) {
-            out += col
-            usedDp += colWidthDp
-        } else {
-            break
-        }
-    }
-    return out
-}
-
 /** Returns the visible metadata columns in order that fit within [width] while keeping `Name >= 140.dp`. */
 internal fun visibleColumnsForWidth(s: AppState, width: Dp, fontScale: Float = 1f): List<SortKey> =
     visibleColumnsForWidthDp(s, width.value, fontScale)
@@ -823,58 +588,16 @@ fun columnsMenu(vm: BrowserViewModel, s: AppState): List<MenuEntry> = listOf(
 private val COLUMN_DIVIDER_GUTTER = 10.dp
 private val COLUMN_END_PAD = 4.dp
 
-/** Builds a crisp column-resize pointer icon (`←|→`: vertical line with left/right arrows). */
-private fun createColumnResizePointerIcon(ctx: android.content.Context): PointerIcon {
-    return try {
-        val d = ctx.resources.displayMetrics.density.coerceIn(1f, 4f)
-        val sizePx = (24f * d).roundToInt().coerceIn(24, 96)
-        val bmp = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
-        bmp.density = ctx.resources.displayMetrics.densityDpi
-        val canvas = android.graphics.Canvas(bmp)
-        fun u(dp: Float): Float = dp * (sizePx / 24f)
-        val path = android.graphics.Path().apply {
-            // Center vertical divider bar
-            moveTo(u(12f), u(4.5f))
-            lineTo(u(12f), u(19.5f))
-            // Left arrow (shaft + chevron)
-            moveTo(u(9.5f), u(12f))
-            lineTo(u(3.8f), u(12f))
-            moveTo(u(6.8f), u(8.8f))
-            lineTo(u(3.5f), u(12f))
-            lineTo(u(6.8f), u(15.2f))
-            // Right arrow (shaft + chevron)
-            moveTo(u(14.5f), u(12f))
-            lineTo(u(20.2f), u(12f))
-            moveTo(u(17.2f), u(8.8f))
-            lineTo(u(20.5f), u(12f))
-            lineTo(u(17.2f), u(15.2f))
-        }
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.STROKE
-            strokeCap = android.graphics.Paint.Cap.ROUND
-            strokeJoin = android.graphics.Paint.Join.ROUND
-        }
-        paint.color = android.graphics.Color.WHITE
-        paint.strokeWidth = u(3.4f)
-        canvas.drawPath(path, paint)
-        paint.color = android.graphics.Color.BLACK
-        paint.strokeWidth = u(1.6f)
-        canvas.drawPath(path, paint)
-        val center = sizePx / 2f
-        PointerIcon(AndroidPointerIcon.create(bmp, center, center))
-    } catch (_: Throwable) {
-        PointerIcon(AndroidPointerIcon.getSystemIcon(ctx, AndroidPointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW))
-    }
-}
+/** The system horizontal-resize cursor shown over column dividers. */
+private fun createColumnResizePointerIcon(): PointerIcon = PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR))
 
 @Composable
 private fun DetailsHeader(vm: BrowserViewModel, s: AppState, tab: TabState, width: Dp) {
     val cs = MaterialTheme.colorScheme
-    val ctx = LocalContext.current
     val menu = LocalMenu.current
     val density = LocalDensity.current
     val fontScale = density.fontScale.coerceIn(1f, 1.35f)
-    val resizeCursor = remember(ctx, density.density) { createColumnResizePointerIcon(ctx) }
+    val resizeCursor = remember { createColumnResizePointerIcon() }
     val visibleCols = visibleColumnsForWidth(s, width, fontScale)
     var origin by remember { androidx.compose.runtime.mutableStateOf(Offset.Zero) }
     Column {

@@ -3,9 +3,6 @@
 
 package com.droid.wayfinder.security
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.data.FsPath
 import com.droid.wayfinder.data.OneDriveAccount
 import com.droid.wayfinder.data.OneDriveAccountStore
@@ -13,6 +10,7 @@ import com.droid.wayfinder.data.OneDriveAuthManager
 import com.droid.wayfinder.data.OneDriveRestFileSystem
 import com.droid.wayfinder.data.OneDriveTokens
 import com.droid.wayfinder.data.TokenCipher
+import com.droid.wayfinder.platform.Prefs
 import com.sun.net.httpserver.HttpServer
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -21,18 +19,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.annotation.Config
+import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.util.UUID
 
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
 class OneDriveSecurityTest {
 
-    private lateinit var ctx: Context
+    @get:Rule val tmp = TemporaryFolder()
+    private val prefs by lazy { Prefs.open("t-${UUID.randomUUID()}", tmp.newFolder()) }
     private var server: HttpServer? = null
 
     private object NoopTestCipher : TokenCipher {
@@ -40,14 +37,9 @@ class OneDriveSecurityTest {
         override fun decrypt(encoded: String): String? = encoded.removePrefix("ENC:").takeIf { encoded.startsWith("ENC:") }
     }
 
-    @Before
-    fun setUp() {
-        ctx = ApplicationProvider.getApplicationContext()
-        ctx.getSharedPreferences(OneDriveAccountStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
-    }
-
     @After
     fun tearDown() {
+        Prefs.flush()
         server?.stop(0)
         server = null
     }
@@ -76,7 +68,7 @@ class OneDriveSecurityTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = OneDriveAccountStore(ctx, cipher = NoopTestCipher)
+        val store = OneDriveAccountStore(prefs = prefs, cipher = NoopTestCipher)
         store.save(
             OneDriveAccount(
                 accountId = "sec@outlook.com",
@@ -95,7 +87,7 @@ class OneDriveSecurityTest {
             graphBaseUrl = "$base/v1.0",
             clientOverride = OkHttpClient(),
         )
-        val fs = OneDriveRestFileSystem(ctx, auth, graphBaseUrl = "$base/v1.0")
+        val fs = OneDriveRestFileSystem(tmp.newFolder(), auth, graphBaseUrl = "$base/v1.0")
 
         val listed = fs.list("onedrive://sec@outlook.com")
         assertEquals(listOf("Safe Report (2026).pdf"), listed.map { it.name })
@@ -139,7 +131,7 @@ class OneDriveSecurityTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = OneDriveAccountStore(ctx, cipher = NoopTestCipher)
+        val store = OneDriveAccountStore(prefs = prefs, cipher = NoopTestCipher)
         store.save(
             OneDriveAccount(
                 accountId = "sec@outlook.com",
@@ -159,7 +151,7 @@ class OneDriveSecurityTest {
             clientOverride = OkHttpClient(),
         )
         val fs = OneDriveRestFileSystem(
-            ctx, auth, graphBaseUrl = "$base/v1.0",
+            tmp.newFolder(), auth, graphBaseUrl = "$base/v1.0",
             simpleUploadLimitBytes = 10L,
             uploadChunkBytes = 320 * 1024,
         )

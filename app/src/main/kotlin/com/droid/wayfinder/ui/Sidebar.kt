@@ -3,7 +3,6 @@
 
 package com.droid.wayfinder.ui
 
-import android.view.PointerIcon as AndroidPointerIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -32,7 +31,6 @@ import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.UnfoldLess
@@ -52,7 +50,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.AddToDrive
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Eject
@@ -85,39 +82,32 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.droid.wayfinder.R
 import com.droid.wayfinder.data.FsPath
+import com.droid.wayfinder.platform.stringResource
 
 private data class TreeRowData(
     val path: String, val label: String, val icon: ImageVector, val tint: Color?, val depth: Int,
     val expanded: Boolean, val loading: Boolean, val expandable: Boolean,
     val subtitle: String? = null,
-    val isBeta: Boolean = false,
-    val driveAccount: com.droid.wayfinder.data.DriveAccount? = null,
     val oneDriveAccount: com.droid.wayfinder.data.OneDriveAccount? = null,
     val dropboxAccount: com.droid.wayfinder.data.DropboxAccount? = null,
-    val pairedPhone: com.droid.wayfinder.data.PairedPhone? = null,
 )
 
 private fun flatten(
     path: String, label: String, icon: ImageVector, tint: Color?, depth: Int, s: AppState, out: MutableList<TreeRowData>,
     subtitle: String? = null,
-    isBeta: Boolean = false,
-    driveAccount: com.droid.wayfinder.data.DriveAccount? = null,
     oneDriveAccount: com.droid.wayfinder.data.OneDriveAccount? = null,
     dropboxAccount: com.droid.wayfinder.data.DropboxAccount? = null,
-    pairedPhone: com.droid.wayfinder.data.PairedPhone? = null,
 ) {
     val expanded = path in s.tree.expanded
     val kids = s.tree.children[path]
-    out += TreeRowData(path, label, icon, tint, depth, expanded, path in s.tree.loading, kids == null || kids.isNotEmpty(), subtitle, isBeta, driveAccount, oneDriveAccount, dropboxAccount, pairedPhone)
+    out += TreeRowData(path, label, icon, tint, depth, expanded, path in s.tree.loading, kids == null || kids.isNotEmpty(), subtitle, oneDriveAccount, dropboxAccount)
     if (expanded && kids != null) {
         kids.filter { s.showHidden || !it.isHidden }.forEach {
             flatten(it.path, it.name, if (it.isShare) Icons.Outlined.FolderShared else Icons.Outlined.Folder, null, depth + 1, s, out)
@@ -136,25 +126,10 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
     // Inside an archive the tree highlights the folder that holds the .zip.
     val treePath = FsPath.zipSplit(activePath)?.first?.let { FsPath.parent(it) } ?: activePath
     val vis = s.sidebarVisibility
-    val locations = remember(s.roots, s.linuxRootPath, s.tree, s.showHidden, vis.linuxFiles) {
+    val locations = remember(s.roots, s.tree, s.showHidden) {
         buildList {
             s.roots.forEach {
-                val isLinux = com.droid.wayfinder.data.GooglebookEcosystem.isLinuxLocation(it.path, it.label, s.linuxRootPath)
-                if (!isLinux || vis.linuxFiles) {
-                    flatten(it.path, it.label, rootIcon(it.removable), null, 0, s, this, it.subtitle, isBeta = isLinux)
-                }
-            }
-        }
-    }
-    val driveRows = remember(s.driveAccounts, s.tree, s.showHidden, vis.googleDrive) {
-        if (!vis.googleDrive) emptyList() else buildList {
-            s.driveAccounts.forEach { acc ->
-                val rootPath = acc.mountPath ?: "gdrive://${acc.email}/root"
-                if (acc.isMounted && acc.mountPath != null) {
-                    flatten(acc.mountPath, acc.title, Icons.Outlined.Cloud, null, 0, s, this, acc.email, driveAccount = acc)
-                } else {
-                    add(TreeRowData(rootPath, acc.title, Icons.Outlined.Cloud, null, 0, false, false, false, acc.email, driveAccount = acc))
-                }
+                flatten(it.path, it.label, rootIcon(it.removable), null, 0, s, this, it.subtitle)
             }
         }
     }
@@ -192,42 +167,11 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             }
         }
     }
-    val phoneRows = remember(s.pairedPhone, s.quickAccessAvailable, s.tree, s.showHidden, vis.phone) {
-        if (!vis.phone) emptyList() else buildList {
-            val phone = s.pairedPhone ?: if (s.quickAccessAvailable) {
-                com.droid.wayfinder.data.PairedPhone(
-                    name = "Phone",
-                    subtitle = "Cross-Device · Browse or import",
-                    path = FsPath.PHONE_ROOT,
-                    isConnected = true,
-                    authority = com.droid.wayfinder.data.PhoneDetector.QUICK_ACCESS_AUTHORITY,
-                    isMounted = false,
-                    transport = com.droid.wayfinder.data.PhoneTransport.QUICK_ACCESS,
-                )
-            } else {
-                null
-            }
-            if (phone != null) {
-                if (phone.isMounted && phone.path != FsPath.PHONE_ROOT) {
-                    flatten(phone.path, phone.name, Icons.Outlined.Smartphone, null, 0, s, this, phone.subtitle, isBeta = true, pairedPhone = phone)
-                } else {
-                    add(TreeRowData(FsPath.PHONE_ROOT, phone.name, Icons.Outlined.Smartphone, null, 0, false, false, false, phone.subtitle, isBeta = true, pairedPhone = phone))
-                }
-            }
-        }
-    }
-    val specialMountPaths = remember(s.driveAccounts, s.pairedPhone) {
-        s.driveAccounts.mapNotNull { it.mountPath }.toSet() +
-            setOfNotNull(s.pairedPhone?.path?.takeIf { it != FsPath.PHONE_ROOT })
-    }
-    // Saved servers and cloud / SAF mounts first (with eject buttons), filtering out those mapped to Drive accounts or Phone
-    val mountRows = remember(s.mounts, s.linuxRootPath, s.tree, s.showHidden, specialMountPaths, vis.networkAndCloud, vis.linuxFiles) {
+    // Saved servers first (with eject buttons)
+    val mountRows = remember(s.mounts, s.tree, s.showHidden, vis.networkAndCloud) {
         if (!vis.networkAndCloud) emptyList() else buildList {
-            s.mounts.filter { it.path !in specialMountPaths }.forEach { m ->
-                val isLinux = com.droid.wayfinder.data.GooglebookEcosystem.isLinuxLocation(m.path, m.label, s.linuxRootPath)
-                if (!isLinux || vis.linuxFiles) {
-                    flatten(m.path, m.label, if (m.saf) Icons.Outlined.Cloud else Icons.Outlined.Dns, null, 0, s, this, isBeta = isLinux)
-                }
+            s.mounts.forEach { m ->
+                flatten(m.path, m.label, Icons.Outlined.Dns, null, 0, s, this)
             }
         }
     }
@@ -350,82 +294,8 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             })
         }; n++
         locStart[0] = n
-        items(locations, key = { "loc${it.path}" }) { r -> TreeItem(vm, s, r, treePath, menu) }
-        if (vis.linuxFiles && s.linuxProviderAuthority != null && s.linuxRootPath == null) {
-            item(key = "linux_mount_prompt") {
-                SidebarItem(
-                    label = "Linux files",
-                    icon = Icons.Outlined.Dns,
-                    depth = 0,
-                    selected = false,
-                    dropPath = null,
-                    subtitle = "Click to mount Linux folder",
-                    badge = stringResource(R.string.badge_beta),
-                    onClick = { vm.requestMountLinuxFiles() },
-                    onSecondary = { menu.show(it, sidebarSectionMenu(vm, com.droid.wayfinder.data.SidebarModule.LinuxFiles)) },
-                )
-            }
-        }
-
-        // Paired phone (e.g. Pixel 9 · Internal storage) matching the system Files app layout
-        if (vis.phone) {
-            items(phoneRows, key = { "phone${it.depth}${it.path}" }) { r ->
-                val mount = if (r.depth == 0) s.mounts.firstOrNull { it.path == r.path } else null
-                TreeItem(vm, s, r, activePath, menu, mount = mount)
-            }
-        }
-
-        // Enterprise Work Profile switching via CrossProfileApps
-        if (s.workProfiles.isNotEmpty()) {
-            items(s.workProfiles, key = { "work${it.id}" }) { wp ->
-                SidebarItem(
-                    label = wp.label,
-                    icon = Icons.Outlined.FolderShared,
-                    depth = 0,
-                    selected = false,
-                    dropPath = null,
-                    subtitle = "Managed profile",
-                    onClick = { vm.openWorkProfile(wp) },
-                )
-            }
-        }
-
-        // Google Drive integration matching system Files app
-        if (vis.googleDrive) {
-            item { Divider() }
-            item {
-                SectionTitle(
-                    text = stringResource(R.string.google_drive_section),
-                    onSecondary = { menu.show(it, sidebarSectionMenu(vm, com.droid.wayfinder.data.SidebarModule.GoogleDrive)) },
-                    trailing = {
-                        HeaderAction(Icons.Outlined.AddToDrive, stringResource(R.string.action_mount_drive_folder)) {
-                            if (s.driveAccounts.isEmpty()) vm.requestGoogleAccountSignIn() else vm.requestMountSaf(s.driveAccounts.first().email)
-                        }
-                    },
-                )
-            }
-            if (driveRows.isEmpty()) {
-                item {
-                    SidebarItem(
-                        label = "Sign in to Google Drive…",
-                        icon = Icons.Outlined.Cloud,
-                        depth = 0,
-                        selected = false,
-                        dropPath = null,
-                        subtitle = "Connect account or mount Drive folder",
-                        iconComposable = { GoogleDriveIcon(Modifier.size(20.dp)) },
-                        onClick = { vm.requestGoogleAccountSignIn() },
-                        onSecondary = { menu.show(it, sidebarSectionMenu(vm, com.droid.wayfinder.data.SidebarModule.GoogleDrive)) },
-                    )
-                }
-            } else {
-                items(driveRows, key = { "drive${it.depth}${it.path}" }) { r ->
-                    val mount = if (r.depth == 0) s.mounts.firstOrNull { it.path == r.path } else null
-                    TreeItem(vm, s, r, activePath, menu, mount = mount)
-                }
-            }
-        }
-
+        // Roots nest (Home is also under "/"), so one folder can show twice, always at different depths.
+        items(locations, key = { "loc${it.depth}:${it.path}" }) { r -> TreeItem(vm, s, r, treePath, menu) }
         // Microsoft OneDrive (Personal + Microsoft 365) via Graph v1.0
         if (vis.oneDrive) {
             item { Divider() }
@@ -514,9 +384,6 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             item {
                 SidebarItem("Connect to Server…", Icons.Outlined.Add, 0, false, null, null, onClick = { vm.showConnectDialog() })
             }
-            item {
-                SidebarItem("Mount Cloud / SAF…", Icons.Outlined.AddToDrive, 0, false, null, null, onClick = { vm.requestMountSaf() })
-            }
         }
 
         item { Divider() }
@@ -588,53 +455,34 @@ private fun HeaderAction(
 
 @Composable
 private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePath: String, menu: MenuController, mount: Mount? = null) {
-    val driveAcc = r.driveAccount
     val oneDriveAcc = r.oneDriveAccount
     val dropboxAcc = r.dropboxAccount
-    val phone = r.pairedPhone
     val selected = when {
-        driveAcc != null && !r.expanded ->
-            (driveAcc.mountPath != null && (driveAcc.mountPath == activePath || FsPath.isWithin(driveAcc.mountPath, activePath))) ||
-                activePath.startsWith("gdrive://${driveAcc.email}")
         oneDriveAcc != null && !r.expanded ->
             activePath == oneDriveAcc.rootPath || FsPath.isWithin(oneDriveAcc.rootPath, activePath)
         dropboxAcc != null && !r.expanded ->
             activePath == dropboxAcc.rootPath || FsPath.isWithin(dropboxAcc.rootPath, activePath)
-        phone != null && !r.expanded ->
-            activePath == phone.path || FsPath.isWithin(phone.path, activePath) || activePath == FsPath.PHONE_ROOT
         else -> r.path == activePath
     }
     SidebarItem(
         label = r.label, icon = r.icon, depth = r.depth, selected = selected,
         dropPath = r.path.takeIf { !FsPath.isVirtual(it) && (!FsPath.isSmb(it) || FsPath.parseSmb(it).share != null) },
         subtitle = r.subtitle,
-        badge = if (r.isBeta) stringResource(R.string.badge_beta) else null,
         iconComposable = when {
-            driveAcc != null -> ({ GoogleDriveIcon(Modifier.size(20.dp)) })
             oneDriveAcc != null -> ({ OneDriveIcon(Modifier.size(20.dp)) })
             dropboxAcc != null -> ({ DropboxIcon(Modifier.size(20.dp)) })
             else -> null
         },
         expandable = r.expandable, expanded = r.expanded, loading = r.loading, onToggle = { vm.toggleTree(r.path) },
         trailing = when {
-            driveAcc != null && driveAcc.isMounted && mount != null -> ({
-                HeaderAction(Icons.Outlined.Eject, stringResource(R.string.action_unmount_item, driveAcc.email)) { vm.eject(mount) }
-            })
             oneDriveAcc != null -> ({
                 HeaderAction(Icons.Outlined.Eject, stringResource(R.string.action_sign_out_item, oneDriveAcc.email)) { vm.signOutOneDrive(oneDriveAcc.accountId) }
             })
             dropboxAcc != null -> ({
                 HeaderAction(Icons.Outlined.Eject, stringResource(R.string.action_sign_out_item, dropboxAcc.email)) { vm.signOutDropbox(dropboxAcc.accountId) }
             })
-            phone != null && phone.isMounted && mount != null -> ({
-                HeaderAction(Icons.Outlined.Eject, stringResource(R.string.action_unmount_item, phone.name)) { vm.eject(mount) }
-            })
             mount != null -> ({
-                val ejectDesc = if (mount.saf) {
-                    stringResource(R.string.action_unmount_item, mount.label)
-                } else {
-                    stringResource(R.string.action_disconnect_item, mount.label)
-                }
+                val ejectDesc = stringResource(R.string.action_disconnect_item, mount.label)
                 HeaderAction(Icons.Outlined.Eject, ejectDesc) { vm.eject(mount) }
             })
             r.path in s.pins -> ({ HeaderAction(Icons.Filled.PushPin, stringResource(R.string.action_unpin_item, r.label)) { vm.unpin(r.path) } })
@@ -642,36 +490,25 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
         },
         onClick = {
             when {
-                driveAcc != null -> vm.openDriveAccount(driveAcc)
                 oneDriveAcc != null -> vm.navigate(oneDriveAcc.rootPath)
                 dropboxAcc != null -> vm.navigate(dropboxAcc.rootPath)
-                phone != null -> vm.openPairedPhone(phone)
                 else -> vm.navigate(r.path)
             }
         },
         onMiddle = {
             when {
-                driveAcc != null -> driveAcc.mountPath?.let { vm.newTab(it, activate = false) }
                 oneDriveAcc != null -> vm.newTab(oneDriveAcc.rootPath, activate = false)
                 dropboxAcc != null -> vm.newTab(dropboxAcc.rootPath, activate = false)
-                phone != null -> vm.newTab(phone.path, activate = false)
                 else -> vm.newTab(r.path, activate = false)
             }
         },
         onSecondary = {
             when {
-                driveAcc != null -> menu.show(it, driveAccountMenu(vm, driveAcc, mount))
                 oneDriveAcc != null -> menu.show(it, oneDriveAccountMenu(vm, oneDriveAcc))
                 dropboxAcc != null -> menu.show(it, dropboxAccountMenu(vm, dropboxAcc))
-                phone != null -> menu.show(it, phoneMenu(vm, phone, mount))
                 else -> {
                     val base = sidebarMenu(vm, s, r.path, r.path in s.pins)
-                    val withMount = if (mount == null) base else base + mountMenu(vm, mount)
-                    val isLinux = r.depth == 0 && com.droid.wayfinder.data.GooglebookEcosystem.isLinuxLocation(r.path, r.label, s.linuxRootPath)
-                    menu.show(
-                        it,
-                        if (isLinux) withMount + sidebarSectionMenu(vm, com.droid.wayfinder.data.SidebarModule.LinuxFiles) else withMount,
-                    )
+                    menu.show(it, if (mount == null) base else base + mountMenu(vm, mount))
                 }
             }
         },
@@ -898,9 +735,8 @@ internal fun BetaBadge(text: String, selected: Boolean = false) {
 /** Draggable divider that resizes the sidebar. */
 @Composable
 fun SidebarHandle(width: Float, onWidth: (Float) -> Unit) {
-    val ctx = LocalContext.current
     val density = LocalDensity.current
-    val cur = remember(ctx) { PointerIcon(AndroidPointerIcon.getSystemIcon(ctx, AndroidPointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)) }
+    val cur = remember { PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR)) }
     val current by androidx.compose.runtime.rememberUpdatedState(width)
     var w = width
     Box(

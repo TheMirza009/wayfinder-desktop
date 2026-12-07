@@ -3,12 +3,6 @@
 
 package com.droid.wayfinder.data
 
-import android.content.ContentResolver
-import android.content.Context
-import android.os.Bundle
-import android.os.CancellationSignal
-import android.provider.DocumentsContract
-import android.provider.MediaStore
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -22,12 +16,9 @@ import java.util.PriorityQueue
 import kotlinx.coroutines.CancellationException
 
 /**
- * Discovers recently modified local files via a hybrid strategy:
- *  1. [queryMediaStore] performs a fast indexed SQLite lookup against [MediaStore.Files] for instant cold-start results.
- *  2. [scan] performs a pruned single-syscall NIO breadth-first walk so files created via POSIX / Linux VM
- *     (before Android's MediaScanner indexes them) still appear.
+ * Discovers recently modified local files with [scan], a pruned single-syscall NIO breadth-first walk.
  *
- * Both paths exclude `.nomedia` folder trees, hidden paths, root `Android/`, symbolic links, non-regular
+ * It excludes `.nomedia` folder trees, hidden paths, root `Android/`, symbolic links, non-regular
  * special files (FIFOs/sockets/devices), private app storage, generated build/dependency directories
  * (`build/`, `node_modules/`, `__pycache__/`, virtualenvs, etc.), and compiler intermediate files.
  */
@@ -165,98 +156,6 @@ object RecentFiles {
         return rf
     }
 
-    internal fun privateAppDirs(context: Context): List<String> = buildList {
-        context.applicationInfo?.dataDir?.takeIf { it.isNotBlank() }?.let { d ->
-            add(d)
-            tryOrNull { File(d).canonicalPath }?.let { add(it) }
-        }
-        tryOrNull { context.createDeviceProtectedStorageContext().dataDir }
-            ?.path
-            ?.takeIf { it.isNotBlank() }
-            ?.let { d ->
-                add(d)
-                tryOrNull { File(d).canonicalPath }?.let { add(it) }
-            }
-    }.distinct()
-
-    private fun isAncestorExcluded(
-        dirPath: String,
-        rootPath: String,
-        skip: (File) -> Boolean,
-        memo: MutableMap<String, Boolean>,
-    ): Boolean {
-        memo[dirPath]?.let { return it }
-        if (dirPath != rootPath && dirPath.contains('/')) {
-            val parent = dirPath.substringBeforeLast('/').ifEmpty { "/" }
-            if (parent.length >= rootPath.length && isAncestorExcluded(parent, rootPath, skip, memo)) {
-                memo[dirPath] = true
-                return true
-            }
-        }
-        val dir = File(dirPath)
-        val excluded = (dirPath != rootPath && FileInfo.isSymlink(dirPath)) ||
-            skip(dir) ||
-            hasDirExclusionMarkerFast(dir) ||
-            isExcludedBuildDir(dir.name, if (dirPath == rootPath) null else dir.parentFile)
-        memo[dirPath] = excluded
-        return excluded
-    }
-
-    /**
-     * Validates an untrusted `_data` path from [MediaStore] against [normalizedRoots], rejecting NUL bytes,
-     * relative paths, traversal segments (`.` / `..`), hidden dot segments, system prefixes, case-insensitive
-     * root `Android/`, build folders, and compiler intermediate files. Returns `(cleanPath, matchedRoot)` or `null`.
-     */
-    fun isSafeMediaStorePath(rawPath: String?, normalizedRoots: List<String>): Pair<String, String>? {
-        if (rawPath.isNullOrBlank() || !rawPath.startsWith('/') || rawPath.length > MAX_PATH_CHARS || rawPath.contains('\u0000')) {
-            return null
-        }
-        val clean = rawPath.trimEnd('/').ifEmpty { "/" }
-        if (FORBIDDEN_SYSTEM_PREFIXES.any { FsPath.isWithin(it, clean) }) return null
-        val matchedRoot = normalizedRoots
-            .sortedByDescending { it.length }
-            .firstOrNull { root ->
-                if (root == "/") false else clean.startsWith("$root/")
-            } ?: return null
-        val rel = clean.removePrefix("$matchedRoot/")
-        if (rel.isEmpty()) return null
-        val segs = rel.split('/')
-        if (segs.size > FsPath.MAX_DEPTH) return null
-        if (segs.any { !FsPath.isSafeName(it) || it.startsWith('.') }) return null
-        if (segs.first().equals("Android", ignoreCase = true)) return null
-        for (i in 0 until segs.lastIndex) {
-            if (segs[i] in EXCLUDED_BUILD_DIRS) return null
-        }
-        if (isExcludedArtifactFile(segs.last())) return null
-        return clean to matchedRoot
-    }
-
-    internal fun buildMediaStoreSelection(sinceSec: String, normalizedRoots: List<String>): Pair<String, Array<String>> {
-        val clauses = ArrayList<String>(8)
-        val args = ArrayList<String>(9)
-        clauses += "${MediaStore.Files.FileColumns.DATE_MODIFIED} >= ?"
-        args += sinceSec
-        clauses += "(${MediaStore.Files.FileColumns.MIME_TYPE} IS NULL OR " +
-            "(${MediaStore.Files.FileColumns.MIME_TYPE} != ? AND ${MediaStore.Files.FileColumns.MIME_TYPE} != ?))"
-        args += DocumentsContract.Document.MIME_TYPE_DIR
-        args += "resource/folder"
-        val subtreePatterns = listOf(
-            "/Android/" to "%/Android/%",
-            "/node_modules/" to "%/node_modules/%",
-            "/build/" to "%/build/%",
-            "/CMakeFiles/" to "%/CMakeFiles/%",
-            "/DerivedData/" to "%/DerivedData/%",
-            "/." to "%/.%",
-        )
-        for ((core, likePattern) in subtreePatterns) {
-            if (normalizedRoots.none { it.contains(core, ignoreCase = true) }) {
-                clauses += "${MediaStore.Files.FileColumns.DATA} NOT LIKE ?"
-                args += likePattern
-            }
-        }
-        return clauses.joinToString(" AND ") to args.toTypedArray()
-    }
-
     private fun pushBounded(queue: PriorityQueue<FileEntry>, entry: FileEntry, limit: Int) {
         if (limit <= 0) return
         if (queue.size >= limit && entry.modified <= queue.peek()!!.modified) return
@@ -272,112 +171,7 @@ object RecentFiles {
         }
 
     /**
-     * Queries [MediaStore.Files] for files modified at or after [since] under [roots], keeping up to [limit]
-     * newest items per [SearchCategory] bucket while enforcing `.nomedia`, hidden, symlink, private-data,
-     * and build-folder exclusions.
-     */
-    fun queryMediaStore(
-        context: Context,
-        roots: List<String>,
-        since: Long,
-        limit: Int = 200,
-        maxRows: Int = 2_500,
-        skip: (File) -> Boolean = { false },
-        isActive: () -> Boolean = { true },
-        cancellationSignal: CancellationSignal? = null,
-    ): List<FileEntry> {
-        fun keepGoing(): Boolean = isActive() && cancellationSignal?.isCanceled != true
-        if (limit <= 0 || maxRows <= 0 || roots.isEmpty() || !keepGoing()) return emptyList()
-        val privateDirs = privateAppDirs(context)
-        val normalizedRoots = roots.mapNotNull { r ->
-            validateLocalRootDir(r, skip, privateDirs)?.path
-        }.distinct()
-        if (normalizedRoots.isEmpty()) return emptyList()
-
-        val uri = tryOrNull { MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL) } ?: return emptyList()
-        val projection = arrayOf(
-            MediaStore.Files.FileColumns.DATA,
-            MediaStore.Files.FileColumns.DISPLAY_NAME,
-            MediaStore.Files.FileColumns.SIZE,
-            MediaStore.Files.FileColumns.DATE_MODIFIED,
-            MediaStore.Files.FileColumns.MIME_TYPE,
-        )
-        val sinceSec = (since.coerceAtLeast(0L) / 1000L).toString()
-        val (sqlSelection, sqlArgs) = buildMediaStoreSelection(sinceSec, normalizedRoots)
-        val queryArgs = Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, sqlSelection)
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, sqlArgs)
-            putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Files.FileColumns.DATE_MODIFIED))
-            putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
-            putInt(ContentResolver.QUERY_ARG_LIMIT, maxRows)
-        }
-
-        val buckets = newCategoryBuckets()
-        val dirExcludedMemo = HashMap<String, Boolean>()
-        val seenPaths = HashSet<String>()
-        try {
-            context.contentResolver.query(uri, projection, queryArgs, cancellationSignal)?.use { c ->
-                val dataIdx = c.getColumnIndex(MediaStore.Files.FileColumns.DATA)
-                if (dataIdx < 0) return@use
-                val sizeIdx = c.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
-                val modIdx = c.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
-                val mimeIdx = c.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
-                var rows = 0
-                while (rows < maxRows && keepGoing() && c.moveToNext()) {
-                    rows++
-                    val mime = if (mimeIdx >= 0 && !c.isNull(mimeIdx)) c.getString(mimeIdx) else null
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR || mime == "resource/folder") continue
-                    val rawPath = if (!c.isNull(dataIdx)) c.getString(dataIdx) else null
-                    val (cleanPath, matchedRoot) = isSafeMediaStorePath(rawPath, normalizedRoots) ?: continue
-                    if (isForbiddenOrPrivate(cleanPath, privateDirs) || !seenPaths.add(cleanPath)) continue
-                    val rawMod = if (modIdx >= 0 && !c.isNull(modIdx)) c.getLong(modIdx) else 0L
-                    if (rawMod <= 0L) continue
-                    val modMs = if (rawMod > 100_000_000_000L) rawMod else rawMod * 1000L
-                    if (modMs < since) continue
-                    val parentPath = cleanPath.substringBeforeLast('/').ifEmpty { "/" }
-                    if (isAncestorExcluded(parentPath, matchedRoot, skip, dirExcludedMemo)) continue
-                    val name = cleanPath.substringAfterLast('/')
-                    val size = if (sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx).coerceAtLeast(0L) else 0L
-                    val bucket = buckets[SearchCategory.bucketOf(name)]!!
-                    pushBounded(bucket, FileEntry(cleanPath, name, false, size = size, modified = modMs), limit)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Provider unavailable or OperationCanceledException on cancellationSignal.cancel().
-            if (!keepGoing()) return emptyList()
-        }
-
-        val verified = ArrayList<FileEntry>()
-        for (q in buckets.values) {
-            for (candidate in q) {
-                if (!keepGoing()) return emptyList()
-                val nioPath = tryOrNull { Paths.get(candidate.path) } ?: continue
-                val attrs = tryOrNull {
-                    val a = Files.readAttributes(nioPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                    if (a.isRegularFile && !a.isSymbolicLink) a else null
-                } ?: continue
-                val f = File(candidate.path)
-                if (skip(f)) continue
-                val canonical = tryOrNull { f.canonicalPath }
-                if (canonical != null && isForbiddenOrPrivate(canonical, privateDirs)) continue
-                val actualMod = attrs.lastModifiedTime().toMillis().takeIf { it > 0L } ?: candidate.modified
-                if (actualMod < since) continue
-                verified.add(
-                    candidate.copy(
-                        size = attrs.size().coerceAtLeast(0L),
-                        modified = actualMod,
-                        mode = posixModeNoFollow(candidate.path, nioPath),
-                    ),
-                )
-            }
-        }
-        return verified.sortedByDescending { it.modified }
-    }
-
-    /**
-     * Merges [primary] (e.g. [MediaStore] results) with [secondary] (filesystem [scan] results), deduplicating
+     * Merges [primary] (e.g. previous results) with [secondary] (filesystem [scan] results), deduplicating
      * by path, preferring [secondary] metadata, and keeping up to [limitPerCategory] items per category bucket.
      */
     fun merge(

@@ -3,13 +3,11 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import android.net.Uri
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.droid.wayfinder.platform.Prefs
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.junit.After
@@ -20,23 +18,23 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.annotation.Config
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.URI
+import java.util.UUID
 import java.net.URLDecoder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
 class DropboxAuthAndRestTest {
 
-    private lateinit var ctx: Context
+    @get:Rule val tmp = TemporaryFolder()
+    private val prefs by lazy { Prefs.open("t-${UUID.randomUUID()}", tmp.newFolder()) }
     private var server: HttpServer? = null
 
     private object TestCipher : TokenCipher {
@@ -50,21 +48,16 @@ class DropboxAuthAndRestTest {
         override fun decrypt(encoded: String): String? = null
     }
 
-    @Before
-    fun setUp() {
-        ctx = ApplicationProvider.getApplicationContext()
-        ctx.getSharedPreferences(DropboxAccountStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
-    }
-
     @After
     fun tearDown() {
+        Prefs.flush()
         server?.stop(0)
         server = null
     }
 
     @Test
     fun accountStoreEncryptsRefreshTokensAndNeverPersistsPlaintextWhenKeystoreUnavailable() {
-        val store = DropboxAccountStore(ctx, cipher = TestCipher)
+        val store = DropboxAccountStore(prefs = prefs, cipher = TestCipher)
         val acc = DropboxAccount(
             accountId = "dbid:AAH12345",
             email = "alex@example.com",
@@ -76,24 +69,23 @@ class DropboxAuthAndRestTest {
         )
         store.save(acc, DropboxTokens("AT_1", "RT_SECRET_1", 999_999L))
 
-        val rawPrefs = ctx.getSharedPreferences(DropboxAccountStore.PREFS_NAME, Context.MODE_PRIVATE)
-        val rawTok = rawPrefs.getString("tok_dbid-aah12345", null)
+        val rawTok = prefs.getString("tok_dbid-aah12345", null)
         assertEquals("DBX_ENC:RT_SECRET_1", rawTok)
 
         // Fresh store instance rehydrates refresh token from encrypted prefs without keeping access token on disk
-        val reloaded = DropboxAccountStore(ctx, cipher = TestCipher)
+        val reloaded = DropboxAccountStore(prefs = prefs, cipher = TestCipher)
         val hydrated = reloaded.getTokens("dbid:AAH12345")
         assertNotNull(hydrated)
         assertEquals("", hydrated!!.accessToken)
         assertEquals("RT_SECRET_1", hydrated.refreshToken)
 
-        // Failing cipher never writes plaintext refresh tokens to SharedPreferences
-        val brokenStore = DropboxAccountStore(ctx, cipher = FailingCipher)
+        // Failing cipher never writes plaintext refresh tokens to preferences
+        val brokenStore = DropboxAccountStore(prefs = prefs, cipher = FailingCipher)
         brokenStore.save(
             acc.copy(accountId = "broken@example.com"),
             DropboxTokens("AT_2", "SUPER_SECRET_REFRESH", 999_999L),
         )
-        assertNull(rawPrefs.getString("tok_broken@example.com", null))
+        assertNull(prefs.getString("tok_broken@example.com", null))
     }
 
     @Test
@@ -152,7 +144,7 @@ class DropboxAuthAndRestTest {
         val base = "http://127.0.0.1:${srv.address.port}"
 
         var nowMs = 1_000_000L
-        val store = DropboxAccountStore(ctx, cipher = TestCipher)
+        val store = DropboxAccountStore(prefs = prefs, cipher = TestCipher)
         val auth = DropboxAuthManager(
             store = store,
             authorizeBaseUrl = "https://www.dropbox.com/oauth2/authorize",
@@ -169,9 +161,9 @@ class DropboxAuthAndRestTest {
                 aliasLabel = "Acme Team",
                 onLaunchBrowser = { url ->
                     capturedAuthUrl = url
-                    val state = Uri.parse(url).getQueryParameter("state")
+                    val state = url.toHttpUrl().queryParameter("state")
                     DropboxOAuthCallbackBus.deliver(
-                        Uri.parse("${DropboxAuthManager.REDIRECT_URI}?code=AUTH_CODE_ABC12345&state=$state"),
+                        URI.create("${DropboxAuthManager.REDIRECT_URI}?code=AUTH_CODE_ABC12345&state=$state"),
                     )
                 },
             )
@@ -349,7 +341,7 @@ class DropboxAuthAndRestTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = DropboxAccountStore(ctx, cipher = TestCipher)
+        val store = DropboxAccountStore(prefs = prefs, cipher = TestCipher)
         store.save(
             DropboxAccount(
                 accountId = "alex@acme.io",
@@ -362,7 +354,7 @@ class DropboxAuthAndRestTest {
         )
         val auth = DropboxAuthManager(store = store, apiBaseUrl = base, clientOverride = OkHttpClient())
         val fs = DropboxRestFileSystem(
-            context = ctx,
+            tempDir = tmp.newFolder(),
             store = store,
             auth = auth,
             apiBaseUrl = base,
@@ -392,7 +384,7 @@ class DropboxAuthAndRestTest {
         assertArrayEquals(largeBytes, uploadedSession.toByteArray())
 
         // Server-rendered thumbnail download
-        val thumbFile = File(ctx.cacheDir, "dbx_thumb_test.jpg")
+        val thumbFile = File(tmp.newFolder(), "dbx_thumb_test.jpg")
         try {
             assertTrue(fs.downloadThumbnailToFile("dropbox://alex@acme.io/Café 東京 🚀.txt", thumbFile))
             assertEquals(4L, thumbFile.length())
@@ -470,7 +462,7 @@ class DropboxAuthAndRestTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = DropboxAccountStore(ctx, cipher = TestCipher)
+        val store = DropboxAccountStore(prefs = prefs, cipher = TestCipher)
         store.save(
             DropboxAccount(
                 accountId = "member@acme.io",
@@ -488,7 +480,7 @@ class DropboxAuthAndRestTest {
 
     @Test
     fun userLimitHintAppendsOnlyForBundledAppKeyLimitErrorsNotUserCancel() {
-        val store = DropboxAccountStore(ctx, cipher = TestCipher)
+        val store = DropboxAccountStore(prefs = prefs, cipher = TestCipher)
         val auth = DropboxAuthManager(store = store, clientOverride = OkHttpClient())
 
         val cancelled = auth.appendUserLimitHint(

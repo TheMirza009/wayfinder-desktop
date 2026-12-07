@@ -3,12 +3,6 @@
 
 package com.droid.wayfinder.security
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.DropboxOAuthCallbackActivity
 import com.droid.wayfinder.data.DropboxAccount
 import com.droid.wayfinder.data.DropboxAccountStore
 import com.droid.wayfinder.data.DropboxAuthManager
@@ -17,6 +11,7 @@ import com.droid.wayfinder.data.DropboxRestFileSystem
 import com.droid.wayfinder.data.DropboxTokens
 import com.droid.wayfinder.data.FsPath
 import com.droid.wayfinder.data.TokenCipher
+import com.droid.wayfinder.platform.Prefs
 import com.sun.net.httpserver.HttpServer
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -25,20 +20,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.Robolectric
-import org.robolectric.annotation.Config
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.URI
+import java.util.UUID
 
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
 class DropboxSecurityTest {
 
-    private lateinit var ctx: Context
+    @get:Rule val tmp = TemporaryFolder()
+    private val prefs by lazy { Prefs.open("t-${UUID.randomUUID()}", tmp.newFolder()) }
     private var server: HttpServer? = null
 
     private object TestCipher : TokenCipher {
@@ -46,14 +40,9 @@ class DropboxSecurityTest {
         override fun decrypt(encoded: String): String? = encoded.removePrefix("ENC:").takeIf { encoded.startsWith("ENC:") }
     }
 
-    @Before
-    fun setUp() {
-        ctx = ApplicationProvider.getApplicationContext()
-        ctx.getSharedPreferences(DropboxAccountStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
-    }
-
     @After
     fun tearDown() {
+        Prefs.flush()
         server?.stop(0)
         server = null
     }
@@ -88,7 +77,7 @@ class DropboxSecurityTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = DropboxAccountStore(ctx, cipher = TestCipher)
+        val store = DropboxAccountStore(prefs = prefs, cipher = TestCipher)
         store.save(
             DropboxAccount(
                 accountId = "sec@dropbox.example",
@@ -99,7 +88,7 @@ class DropboxSecurityTest {
         )
         val auth = DropboxAuthManager(store = store, apiBaseUrl = base, clientOverride = OkHttpClient())
         val fs = DropboxRestFileSystem(
-            context = ctx,
+            tempDir = tmp.newFolder(),
             store = store,
             auth = auth,
             apiBaseUrl = base,
@@ -128,32 +117,25 @@ class DropboxSecurityTest {
     }
 
     @Test
-    fun unsolicitedOAuthCallbackIntentsAreRejectedAndFinishImmediately() {
+    fun unsolicitedOAuthCallbacksAreRejected() {
         assertFalse(
             DropboxOAuthCallbackBus.deliver(
-                Uri.parse("com.droid.wayfinder.dropbox://oauth?code=INJECTED&state=SPOOFED"),
+                URI.create("com.droid.wayfinder.dropbox://oauth?code=INJECTED&state=SPOOFED"),
             ),
         )
         assertFalse(
             DropboxOAuthCallbackBus.deliver(
-                Uri.parse("https://evil.example/oauth?code=INJECTED&state=SPOOFED"),
+                URI.create("https://evil.example/oauth?code=INJECTED&state=SPOOFED"),
             ),
         )
-
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("com.droid.wayfinder.dropbox://oauth?code=EVIL&state=NONE"))
-        Robolectric.buildActivity(DropboxOAuthCallbackActivity::class.java, intent).use { controller ->
-            controller.create()
-            assertTrue("Callback activity must finish immediately without UI", controller.get().isFinishing)
-        }
     }
 
     @Test
-    fun dropboxSourcesCarryApacheHeaderNeverEmbedClientSecretAndExcludeBackups() {
+    fun dropboxSourcesCarryApacheHeaderAndNeverEmbedClientSecret() {
         val root = sequenceOf(File("."), File(".."))
             .map { it.canonicalFile }
             .first { File(it, "app/build.gradle.kts").isFile }
         val dropboxSources = listOf(
-            File(root, "app/src/main/kotlin/com/droid/wayfinder/DropboxOAuthCallbackActivity.kt"),
             File(root, "app/src/main/kotlin/com/droid/wayfinder/data/DropboxAccountStore.kt"),
             File(root, "app/src/main/kotlin/com/droid/wayfinder/data/DropboxAuthManager.kt"),
             File(root, "app/src/main/kotlin/com/droid/wayfinder/data/DropboxRestFileSystem.kt"),
@@ -164,8 +146,6 @@ class DropboxSecurityTest {
             assertTrue("${src.name} must carry Apache-2.0 SPDX header", text.contains("SPDX-License-Identifier: Apache-2.0"))
             assertFalse("${src.name} must never embed an OAuth client_secret", text.contains("client_secret", ignoreCase = true))
         }
-        assertTrue(File(root, "app/src/main/res/xml/backup_rules.xml").readText().contains("dropbox_accounts.xml"))
-        assertTrue(File(root, "app/src/main/res/xml/data_extraction_rules.xml").readText().contains("dropbox_accounts.xml"))
         assertTrue(File(root, "PRIVACY.md").readText().contains("Dropbox"))
         assertTrue(File(root, "docs/privacy.html").readText().contains("Dropbox"))
     }

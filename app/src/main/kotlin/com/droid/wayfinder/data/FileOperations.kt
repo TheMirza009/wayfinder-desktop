@@ -218,7 +218,7 @@ class FileOperations(
                     if (FsPath.isLocal(target) && FileRepository.localTestOverride == null && File(src).isFile && File(target).isFile && !FileInfo.isSymlink(target)) {
                         Files.move(File(src).toPath(), File(target).toPath(), StandardCopyOption.REPLACE_EXISTING)
                         done = true
-                    } else if (!usesInPlaceFileReplace(target)) {
+                    } else {
                         val backupName = uniqueName(destDir, buildTempSiblingName("wf-old", name))
                         val backupPath = runCatching { destFs.rename(target, backupName) }.getOrNull()
                         if (backupPath != null) {
@@ -244,40 +244,24 @@ class FileOperations(
                 if (replaceExisting) {
                     val srcStat = repo.fs(src).stat(src) ?: throw IOException("${FsPath.name(src)} no longer exists")
                     val dstStat = destFs.stat(target)
-                    if (usesInPlaceFileReplace(target) && !srcStat.isDir && dstStat?.isDir != true) {
-                        state = replaceFileViaLocalStage(src, target, destFs, state, onProgress)
-                    } else if (usesInPlaceFileReplace(target)) {
-                        // Directory-involved replacement on document-ID backed providers where sibling rename is
-                        // unsupported: stage the source file or tree into local cache first so encrypted ZIP / remote
-                        // reads complete and verify before touching the destination item.
-                        val localTree = File(stagingDir(), "wf-replace-tree-${System.nanoTime()}")
-                        try {
-                            state = copyTreeToLocalStage(src, localTree, state, onProgress)
-                            destFs.delete(target)
-                            copyLocalStageTreeToDest(localTree, target, destFs)
-                        } finally {
-                            FileInfo.deleteTree(localTree)
-                        }
-                    } else {
-                        // Stage into a sibling path preserving extension first so a failed read (wrong ZIP password,
-                        // tampered HMAC, I/O error, or cancellation) leaves the existing destination intact.
-                        val stagedName = uniqueName(destDir, buildTempSiblingName("wf-stage", name))
-                        val stagedTarget = FsPath.child(destDir, stagedName)
-                        try {
-                            state = copyTree(src, stagedTarget, state, onProgress)
-                            commitStagedReplacement(
-                                destFs = destFs,
-                                destDir = destDir,
-                                stagedTarget = stagedTarget,
-                                target = target,
-                                targetName = name,
-                                srcIsDir = srcStat.isDir,
-                                targetIsDir = dstStat?.isDir == true,
-                            )
-                        } catch (t: Throwable) {
-                            runCatching { destFs.delete(stagedTarget) }
-                            throw t
-                        }
+                    // Stage into a sibling path preserving extension first so a failed read (wrong ZIP password,
+                    // tampered HMAC, I/O error, or cancellation) leaves the existing destination intact.
+                    val stagedName = uniqueName(destDir, buildTempSiblingName("wf-stage", name))
+                    val stagedTarget = FsPath.child(destDir, stagedName)
+                    try {
+                        state = copyTree(src, stagedTarget, state, onProgress)
+                        commitStagedReplacement(
+                            destFs = destFs,
+                            destDir = destDir,
+                            stagedTarget = stagedTarget,
+                            target = target,
+                            targetName = name,
+                            srcIsDir = srcStat.isDir,
+                            targetIsDir = dstStat?.isDir == true,
+                        )
+                    } catch (t: Throwable) {
+                        runCatching { destFs.delete(stagedTarget) }
+                        throw t
                     }
                 } else {
                     state = copyTree(src, target, state, onProgress)
@@ -289,131 +273,6 @@ class FileOperations(
             onProgress(state)
         }
         return results
-    }
-
-    /**
-     * True for document-ID / provider-backed destinations (`saf://`, `doc://`, `phone://`, `gdrive://`)
-     * where `DocumentsContract.renameDocument` is optional (MTP, Cross-Device, cloud providers) and
-     * MIME types are stamped permanently at document-creation time.
-     */
-    private fun usesInPlaceFileReplace(target: String): Boolean =
-        FsPath.isSaf(target) || FsPath.isDoc(target) || FsPath.isPhone(target) || FsPath.isGdrive(target)
-
-    private suspend fun replaceFileViaLocalStage(
-        src: String,
-        target: String,
-        destFs: FileSystem,
-        start: Progress,
-        onProgress: (Progress) -> Unit,
-    ): Progress {
-        var state = start
-        val localTemp = File.createTempFile("wf-replace-", ".tmp", stagingDir())
-        try {
-            repo.fs(src).openInput(src).use { input ->
-                localTemp.outputStream().buffered(256 * 1024).use { out ->
-                    val buf = ByteArray(256 * 1024)
-                    var lastReport = 0L
-                    while (true) {
-                        check()
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        state = state.copy(doneBytes = state.doneBytes + n)
-                        val now = System.nanoTime()
-                        if (now - lastReport > 80_000_000L) {
-                            onProgress(state)
-                            lastReport = now
-                        }
-                    }
-                }
-            }
-            if (FsPath.isGdrive(target)) {
-                destFs.delete(target)
-            }
-            localTemp.inputStream().buffered(256 * 1024).use { verifiedIn ->
-                destFs.openOutput(target).useCommit { out ->
-                    val buf = ByteArray(256 * 1024)
-                    while (true) {
-                        check()
-                        val n = verifiedIn.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                    }
-                }
-            }
-            state = state.copy(doneItems = state.doneItems + 1, current = FsPath.name(src))
-            onProgress(state)
-            return state
-        } finally {
-            runCatching { localTemp.delete() }
-        }
-    }
-
-    private suspend fun copyTreeToLocalStage(
-        src: String,
-        dstFile: File,
-        start: Progress,
-        onProgress: (Progress) -> Unit,
-        depth: Int = 0,
-    ): Progress {
-        check()
-        var state = start
-        val sfs = repo.fs(src)
-        val st = sfs.stat(src) ?: throw IOException("${FsPath.name(src)} no longer exists")
-        if (st.isDir) {
-            if (depth > 0 && st.isLink) return state
-            if (depth >= FsPath.MAX_DEPTH) throw IOException("Folders are nested too deeply")
-            dstFile.mkdirs()
-            for (c in sfs.list(src)) {
-                if (!FsPath.isSafeName(c.name)) continue
-                state = copyTreeToLocalStage(c.path, File(dstFile, c.name), state, onProgress, depth + 1)
-            }
-            return state
-        }
-        dstFile.parentFile?.mkdirs()
-        sfs.openInput(src).use { input ->
-            dstFile.outputStream().buffered(256 * 1024).use { output ->
-                val buf = ByteArray(256 * 1024)
-                var lastReport = 0L
-                while (true) {
-                    check()
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    output.write(buf, 0, n)
-                    state = state.copy(doneBytes = state.doneBytes + n)
-                    val now = System.nanoTime()
-                    if (now - lastReport > 80_000_000L) {
-                        onProgress(state)
-                        lastReport = now
-                    }
-                }
-            }
-        }
-        state = state.copy(doneItems = state.doneItems + 1, current = st.name)
-        onProgress(state)
-        return state
-    }
-
-    private suspend fun copyLocalStageTreeToDest(localNode: File, dst: String, dfs: FileSystem) {
-        check()
-        if (localNode.isDirectory) {
-            dfs.mkdir(dst)
-            for (kid in localNode.listFiles().orEmpty()) {
-                copyLocalStageTreeToDest(kid, FsPath.child(dst, kid.name), dfs)
-            }
-            return
-        }
-        localNode.inputStream().buffered(256 * 1024).use { inp ->
-            dfs.openOutput(dst).useCommit { out ->
-                val buf = ByteArray(256 * 1024)
-                while (true) {
-                    check()
-                    val n = inp.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                }
-            }
-        }
     }
 
     private fun commitStagedReplacement(

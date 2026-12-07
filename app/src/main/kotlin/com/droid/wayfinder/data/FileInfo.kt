@@ -65,17 +65,15 @@ object FileInfo {
     /** Permission bits in octal, e.g. `0755`. */
     fun octal(mode: Int): String = "%04o".format(mode and 0xFFF)
 
-    /** lstat(2) via android.system.Os; null off-device or on error. */
-    fun lstat(path: String): PosixInfo? = runCatching {
-        val st = android.system.Os.lstat(path)
-        PosixInfo(st.st_mode, st.st_ino, st.st_nlink, st.st_uid, st.st_gid)
-    }.getOrNull()
+    /** lstat(2); null when missing or unreadable. */
+    fun lstat(path: String): PosixInfo? =
+        com.droid.wayfinder.platform.lstat(path)?.let { PosixInfo(it.mode, it.inode, it.links, it.uid, it.gid) }
 
-    fun mode(path: String): Int = runCatching { android.system.Os.lstat(path).st_mode }.getOrDefault(0)
+    fun mode(path: String): Int = com.droid.wayfinder.platform.lstat(path)?.mode ?: 0
 
     fun space(path: String): FsSpace? = runCatching {
-        val st = android.system.Os.statvfs(path)
-        FsSpace(st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize)
+        val store = Files.getFileStore(java.nio.file.Paths.get(path))
+        FsSpace(store.usableSpace, store.totalSpace)
     }.getOrNull()
 
     /** Streams [input] once, computing SHA-256 and CRC32; [onProgress] receives bytes read so far. Cancellable. */
@@ -122,9 +120,9 @@ object FileInfo {
      */
     fun isRegularFileNoFollow(path: String): Boolean {
         if (path.isEmpty() || path.contains('\u0000')) return false
-        val osStat = runCatching { android.system.Os.lstat(path) }.getOrNull()
-        if (osStat != null && osStat.st_mode != 0) {
-            if (!android.system.OsConstants.S_ISREG(osStat.st_mode)) return false
+        val st = com.droid.wayfinder.platform.lstat(path)
+        if (st != null && st.mode != 0) {
+            if ((st.mode and 0xF000) != 0x8000) return false   // not S_IFREG
         }
         return runCatching {
             val attrs = Files.readAttributes(
@@ -142,9 +140,9 @@ object FileInfo {
      */
     fun isDirectoryNoFollow(path: String): Boolean {
         if (path.isEmpty() || path.contains('\u0000')) return false
-        val osStat = runCatching { android.system.Os.lstat(path) }.getOrNull()
-        if (osStat != null && osStat.st_mode != 0) {
-            if (!android.system.OsConstants.S_ISDIR(osStat.st_mode)) return false
+        val st = com.droid.wayfinder.platform.lstat(path)
+        if (st != null && st.mode != 0) {
+            if ((st.mode and 0xF000) != 0x4000) return false   // not S_IFDIR
         }
         return runCatching {
             val attrs = Files.readAttributes(
@@ -159,10 +157,8 @@ object FileInfo {
     /** Returns the regular-file byte size via `lstat` / `NOFOLLOW_LINKS`, or `-1L` if non-regular or unreadable. */
     fun regularFileSizeNoFollow(path: String): Long {
         if (!isRegularFileNoFollow(path)) return -1L
-        val osStat = runCatching { android.system.Os.lstat(path) }.getOrNull()
-        if (osStat != null && osStat.st_mode != 0 && android.system.OsConstants.S_ISREG(osStat.st_mode)) {
-            return osStat.st_size
-        }
+        val st = com.droid.wayfinder.platform.lstat(path)
+        if (st != null && (st.mode and 0xF000) == 0x8000) return st.size
         return runCatching {
             Files.readAttributes(
                 java.nio.file.Paths.get(path),

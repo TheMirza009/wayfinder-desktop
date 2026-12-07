@@ -3,9 +3,7 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.droid.wayfinder.platform.Prefs
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -16,14 +14,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.annotation.Config
-import java.io.File
+import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.util.UUID
 import java.net.URL
 import java.net.URLDecoder
 import java.util.Base64
@@ -31,11 +28,10 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
 class OneDriveAuthAndStoreTest {
 
-    private lateinit var ctx: Context
+    @get:Rule val tmp = TemporaryFolder()
+    private val prefs by lazy { Prefs.open("t-${UUID.randomUUID()}", tmp.newFolder()) }
     private var server: HttpServer? = null
 
     private class FakeXorCipher : TokenCipher {
@@ -51,14 +47,9 @@ class OneDriveAuthAndStoreTest {
         }
     }
 
-    @Before
-    fun setUp() {
-        ctx = ApplicationProvider.getApplicationContext()
-        ctx.getSharedPreferences(OneDriveAccountStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
-    }
-
     @After
     fun tearDown() {
+        Prefs.flush()
         server?.stop(0)
         server = null
     }
@@ -76,8 +67,8 @@ class OneDriveAuthAndStoreTest {
     }
 
     @Test
-    fun accountStoreEncryptsRefreshTokensAndBackupXmlExcludesPrefs() {
-        val store = OneDriveAccountStore(ctx, cipher = FakeXorCipher())
+    fun accountStoreEncryptsRefreshTokens() {
+        val store = OneDriveAccountStore(prefs = prefs, cipher = FakeXorCipher())
         val clientId = "11111111-2222-3333-4444-555555555555"
         store.defaultClientId = clientId
 
@@ -108,23 +99,10 @@ class OneDriveAuthAndStoreTest {
         assertEquals(secretRefreshToken, store.getTokens("alex@outlook.com")?.refreshToken)
         assertEquals(secretAccessToken, store.getTokens("alex@outlook.com")?.accessToken)
 
-        // Inspect raw SharedPreferences values to prove neither token is persisted in plaintext
-        val rawPrefs = ctx.getSharedPreferences(OneDriveAccountStore.PREFS_NAME, Context.MODE_PRIVATE)
-        val rawDump = rawPrefs.all.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        // Inspect raw preference values to prove neither token is persisted in plaintext
+        val rawDump = prefs.all.entries.joinToString("\n") { "${it.key}=${it.value}" }
         assertFalse("Raw prefs leaked plaintext refresh token!", rawDump.contains(secretRefreshToken))
         assertFalse("Raw prefs leaked plaintext access token!", rawDump.contains(secretAccessToken))
-
-        // Verify backup_rules.xml and data_extraction_rules.xml exclude onedrive_accounts.xml
-        val root = sequenceOf(File("."), File("..")).map { it.canonicalFile }
-            .first { File(it, "app/src/main/res/xml/backup_rules.xml").isFile }
-        val backupXml = File(root, "app/src/main/res/xml/backup_rules.xml").readText()
-        val extractionXml = File(root, "app/src/main/res/xml/data_extraction_rules.xml").readText()
-        assertTrue(backupXml.contains("""path="onedrive_accounts.xml""""))
-        assertEquals(
-            "Expected exclusion in both <cloud-backup> and <device-transfer>",
-            2,
-            Regex("""path="onedrive_accounts\.xml"""").findAll(extractionXml).count(),
-        )
 
         store.remove("alex@outlook.com")
         assertNull(store.getAccount("alex@outlook.com"))
@@ -163,7 +141,7 @@ class OneDriveAuthAndStoreTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = OneDriveAccountStore(ctx, cipher = FakeXorCipher())
+        val store = OneDriveAccountStore(prefs = prefs, cipher = FakeXorCipher())
         val auth = OneDriveAuthManager(
             store = store,
             authBaseUrl = "$base/common/oauth2/v2.0",
@@ -278,7 +256,7 @@ class OneDriveAuthAndStoreTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = OneDriveAccountStore(ctx, cipher = FakeXorCipher())
+        val store = OneDriveAccountStore(prefs = prefs, cipher = FakeXorCipher())
         val auth = OneDriveAuthManager(
             store = store,
             authBaseUrl = "$base/common/oauth2/v2.0",
@@ -360,7 +338,7 @@ class OneDriveAuthAndStoreTest {
         srv.start()
         val base = "http://127.0.0.1:${srv.address.port}"
 
-        val store = OneDriveAccountStore(ctx, cipher = FakeXorCipher())
+        val store = OneDriveAccountStore(prefs = prefs, cipher = FakeXorCipher())
         val auth = OneDriveAuthManager(
             store = store,
             authBaseUrl = "$base/common/oauth2/v2.0",

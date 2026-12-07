@@ -15,9 +15,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import com.droid.wayfinder.data.FileEntry
 import java.io.File
@@ -50,7 +50,7 @@ internal fun EntryThumbnail(
     Box(modifier, contentAlignment = Alignment.Center) {
         if (!loaded) Icon(e.icon(), null, Modifier.size(iconSize), tint = e.tint())
         if (file != null) {
-            val ctx = LocalContext.current
+            val ctx = LocalPlatformContext.current
             AsyncImage(
                 model = remember(file, e.modified) { ImageRequest.Builder(ctx).data(file).size(sizePx).build() },
                 contentDescription = e.name,

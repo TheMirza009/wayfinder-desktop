@@ -1,120 +1,38 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
-  alias(libs.plugins.android.application)
+  alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.compose.compiler)
+  alias(libs.plugins.compose.multiplatform)
 }
 
-base.archivesName.set("Wayfinder")
+kotlin { jvmToolchain(25) }
 
-android {
-  namespace = "com.droid.wayfinder"
-  compileSdk = 36
-  defaultConfig {
-    applicationId = "com.droid.wayfinder"
-    minSdk = 30
-    targetSdk = 36
-    // Bump every release. Google Play already has 13 (the Play build of v2.1), so releases continue monotonically.
-    versionCode = 21
-    versionName = "3.1"
-    // Pure Kotlin/JVM app: no native libs, so the single APK runs on x86_64 and arm64-v8a.
-  }
-
-  signingConfigs {
-    val keystorePath = providers.environmentVariable("WAYFINDER_KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
-    val keystorePassword = providers.environmentVariable("WAYFINDER_KEYSTORE_PASSWORD").orNull?.takeIf { it.isNotBlank() }
-    val keyAliasName = providers.environmentVariable("WAYFINDER_KEY_ALIAS").orNull?.takeIf { it.isNotBlank() }
-    val keyPass = providers.environmentVariable("WAYFINDER_KEY_PASSWORD").orNull?.takeIf { it.isNotBlank() }
-    val keystoreFile = keystorePath?.let(::file)?.takeIf { it.isFile }
-    if (keystoreFile != null && keystorePassword != null && keyAliasName != null && keyPass != null) {
-      create("release") {
-        storeFile = keystoreFile
-        storePassword = keystorePassword
-        keyAlias = keyAliasName
-        keyPassword = keyPass
-      }
-    }
-  }
-
-  buildTypes {
-    release {
-      isMinifyEnabled = true
-      isShrinkResources = true
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfigs.findByName("release")?.let { signingConfig = it }
-    }
-  }
-  compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-  }
-  buildFeatures {
-    compose = true
-    aidl = false
-    buildConfig = false
-    shaders = false
-  }
-  testOptions {
-    unitTests.isReturnDefaultValues = true
-    unitTests.isIncludeAndroidResources = true
-    val roboRepoUrl = providers.systemProperty("robolectric.dependency.repo.url")
-      .orElse("https://maven-central.storage-download.googleapis.com/maven2/")
-    val roboRepoId = providers.systemProperty("robolectric.dependency.repo.id")
-      .orElse("mavenCentralGcsMirror")
-    unitTests.all { testTask ->
-      testTask.maxHeapSize = "1536m"
-      // Point Robolectric's runtime android-all SDK fetcher at the GCS Maven Central mirror
-      // instead of repo1.maven.org so CI runners avoid shared-IP HTTP 429 rate limits.
-      testTask.systemProperty("robolectric.dependency.repo.url", roboRepoUrl.get())
-      testTask.systemProperty("robolectric.dependency.repo.id", roboRepoId.get())
-    }
-  }
-  bundle {
-    language {
-      // Keep all packaged locale resources inside the base AAB so Android 13+ per-app language switching works offline.
-      enableSplit = false
-    }
-  }
-  packaging {
-    resources {
-      excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,INDEX.LIST,LICENSE*,NOTICE*}"
-      excludes += "META-INF/versions/**"
-      excludes += "META-INF/*.kotlin_module"
-    }
-  }
+// Generates com.droid.wayfinder.R (string ids) and STRING_TABLE from res/values/strings.xml.
+val generateStrings = tasks.register<GenerateStringsTask>("generateStrings") {
+  source.set(layout.projectDirectory.file("src/main/res/values/strings.xml"))
+  outputDir.set(layout.buildDirectory.dir("generated/strings/kotlin"))
 }
-
-kotlin {
-  compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
-}
+kotlin.sourceSets["main"].kotlin.srcDir(generateStrings.map { it.outputDir })
 
 dependencies {
-  val composeBom = platform(libs.androidx.compose.bom)
-  implementation(composeBom)
-
-  implementation(libs.androidx.core.ktx)
-  implementation(libs.androidx.lifecycle.runtime.ktx)
-  implementation(libs.androidx.activity.compose)
-  implementation(libs.androidx.lifecycle.runtime.compose)
-  implementation(libs.androidx.lifecycle.viewmodel.compose)
-
-  implementation(libs.androidx.compose.ui)
-  implementation(libs.androidx.compose.ui.tooling.preview)
-  implementation(libs.androidx.compose.material3)
-  implementation("androidx.compose.material:material-icons-extended")
-  debugImplementation(libs.androidx.compose.ui.tooling)
-
-  implementation("io.coil-kt.coil3:coil-compose:3.3.0")
-  implementation("io.coil-kt.coil3:coil-video:3.3.0")
-  implementation(libs.androidx.media3.exoplayer)
-  implementation(libs.androidx.media3.inspector)
-  implementation(libs.androidx.media3.ui.compose)
-  implementation(libs.androidx.exifinterface)
+  implementation(libs.compose.desktop.linux)
+  implementation(libs.compose.material3)
+  implementation(libs.compose.material.icons.extended)
+  implementation(libs.lifecycle.viewmodel)
+  implementation(libs.lifecycle.runtime.compose)
+  implementation(libs.kotlinx.coroutines.swing)
+  implementation(libs.coil.compose)
+  implementation(libs.icu4j)
+  implementation(libs.org.json)
+  implementation(libs.androidx.annotation)
+  // EXIF / image header metadata for Properties (replaces androidx.exifinterface).
+  implementation("com.drewnoakes:metadata-extractor:2.22.0")
 
   implementation("com.hierynomus:smbj:0.14.0")
   implementation("com.rapid7.client:dcerpc:0.12.0")
   // dcerpc drags in guava 18 (CVE-2018-10237, CVE-2020-8908, CVE-2023-2976); it only uses stable io/base APIs.
-  implementation("com.google.guava:guava:33.7.2-android")
+  implementation("com.google.guava:guava:33.7.2-jre")
   // 1.80 is affected by CVE-2025-14813 (fixed in 1.80.2 / 1.81.1+).
   implementation("org.bouncycastle:bcprov-jdk18on:1.86")
   implementation("org.slf4j:slf4j-nop:1.7.36")
@@ -122,18 +40,12 @@ dependencies {
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("commons-net:commons-net:3.13.0")
   implementation("org.apache.commons:commons-compress:1.27.1")
+  // XmlPullParser implementation for the WebDAV multistatus parser (Android had one built in).
+  implementation("net.sf.kxml:kxml2:2.3.0")
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
-  // Real XmlPullParser implementation for the WebDAV multistatus parser tests (android.jar only has stubs).
-  testImplementation("net.sf.kxml:kxml2:2.3.0")
-  // QA: headless Robolectric + Compose UI tests, WebDAV (MockWebServer) and FTP (embedded Apache FtpServer) integration tests.
-  testImplementation(composeBom)
-  testImplementation("org.robolectric:robolectric:4.16")
-  testImplementation("androidx.test:core-ktx:1.7.0")
-  testImplementation("androidx.test.ext:junit:1.3.0")
-  testImplementation("androidx.compose.ui:ui-test-junit4")
-  debugImplementation("androidx.compose.ui:ui-test-manifest")
+  testImplementation(libs.compose.ui.test.junit4)
   testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
   testImplementation("org.apache.ftpserver:ftpserver-core:1.2.0")
 }
@@ -143,4 +55,149 @@ configurations.all {
   exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
   // guava 18 (via dcerpc) already contains ListenableFuture.
   exclude(group = "com.google.guava", module = "listenablefuture")
+}
+
+tasks.test {
+  maxHeapSize = "1536m"
+  // Tests must never read or write the user's real ~/.config/wayfinder or ~/.cache/wayfinder (see AppDirs).
+  val testDirs = layout.buildDirectory.dir("test-xdg").get().asFile
+  systemProperty("wayfinder.configDir", testDirs.resolve("config").path)
+  systemProperty("wayfinder.cacheDir", testDirs.resolve("cache").path)
+  systemProperty("wayfinder.dataDir", testDirs.resolve("data").path)
+}
+
+compose.desktop.application {
+  mainClass = "com.droid.wayfinder.MainKt"
+  jvmArgs += listOf("-Dfile.encoding=UTF-8")
+  nativeDistributions {
+    targetFormats(TargetFormat.AppImage)
+    packageName = "wayfinder"
+    packageVersion = "3.1.0"
+    includeAllModules = true
+  }
+}
+
+// ── Port gate ─────────────────────────────────────────────────────────────
+// Files not yet ported to desktop, relative to src/main/kotlin and src/test/kotlin.
+// Remove a line when its file compiles. Both lists must be empty at the end of Phase 12.
+val notYetPorted = listOf(
+  "com/droid/wayfinder/data/MediaPreview.kt",
+  "com/droid/wayfinder/ui/PreviewPane.kt",
+  "com/droid/wayfinder/ui/QuickLook.kt",
+  "com/droid/wayfinder/ui/QuickLookMedia.kt",
+)
+val testsNotYetPorted = listOf(
+  "com/droid/wayfinder/data/CloudAndSmbCoverageTest.kt",
+  "com/droid/wayfinder/data/RecentFilesAndFilterTest.kt",
+  "com/droid/wayfinder/qa/AboutDialogAndIconTest.kt",
+  "com/droid/wayfinder/qa/AdaptiveCertificationTest.kt",
+  "com/droid/wayfinder/qa/AddressBarAutocompleteUiTest.kt",
+  "com/droid/wayfinder/qa/AppRootUiTest.kt",
+  "com/droid/wayfinder/qa/BrowserViewModelQaTest.kt",
+  "com/droid/wayfinder/qa/CaptionAndTouchTargetsTest.kt",
+  "com/droid/wayfinder/qa/CompactPortraitLayoutTest.kt",
+  "com/droid/wayfinder/qa/DarkThemeContrastTest.kt",
+  "com/droid/wayfinder/qa/DesktopTooltipsScrollbarsAndDragTest.kt",
+  "com/droid/wayfinder/qa/DetailsColumnsCustomizationTest.kt",
+  "com/droid/wayfinder/qa/DialogsUiTest.kt",
+  "com/droid/wayfinder/qa/DropboxUiTest.kt",
+  "com/droid/wayfinder/qa/KeyboardFocusNavigationTest.kt",
+  "com/droid/wayfinder/qa/KeyboardShortcutsUiTest.kt",
+  "com/droid/wayfinder/qa/LocalizationAndScalingTest.kt",
+  "com/droid/wayfinder/qa/LocalizationSupportTest.kt",
+  "com/droid/wayfinder/qa/MarqueeSelectionUiTest.kt",
+  "com/droid/wayfinder/qa/MediaStoreAndDocumentUriOpenTest.kt",
+  "com/droid/wayfinder/qa/NetworkThumbnailsAndIntentRoutingTest.kt",
+  "com/droid/wayfinder/qa/OneDriveUiTest.kt",
+  "com/droid/wayfinder/qa/OpenFileWriteGrantTest.kt",
+  "com/droid/wayfinder/qa/OpenLocalMediaStoreUriTest.kt",
+  "com/droid/wayfinder/qa/OpenPathApkAndThumbnailTest.kt",
+  "com/droid/wayfinder/qa/PermissionAndPickerUiTest.kt",
+  "com/droid/wayfinder/qa/PhonePortraitUiTest.kt",
+  "com/droid/wayfinder/qa/PickerUriAndExternalVolumeTest.kt",
+  "com/droid/wayfinder/qa/QaHarness.kt",
+  "com/droid/wayfinder/qa/QuickLookMediaPreviewTest.kt",
+  "com/droid/wayfinder/qa/RecentsFilterUiTest.kt",
+  "com/droid/wayfinder/qa/ResponsiveUiAndQuickLookTest.kt",
+  "com/droid/wayfinder/qa/SelectionToolbarUiTest.kt",
+  "com/droid/wayfinder/qa/SettingsAndIntegrationsTest.kt",
+  "com/droid/wayfinder/qa/ShortcutAndSemanticsParityTest.kt",
+  "com/droid/wayfinder/qa/SmokeUiTest.kt",
+  "com/droid/wayfinder/qa/StatusBarVisibilityTest.kt",
+  "com/droid/wayfinder/qa/StrictMainThreadAndRemoteBudgetTest.kt",
+  "com/droid/wayfinder/qa/TitleBarTabInteractionTest.kt",
+  "com/droid/wayfinder/qa/TrashSubfolderGuardsTest.kt",
+  "com/droid/wayfinder/qa/UserBuildCompatibilityTest.kt",
+  "com/droid/wayfinder/qa/ViewportAndDialogLayoutGuardTest.kt",
+  "com/droid/wayfinder/qa/WebDavIntegrationTest.kt",
+  "com/droid/wayfinder/qa/ZipAdvancedUiTest.kt",
+  "com/droid/wayfinder/security/AddressAutocompleteSecurityTest.kt",
+  "com/droid/wayfinder/security/OpenPrsFuzzTest.kt",
+  "com/droid/wayfinder/security/ParserFuzzTest.kt",
+  "com/droid/wayfinder/ServerStoreAndActivityCoverageTest.kt",
+  "com/droid/wayfinder/ui/QuickLookAndMenusCoverageTest.kt",
+)
+sourceSets {
+  main { kotlin.exclude(notYetPorted) }
+  test { kotlin.exclude(testsNotYetPorted) }
+}
+
+// ── String resources ──────────────────────────────────────────────────────
+abstract class GenerateStringsTask : DefaultTask() {
+  @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: RegularFileProperty
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction fun generate() {
+    val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(source.get().asFile)
+    val nodes = doc.getElementsByTagName("string")
+    val names = ArrayList<String>()
+    val values = ArrayList<String>()
+    for (i in 0 until nodes.length) {
+      val element = nodes.item(i) as org.w3c.dom.Element
+      names += element.getAttribute("name")
+      values += unescape(element.textContent)
+    }
+    val dir = outputDir.get().asFile.resolve("com/droid/wayfinder").apply { deleteRecursively(); mkdirs() }
+    dir.resolve("R.kt").writeText(buildString {
+      append("// Generated from res/values/strings.xml. Do not edit.\npackage com.droid.wayfinder\n\nobject R {\n    object string {\n")
+      names.forEachIndexed { i, name -> append("        const val $name = $i\n") }
+      append("    }\n}\n")
+    })
+    dir.resolve("StringTable.kt").writeText(buildString {
+      append("// Generated from res/values/strings.xml. Do not edit.\npackage com.droid.wayfinder\n\ninternal val STRING_TABLE: Array<String> = arrayOf(\n")
+      values.forEach { append("    \"").append(kotlinLiteral(it)).append("\",\n") }
+      append(")\n")
+    })
+  }
+
+  // Android resource text rules: surrounding quotes keep whitespace verbatim, otherwise runs collapse to one space.
+  private fun unescape(raw: String): String {
+    val quoted = raw.length >= 2 && raw.startsWith("\"") && raw.endsWith("\"")
+    val text = if (quoted) raw.substring(1, raw.length - 1) else raw.trim().replace(Regex("\\s+"), " ")
+    val out = StringBuilder()
+    var i = 0
+    while (i < text.length) {
+      val c = text[i]
+      if (c != '\\' || i == text.lastIndex) { out.append(c); i++; continue }
+      when (val next = text[i + 1]) {
+        'n' -> out.append('\n')
+        't' -> out.append('\t')
+        'u' -> { out.append(text.substring(i + 2, i + 6).toInt(16).toChar()); i += 4 }
+        else -> out.append(next)
+      }
+      i += 2
+    }
+    return out.toString()
+  }
+
+  private fun kotlinLiteral(s: String) = buildString {
+    for (c in s) when (c) {
+      '\\' -> append("\\\\")
+      '"' -> append("\\\"")
+      '$' -> append("\\$")
+      '\n' -> append("\\n")
+      '\t' -> append("\\t")
+      else -> append(c)
+    }
+  }
 }

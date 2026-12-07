@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +48,6 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -78,9 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
+import com.droid.wayfinder.platform.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -122,7 +117,6 @@ fun SettingsDialog(
     vm: BrowserViewModel,
     s: AppState,
     initialSection: SettingsSection = SettingsSection.Integrations,
-    hasDesktopCaption: Boolean = WindowInsets.captionBar.getTop(LocalDensity.current) > 0,
 ) {
     val cs = MaterialTheme.colorScheme
     val activeSection = (s.dialog as? Dialog.Settings)?.initialSection ?: initialSection
@@ -131,7 +125,6 @@ fun SettingsDialog(
         onDismissRequest = vm::closeSettings,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
         ),
     ) {
         BoxWithConstraints(
@@ -236,7 +229,7 @@ fun SettingsDialog(
                                         .padding(horizontal = 24.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
-                                    SettingsSectionBody(vm, s, activeSection, hasDesktopCaption)
+                                    SettingsSectionBody(vm, s, activeSection)
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 VerticalScrollbar(scrollState, Modifier.align(Alignment.CenterEnd), tag = "settingsTwoPane")
@@ -297,7 +290,7 @@ fun SettingsDialog(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                SettingsSectionBody(vm, s, activeSection, hasDesktopCaption)
+                                SettingsSectionBody(vm, s, activeSection)
                                 Spacer(Modifier.height(16.dp))
                             }
                             VerticalScrollbar(scrollState, Modifier.align(Alignment.CenterEnd), tag = "settingsCompact")
@@ -314,11 +307,10 @@ private fun SettingsSectionBody(
     vm: BrowserViewModel,
     s: AppState,
     section: SettingsSection,
-    hasDesktopCaption: Boolean,
 ) {
     when (section) {
         SettingsSection.Integrations -> IntegrationsSettingsContent(vm, s)
-        SettingsSection.Appearance -> AppearanceSettingsContent(vm, s, hasDesktopCaption)
+        SettingsSection.Appearance -> AppearanceSettingsContent(vm, s)
         SettingsSection.FilesAndView -> FilesAndViewSettingsContent(vm, s)
         SettingsSection.SystemAndAbout -> SystemAndAboutSettingsContent(vm, s)
     }
@@ -425,39 +417,7 @@ private fun IntegrationsSettingsContent(vm: BrowserViewModel, s: AppState) {
         color = cs.onSurfaceVariant,
     )
 
-    // 1. Google Drive
-    SettingsCard {
-        val driveSub = if (s.driveAccounts.isEmpty()) {
-            "Connect Google Account or mount a Drive folder"
-        } else {
-            s.driveAccounts.joinToString { it.email }
-        }
-        SettingsToggleRow(
-            title = stringResource(R.string.google_drive_section),
-            subtitle = driveSub,
-            checked = vis.googleDrive,
-            leading = { GoogleDriveIcon(Modifier.size(22.dp)) },
-            onCheckedChange = { vm.setSidebarModuleVisible(SidebarModule.GoogleDrive, it) },
-        )
-        FlowRow(
-            modifier = Modifier.padding(start = 36.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            OutlinedButton(
-                onClick = {
-                    if (s.driveAccounts.isEmpty()) vm.requestGoogleAccountSignIn()
-                    else vm.requestMountSaf(s.driveAccounts.first().email)
-                },
-                modifier = btnMod,
-            ) {
-                Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
-                Text(stringResource(R.string.action_mount_drive_folder), Modifier.padding(start = 6.dp))
-            }
-        }
-    }
-
-    // 2. Microsoft OneDrive
+    // 1. Microsoft OneDrive
     SettingsCard {
         val oneDriveSub = when (val count = s.oneDriveAccounts.size) {
             0 -> stringResource(R.string.onedrive_sign_in_subtitle)
@@ -503,7 +463,7 @@ private fun IntegrationsSettingsContent(vm: BrowserViewModel, s: AppState) {
         }
     }
 
-    // 3. Dropbox (Beta)
+    // 2. Dropbox (Beta)
     SettingsCard {
         val dropboxSub = when (val count = s.dropboxAccounts.size) {
             0 -> stringResource(R.string.dropbox_sign_in_subtitle)
@@ -550,14 +510,14 @@ private fun IntegrationsSettingsContent(vm: BrowserViewModel, s: AppState) {
         }
     }
 
-    // 4. Network & Cloud (SMB / SFTP / WebDAV / FTP / SAF)
+    // 3. Network & Cloud (SMB / SFTP / WebDAV / FTP)
     SettingsCard {
         val serverCountText = when (val count = s.savedServers.size) {
             1 -> "1 saved server"
             else -> "$count saved servers"
         }
         val netSub = if (vis.networkAndCloud) {
-            "SMB, WebDAV, FTP & SAF mounts · $serverCountText"
+            "SMB, WebDAV & FTP · $serverCountText"
         } else {
             "Hidden · Background LAN discovery paused ($serverCountText)"
         }
@@ -577,47 +537,10 @@ private fun IntegrationsSettingsContent(vm: BrowserViewModel, s: AppState) {
                 Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                 Text(stringResource(R.string.palette_connect_server), Modifier.padding(start = 6.dp))
             }
-            OutlinedButton(onClick = { vm.requestMountSaf() }, modifier = btnMod) {
-                Text(stringResource(R.string.palette_mount_provider))
-            }
         }
     }
 
-    // 5. Phone (Beta)
-    SettingsCard {
-        val phoneSub = when {
-            !vis.phone -> "Hidden · Background Bluetooth & Cross-Device polling paused"
-            s.pairedPhone != null -> "${s.pairedPhone.name} · ${s.pairedPhone.subtitle}"
-            else -> "Cross-Device & USB MTP companion phone integration"
-        }
-        SettingsToggleRow(
-            title = "Phone",
-            subtitle = phoneSub,
-            badge = stringResource(R.string.badge_beta),
-            checked = vis.phone,
-            leading = { Icon(Icons.Outlined.Smartphone, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant) },
-            onCheckedChange = { vm.setSidebarModuleVisible(SidebarModule.Phone, it) },
-        )
-    }
-
-    // 6. Linux files (Beta)
-    SettingsCard {
-        val linuxSub = when {
-            s.linuxRootPath != null -> "Mounted (${s.linuxRootPath})"
-            s.linuxProviderAuthority != null -> "Linux development environment available"
-            else -> "Android Linux development environment"
-        }
-        SettingsToggleRow(
-            title = "Linux files",
-            subtitle = linuxSub,
-            badge = stringResource(R.string.badge_beta),
-            checked = vis.linuxFiles,
-            leading = { Icon(Icons.Outlined.Dns, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant) },
-            onCheckedChange = { vm.setSidebarModuleVisible(SidebarModule.LinuxFiles, it) },
-        )
-    }
-
-    // 7. Color tags
+    // 4. Color tags
     SettingsCard {
         SettingsToggleRow(
             title = stringResource(R.string.color_tags_section),
@@ -634,14 +557,13 @@ private fun IntegrationsSettingsContent(vm: BrowserViewModel, s: AppState) {
 private fun AppearanceSettingsContent(
     vm: BrowserViewModel,
     s: AppState,
-    hasDesktopCaption: Boolean,
 ) {
     val cs = MaterialTheme.colorScheme
     val btnMod = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
 
     SettingsCard(
         title = "Theme",
-        subtitle = "Choose light, dark, or match Android's system theme across all Wayfinder windows.",
+        subtitle = "Choose light, dark, or match the system theme across all Wayfinder windows.",
     ) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -713,15 +635,6 @@ private fun AppearanceSettingsContent(
             checked = s.statusBarVisible,
             onCheckedChange = { if (s.statusBarVisible != it) vm.toggleStatusBar() },
         )
-        if (!hasDesktopCaption) {
-            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
-            SettingsToggleRow(
-                title = stringResource(R.string.menu_hide_status_bar),
-                subtitle = stringResource(R.string.palette_status_bar_desc),
-                checked = s.hideStatusBar,
-                onCheckedChange = { if (s.hideStatusBar != it) vm.toggleHideStatusBar() },
-            )
-        }
     }
 }
 
@@ -823,42 +736,27 @@ private fun FilesAndViewSettingsContent(vm: BrowserViewModel, s: AppState) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SystemAndAboutSettingsContent(vm: BrowserViewModel, s: AppState) {
-    val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val btnMod = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
     var showLicenses by rememberSaveable { mutableStateOf(false) }
 
-    val versionName = remember(ctx) {
-        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() }
-    }
+    // Set by the jpackage launcher; absent under `gradlew run`.
+    val versionName = remember { System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() } }
     val noticesText by produceState<String?>(initialValue = null, key1 = showLicenses) {
         if (showLicenses && value == null) {
             value = withContext(Dispatchers.IO) {
                 runCatching {
-                    ctx.assets.open("THIRD_PARTY_NOTICES.md").bufferedReader().use { it.readText() }
+                    requireNotNull(Thread.currentThread().contextClassLoader.getResourceAsStream("THIRD_PARTY_NOTICES.md")).bufferedReader().use { it.readText() }
                 }.getOrDefault("Open-source notices unavailable.")
             }
         }
     }
 
     SettingsCard(title = "System & prompts") {
-        SettingsToggleRow(
-            title = "Show folder-picker mount tip",
-            subtitle = "Display setup guidance before opening Android's folder picker for cloud or external storage",
-            checked = s.showSafMountTip,
-            onCheckedChange = { vm.setShowSafMountTip(it) },
-        )
-        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton(
-                onClick = { vm.showDefaultHandlerDialog() },
-                modifier = btnMod,
-            ) {
-                Text(stringResource(R.string.action_default_file_handler))
-            }
             OutlinedButton(
                 onClick = { vm.showDialog(Dialog.Shortcuts) },
                 modifier = btnMod,
@@ -874,7 +772,7 @@ private fun SystemAndAboutSettingsContent(vm: BrowserViewModel, s: AppState) {
             Text("Version $versionName", style = MaterialTheme.typography.titleSmall, color = cs.primary)
         }
         Text(
-            text = "Desktop-class file manager for Android laptops, tablets, and phones with multi-tab browsing, dual-pane transfers, archive support, and cloud / LAN storage.",
+            text = "Desktop-class file manager for Linux with multi-tab browsing, dual-pane transfers, archive support, and cloud / LAN storage.",
             style = MaterialTheme.typography.bodyMedium,
             color = cs.onSurface,
         )

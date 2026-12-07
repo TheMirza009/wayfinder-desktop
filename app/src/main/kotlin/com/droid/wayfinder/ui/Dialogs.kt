@@ -11,7 +11,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import com.droid.wayfinder.platform.stringResource
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import com.droid.wayfinder.R
 import com.droid.wayfinder.data.RenameItem
@@ -37,23 +38,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import android.view.View
-import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,16 +57,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -99,9 +88,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import com.droid.wayfinder.data.ApkFormatters
-import com.droid.wayfinder.data.ApkInfo
-import com.droid.wayfinder.data.ApkSignatureStatus
 import com.droid.wayfinder.data.Conflict
 import com.droid.wayfinder.data.FileInfo
 import com.droid.wayfinder.data.FsPath
@@ -135,7 +121,7 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
             dismissButton = { TextButton(vm::dismissDialog) { Text(stringResource(R.string.action_cancel)) } },
         )
         is Dialog.ConflictPrompt -> ConflictPromptDialog(d, vm)
-        is Dialog.Properties -> PropertiesDialog(d, s, vm::dismissDialog) { text, what -> vm.copyValue(text, what) }
+        is Dialog.Properties -> PropertiesDialog(d, vm::dismissDialog) { text, what -> vm.copyValue(text, what) }
         is Dialog.Connect -> ConnectDialog(vm, d.initial, s.savedServers, vm::dismissDialog)
         is Dialog.ConnectOneDrive -> ConnectOneDriveDialog(vm, s, d.reauthAccountId)
         is Dialog.ConnectDropbox -> ConnectDropboxDialog(vm, s, d.reauthAccountId)
@@ -146,10 +132,8 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
             askDomain = !d.host.contains("://"),
         ) { _, u, p, dom, r -> vm.submitAuth(d.host, u, p, dom, r) }
         Dialog.Shortcuts -> ShortcutsDialog(vm::dismissDialog)
-        is Dialog.SafMountTip -> SafMountTipDialog(accountEmail = d.accountEmail, onDismiss = vm::dismissDialog, onProceed = { vm.confirmSafMountTip(it, d.accountEmail) })
         is Dialog.BatchRename -> BatchRenameDialog(d, vm::dismissDialog) { plan -> vm.batchRename(d.dir, plan) }
         Dialog.About -> AboutDialog(vm::dismissDialog)
-        Dialog.DefaultHandler -> DefaultHandlerDialog(vm::dismissDialog)
         is Dialog.Settings -> SettingsDialog(vm, s, d.initialSection)
     }
 }
@@ -275,8 +259,6 @@ private fun CompressDialog(
         modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 520.dp).fillMaxWidth(),
         title = { Text(stringResource(R.string.action_compress_to_zip)) },
         text = {
-            DisableDialogAutofill()
-            DialogSecureFlag(enabled = password.isNotEmpty() || showPassword)
             LaunchedEffect(Unit) { fr.requestFocus() }
             val compressScroll = rememberScrollState()
             Box(Modifier.fillMaxWidth()) {
@@ -488,14 +470,12 @@ private fun ZipPasswordDialog(
         // Disable platform WRAP_CONTENT width to avoid Android's two-pass measureHierarchy loop
         // oscillating CoreTextField's layoutResult on narrow portrait viewports (e.g. 360dp).
         properties = DialogProperties(
-            securePolicy = SecureFlagPolicy.SecureOn,
             usePlatformDefaultWidth = false,
         ),
         modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 460.dp).fillMaxWidth(),
         icon = { Icon(Icons.Outlined.Lock, null, Modifier.size(28.dp), tint = cs.primary) },
         title = { Text(stringResource(R.string.dialog_zip_password_title)) },
         text = {
-            DisableDialogAutofill()
             LaunchedEffect(d.archivePath, d.targetInnerPath, d.error) { fr.requestFocus() }
             val pwScroll = rememberScrollState()
             Box(Modifier.fillMaxWidth()) {
@@ -566,54 +546,8 @@ private fun ZipPasswordDialog(
     )
 }
 
-/**
- * Opts this dialog's isolated window out of Android Autofill (preventing autofill popups and
- * "Save password?" offers) while keeping standard clipboard copy/paste fully intact.
- */
 @Composable
-private fun DisableDialogAutofill() {
-    val view = LocalView.current
-    val autofillManager = LocalAutofillManager.current
-    SideEffect {
-        view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        view.rootView?.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-    }
-    DisposableEffect(view, autofillManager) {
-        view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        view.rootView?.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        autofillManager?.cancel()
-        onDispose {
-            autofillManager?.cancel()
-        }
-    }
-}
-
-/**
- * Toggles [WindowManager.LayoutParams.FLAG_SECURE] directly on this dialog's [android.view.Window]
- * without mutating [DialogProperties.securePolicy], avoiding dialog window recreation or IME
- * interruption while the user types a password.
- */
-@Composable
-private fun DialogSecureFlag(enabled: Boolean) {
-    val view = LocalView.current
-    LaunchedEffect(view, enabled) {
-        val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
-        if (enabled) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
-    DisposableEffect(view) {
-        onDispose {
-            val window = (view.parent as? DialogWindowProvider)?.window
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
-}
-
-@Composable
-private fun PropertiesDialog(d: Dialog.Properties, s: AppState, onDismiss: () -> Unit, onCopy: (text: String, what: String) -> Unit) {
+private fun PropertiesDialog(d: Dialog.Properties, onDismiss: () -> Unit, onCopy: (text: String, what: String) -> Unit) {
     val e = d.entries
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -649,7 +583,7 @@ private fun PropertiesDialog(d: Dialog.Properties, s: AppState, onDismiss: () ->
                             Row2(stringResource(R.string.properties_volume_label), stringResource(R.string.properties_volume_free_of_total, formatSize(sp.free), formatSize(sp.total)))
                         }
                         if (e.size == 1) {
-                            val shownPath = if (FsPath.isDoc(e[0].path) || FsPath.isPhone(e[0].path)) s.displayPath(e[0].path, "/") else e[0].path
+                            val shownPath = e[0].path
                             val pathLabel = stringResource(R.string.properties_path_label)
                             Row2(pathLabel, shownPath, mono = true) { onCopy(shownPath, pathLabel) }
                         }
@@ -665,9 +599,6 @@ private fun PropertiesDialog(d: Dialog.Properties, s: AppState, onDismiss: () ->
                         }
                         if (d.imageLoading || d.imageInfo != null || d.imageError != null) {
                             ImagePropertiesSection(d.imageInfo, d.imageLoading, d.imageError, onCopy)
-                        }
-                        if (d.apkLoading || d.apkInfo != null || d.apkError != null) {
-                            ApkPropertiesSection(d.apkInfo, d.apkLoading, d.apkError, onCopy)
                         }
                         if (d.checksums != null || d.hashProgress != null) {
                             PropertiesSectionHeader(stringResource(R.string.properties_checksums_section))
@@ -863,76 +794,6 @@ private fun ImagePropertiesSection(
 }
 
 @Composable
-private fun ApkPropertiesSection(
-    info: ApkInfo?,
-    loading: Boolean,
-    error: String?,
-    onCopy: (text: String, what: String) -> Unit,
-) {
-    val sectionTitle = stringResource(R.string.properties_apk_section)
-    PropertiesSectionHeader(
-        title = sectionTitle,
-        copyDescription = if (info != null) stringResource(R.string.properties_apk_copy) else null,
-        onCopy = if (info != null) {
-            { onCopy(ApkFormatters.formatSummary(info), sectionTitle) }
-        } else {
-            null
-        },
-    )
-    if (loading) {
-        Text(stringResource(R.string.properties_apk_inspecting), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    if (error != null) {
-        Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    if (info == null) return
-
-    info.appName?.let { Row2(stringResource(R.string.properties_apk_app_label), it) }
-    ApkFormatters.formatVersion(info.versionName, info.versionCode)?.let {
-        Row2(stringResource(R.string.properties_apk_version_label), it, mono = true)
-    }
-    ApkFormatters.formatSdk(info.targetSdk)?.let {
-        Row2(stringResource(R.string.properties_apk_target_sdk_label), it, mono = true)
-    }
-    ApkFormatters.formatSdk(info.minSdk)?.let {
-        Row2(stringResource(R.string.properties_apk_min_sdk_label), it, mono = true)
-    }
-    ApkFormatters.formatAbis(info.supportedAbis, info.zipInspected, info.zipTruncated)?.let {
-        Row2(stringResource(R.string.properties_apk_abis_label), it, mono = true)
-    }
-    if (info.signatureStatus == ApkSignatureStatus.LegacyV1JarOnly) {
-        Row2(stringResource(R.string.properties_apk_signature_label), stringResource(R.string.properties_apk_legacy_v1))
-    } else if (info.certificates.isEmpty() && info.signatureStatus == ApkSignatureStatus.UnsignedOrUnverified) {
-        Row2(stringResource(R.string.properties_apk_signature_label), stringResource(R.string.properties_apk_unsigned))
-    }
-    info.packageName?.let { pkg ->
-        val label = stringResource(R.string.properties_apk_package_label)
-        Row2(label, pkg, mono = true) { onCopy(pkg, label) }
-    }
-    if (info.certificates.isNotEmpty()) {
-        val multiCert = info.certificates.size > 1
-        info.certificates.forEachIndexed { idx, cert ->
-            val certLabel = if (multiCert) {
-                stringResource(R.string.properties_apk_cert_sha256_indexed_label, idx + 1)
-            } else {
-                stringResource(R.string.properties_apk_cert_sha256_label)
-            }
-            Row2(certLabel, cert.sha256Fingerprint, mono = true) { onCopy(cert.sha256Fingerprint, certLabel) }
-            cert.subject?.let { subj ->
-                val signerLabel = if (multiCert) {
-                    stringResource(R.string.properties_apk_signer_indexed_label, idx + 1)
-                } else {
-                    stringResource(R.string.properties_apk_signer_label)
-                }
-                Row2(signerLabel, subj, mono = true) { onCopy(subj, signerLabel) }
-            }
-        }
-    }
-}
-
-@Composable
 private fun Row2(label: String, value: String, mono: Boolean = false, onCopy: (() -> Unit)? = null) {
     if (onCopy != null) {
         Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1058,7 +919,7 @@ private fun shortcutGroups(): List<Pair<String, List<Pair<String, String>>>> {
             "New tab" to "Ctrl+T", "Close tab" to "Ctrl+W", "Next / previous tab" to "Ctrl+Tab / Ctrl+Shift+Tab",
             "Move tab left / right" to "Ctrl+Shift+PgUp / PgDn", "Go to tab 1–9" to "Alt+1 … Alt+9",
             "Reopen closed tab" to "Ctrl+Shift+T", "Open folder in new tab" to "Ctrl+Enter / middle-click",
-            "Move tab to new window" to "Alt+Shift+N", "Command palette" to "Ctrl+K", "Settings" to "Ctrl+,", "New window" to "Ctrl+N",
+            "Command palette" to "Ctrl+K", "Settings" to "Ctrl+,", "New window" to "Ctrl+N",
         ),
         "Navigate" to listOf(
             "Back / forward" to "Alt+← / Alt+→ or Backspace", "Up one level" to "Alt+↑", "Open" to "Enter / double-click", "Quick Look preview" to "Space",
@@ -1147,7 +1008,7 @@ private fun BatchRenameDialog(d: Dialog.BatchRename, onDismiss: () -> Unit, onAp
         modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth(),
         title = { Text(if (d.items.size == 1) "Rename 1 item" else "Batch rename ${d.items.size} items") },
         text = {
-            val stackFields = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 400
+            val stackFields = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() } < 400
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         RenameMode.entries.forEach { m ->
@@ -1234,100 +1095,16 @@ private fun BatchRenameDialog(d: Dialog.BatchRename, onDismiss: () -> Unit, onAp
 }
 
 @Composable
-private fun SafMountTipDialog(accountEmail: String? = null, onDismiss: () -> Unit, onProceed: (dontShowAgain: Boolean) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    var dontShowAgain by remember { mutableStateOf(false) }
-    val isDrive = accountEmail != null
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            if (isDrive) GoogleDriveIcon(Modifier.size(32.dp))
-            else Icon(Icons.Outlined.Cloud, null, Modifier.size(28.dp), tint = cs.primary)
-        },
-        title = {
-            Text(if (isDrive) stringResource(R.string.saf_tip_drive_title) else stringResource(R.string.saf_tip_generic_title))
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(
-                    if (isDrive) {
-                        stringResource(R.string.saf_tip_drive_intro, accountEmail.orEmpty())
-                    } else {
-                        stringResource(R.string.saf_tip_generic_intro)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurface,
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = cs.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, cs.outlineVariant),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.Info, null, Modifier.size(20.dp), tint = cs.primary)
-                            Text(if (isDrive) stringResource(R.string.saf_tip_drive_callout_title) else stringResource(R.string.saf_tip_generic_callout_title), style = MaterialTheme.typography.titleSmall, color = cs.primary)
-                        }
-                        Text(
-                            if (isDrive) {
-                                stringResource(R.string.saf_tip_drive_why_body)
-                            } else {
-                                "In the file picker, open any folder inside your Drive or storage (e.g. Work, Documents, or create a new folder).\n\nAndroid blocks selecting the top-level root (\"My Drive\") for privacy, but any subfolder is fully allowed."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (isDrive) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.saf_tip_drive_steps_title), style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                        Text(
-                            stringResource(R.string.saf_tip_drive_steps, accountEmail.orEmpty()),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    // The Drive explanation is always shown so users understand why "My Drive" can't be mounted;
-                    // only the generic storage tip can be silenced.
-                    Row(
-                        Modifier.fillMaxWidth().clickable { dontShowAgain = !dontShowAgain },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = dontShowAgain, onCheckedChange = { dontShowAgain = it })
-                        Text(stringResource(R.string.saf_tip_dont_show_again), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onProceed(dontShowAgain) }) {
-                Text(if (isDrive) stringResource(R.string.saf_tip_open_drive_picker) else stringResource(R.string.saf_tip_open_folder_picker))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
-}
-
-@Composable
 private fun AboutDialog(onDismiss: () -> Unit) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val cs = MaterialTheme.colorScheme
     var showLicenses by remember { mutableStateOf(false) }
-    val versionName = remember(ctx) {
-        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() }
-    }
+    // Set by the jpackage launcher; absent under `gradlew run`.
+    val versionName = remember { System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() } }
     val noticesText by androidx.compose.runtime.produceState<String?>(initialValue = null, key1 = showLicenses) {
         if (showLicenses && value == null) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    ctx.assets.open("THIRD_PARTY_NOTICES.md").bufferedReader().use { it.readText() }
+                    requireNotNull(Thread.currentThread().contextClassLoader.getResourceAsStream("THIRD_PARTY_NOTICES.md")).bufferedReader().use { it.readText() }
                 }.getOrDefault("Open-source notices unavailable.")
             }
         }
@@ -1344,7 +1121,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                     // The version line is left out if the installed version can't be read.
                     if (versionName != null) Text("Version $versionName", style = MaterialTheme.typography.titleSmall, color = cs.primary)
                     Text(
-                        "Desktop-class file manager for Android laptops and tablets with multi-tab browsing, dual-pane transfers, archive support, and SMB / WebDAV / FTP networking.",
+                        "Desktop-class file manager for Linux with multi-tab browsing, dual-pane transfers, archive support, and SMB / WebDAV / FTP networking.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurface,
                     )
@@ -1378,141 +1155,3 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         },
     )
 }
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DefaultHandlerDialog(onDismiss: () -> Unit) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val cs = MaterialTheme.colorScheme
-
-    fun openAppDefaultSettings() {
-        val candidates = listOf(
-            android.content.Intent(
-                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                android.net.Uri.parse("package:${ctx.packageName}"),
-            ),
-            android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
-            android.content.Intent(android.provider.Settings.ACTION_SETTINGS),
-        )
-        for (intent in candidates) {
-            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { ctx.startActivity(intent) }.isSuccess) break
-        }
-    }
-
-    fun triggerOpenWithPrompt() {
-        val downloadsIntent = android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { ctx.startActivity(downloadsIntent) }.isFailure) {
-            openAppDefaultSettings()
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp).widthIn(max = 600.dp).fillMaxWidth(),
-        title = { Text(stringResource(R.string.default_handler_title)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    stringResource(R.string.default_handler_intro),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurface,
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = cs.surfaceContainerLow,
-                    border = BorderStroke(1.dp, cs.outlineVariant),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.default_handler_supported_title), style = MaterialTheme.typography.titleSmall, color = cs.primary)
-                        Text(
-                            stringResource(R.string.default_handler_supported_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurface,
-                        )
-                        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp), color = cs.outlineVariant)
-                        Text(stringResource(R.string.default_handler_picker_note_title), style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                        Text(
-                            stringResource(R.string.default_handler_picker_note_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = cs.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, cs.outlineVariant),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = cs.primary)
-                            Text(stringResource(R.string.default_handler_steps_title), style = MaterialTheme.typography.titleSmall, color = cs.primary)
-                        }
-                        Text(
-                            stringResource(R.string.default_handler_steps_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            @OptIn(ExperimentalLayoutApi::class)
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                if (maxWidth < 475.dp) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { onDismiss(); openAppDefaultSettings() },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource(R.string.default_handler_app_settings), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { onDismiss(); triggerOpenWithPrompt() },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource(R.string.default_handler_test_prompt), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        TextButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource(R.string.default_handler_not_now), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.default_handler_not_now), maxLines = 1)
-                        }
-                        OutlinedButton(onClick = { onDismiss(); triggerOpenWithPrompt() }) {
-                            Text(stringResource(R.string.default_handler_test_prompt), maxLines = 1)
-                        }
-                        Button(onClick = { onDismiss(); openAppDefaultSettings() }) {
-                            Text(stringResource(R.string.default_handler_app_settings), maxLines = 1)
-                        }
-                    }
-                }
-            }
-        },
-    )
-}
-
-
-
-

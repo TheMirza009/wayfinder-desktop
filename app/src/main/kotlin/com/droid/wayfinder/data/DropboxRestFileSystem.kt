@@ -3,7 +3,6 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -46,7 +45,7 @@ import java.util.concurrent.TimeUnit
  *   to `350 GB` stream via `upload_session/start` -> `append_v2` -> `finish` without loading chunks onto the heap.
  */
 class DropboxRestFileSystem(
-    private val context: Context? = null,
+    private val tempDir: File? = null,
     private val store: DropboxAccountStore,
     private val auth: DropboxAuthManager,
     private val apiBaseUrl: String = DropboxAuthManager.DEFAULT_API_BASE_URL,
@@ -339,7 +338,7 @@ class DropboxRestFileSystem(
         // Ensure credentials exist upfront before buffering data.
         auth.validAccessToken(accountId)
 
-        val cacheDir = runCatching { context?.cacheDir }.getOrNull()
+        val cacheDir = tempDir
         val tmp = File.createTempFile(TEMP_UPLOAD_PREFIX, TEMP_UPLOAD_SUFFIX, cacheDir)
         val fos = try {
             FileOutputStream(tmp).buffered(256 * 1024)

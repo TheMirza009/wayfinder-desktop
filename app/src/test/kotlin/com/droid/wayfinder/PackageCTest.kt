@@ -6,11 +6,8 @@ package com.droid.wayfinder
 import com.droid.wayfinder.data.ConnectConfig
 import com.droid.wayfinder.data.FsPath
 import com.droid.wayfinder.data.FtpMapping
-import com.droid.wayfinder.data.MimeFilter
 import com.droid.wayfinder.data.Protocol
 import com.droid.wayfinder.data.RemoteUri
-import com.droid.wayfinder.data.SafLabels
-import com.droid.wayfinder.data.SafMount
 import com.droid.wayfinder.data.ServerAddress
 import com.droid.wayfinder.data.WebDavXml
 import org.apache.commons.net.ftp.parser.UnixFTPEntryParser
@@ -102,7 +99,7 @@ class PackageCTest {
         assertEquals("nas", RemoteUri.credKeyOf("smb://nas/share/x"))
         assertEquals("a/b", RemoteUri.relOf("davs://h/a/b"))
         assertEquals("", RemoteUri.relOf("davs://h"))
-        assertEquals("saf://ab12", RemoteUri.rootOf("saf://ab12/x/y"))
+        assertEquals("dav://ab12", RemoteUri.rootOf("dav://ab12/x/y"))
     }
 
     @Test fun connectConfigBuildsAddressAndGuestCreds() {
@@ -118,15 +115,13 @@ class PackageCTest {
 
     // ---------------------------------------------------------------- FsPath with new schemes
 
-    @Test fun fsPathHandlesDavFtpSaf() {
+    @Test fun fsPathHandlesDavFtp() {
         assertTrue(FsPath.isRemote("davs://h/a"))
-        assertTrue(FsPath.isRemote("saf://id/a"))
         assertFalse(FsPath.isRemote("/sdcard"))
         assertFalse(FsPath.isRemote("recents://"))
         assertEquals("ftp://h/a/b", FsPath.normalize("ftp://h//a/b/"))
         assertEquals("ftp://h/a", FsPath.parent("ftp://h/a/b"))
         assertEquals(FsPath.SMB_ROOT, FsPath.parent("davs://h"))
-        assertEquals(FsPath.SMB_ROOT, FsPath.parent("saf://abc"))
         assertEquals("b", FsPath.name("dav://h/a/b"))
         assertTrue(FsPath.isWithin("dav://h/base", "dav://h/base/x"))
         assertFalse(FsPath.isWithin("dav://h/base", "dav://h/basement"))
@@ -138,8 +133,6 @@ class PackageCTest {
         assertEquals("davs://cloud/remote.php/dav/Photos", crumbs.last().second)
         val ftp = FsPath.breadcrumbs("ftp://host:2121/pub", emptyMap())
         assertEquals(listOf("Network", "host:2121", "pub"), ftp.map { it.first })
-        val saf = FsPath.breadcrumbs("saf://x1/Docs", mapOf("saf://x1" to "Google Drive"))
-        assertEquals(listOf("Network", "Google Drive", "Docs"), saf.map { it.first })
         // SMB without a saved label keeps the host/share crumbs.
         assertEquals(listOf("Network", "nas", "media"), FsPath.breadcrumbs("smb://nas/media", emptyMap()).map { it.first })
     }
@@ -215,27 +208,5 @@ class PackageCTest {
         assertNull(FtpMapping.entry("ftp://h", p.parseFTPEntry("drwxr-xr-x 2 u g 4096 Jan 01 2020 .")))
         assertEquals("/pub/x", FtpMapping.serverPath("ftps://h:990/pub/x"))
         assertEquals("/", FtpMapping.serverPath("ftp://h"))
-    }
-
-    // ---------------------------------------------------------------- picker & SAF helpers
-
-    @Test fun mimeFilter() {
-        assertTrue(MimeFilter.matches("image/png", emptyList()))
-        assertTrue(MimeFilter.matches(null, listOf("*/*")))
-        assertTrue(MimeFilter.matches("image/png", listOf("image/*")))
-        assertFalse(MimeFilter.matches("video/mp4", listOf("image/*")))
-        assertTrue(MimeFilter.matches("application/pdf", listOf("text/plain", "application/pdf")))
-        assertFalse(MimeFilter.matches(null, listOf("image/*")))
-    }
-
-    @Test fun safLabelsAndSerialization() {
-        assertEquals("Google Drive", SafLabels.providerLabel("com.google.android.apps.docs.storage", "acc=1;doc=root"))
-        assertEquals("Internal storage", SafLabels.providerLabel("com.android.externalstorage.documents", "primary:Download"))
-        assertEquals("USB / SD card", SafLabels.providerLabel("com.android.externalstorage.documents", "1234-ABCD:"))
-        assertEquals("Downloads", SafLabels.providerLabel("com.android.providers.downloads.documents", "downloads"))
-        val list = listOf(SafMount("a1", "Google Drive · Work", "content://x/tree/1"), SafMount("b2", "USB", "content://y/tree/2"))
-        assertEquals(list, SafMount.parse(SafMount.serialize(list)))
-        assertEquals("saf://a1", list[0].path)
-        assertTrue(SafMount.parse(null).isEmpty())
     }
 }

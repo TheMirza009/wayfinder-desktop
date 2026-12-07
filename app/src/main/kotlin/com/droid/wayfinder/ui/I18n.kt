@@ -3,14 +3,12 @@
 
 package com.droid.wayfinder.ui
 
-import android.content.Context
-import android.icu.text.MessageFormat
-import android.icu.text.NumberFormat
-import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.stringResource
+import com.droid.wayfinder.platform.getString
+import com.droid.wayfinder.platform.stringResource
+import com.ibm.icu.text.MessageFormat
+import com.ibm.icu.text.NumberFormat
 import java.util.Locale
 
 /**
@@ -20,33 +18,14 @@ import java.util.Locale
 fun formatIcu(pattern: String, vararg args: Any, locale: Locale = Locale.getDefault()): String =
     MessageFormat(pattern, locale).format(args)
 
-/**
- * Formats an integer [value] with [locale]-aware grouping separators (for example `1,024` in `en-US`).
- */
+/** Formats an integer [value] with [locale]-aware grouping separators (for example `1,024` in `en-US`). */
 fun formatLocalizedNumber(value: Long, locale: Locale = Locale.getDefault()): String =
     NumberFormat.getIntegerInstance(locale).format(value)
 
-/**
- * Returns the active [Locale] from this [Context]'s configuration, falling back to [Locale.getDefault].
- */
-fun Context.activeLocale(): Locale =
-    resources.configuration.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
+/** Resolves string resource [id] and evaluates its ICU [MessageFormat] pattern. */
+fun icuString(id: Int, vararg args: Any): String = formatIcu(getString(id), *args)
 
-/**
- * Resolves the Android string resource [id] from this [Context] and evaluates its ICU [MessageFormat]
- * pattern against [activeLocale].
- */
-fun Context.icuString(@StringRes id: Int, vararg args: Any): String =
-    formatIcu(getString(id), *args, locale = activeLocale())
-
-/**
- * Resolves the Android string resource [id] for the current Compose configuration and evaluates
- * its ICU [MessageFormat] pattern against the active [Locale].
- */
+/** Compose counterpart of [icuString]. */
 @Composable
 @ReadOnlyComposable
-fun icuStringResource(@StringRes id: Int, vararg args: Any): String {
-    val configuration = LocalConfiguration.current
-    val locale = configuration.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
-    return formatIcu(stringResource(id), *args, locale = locale)
-}
+fun icuStringResource(id: Int, vararg args: Any): String = formatIcu(stringResource(id), *args)

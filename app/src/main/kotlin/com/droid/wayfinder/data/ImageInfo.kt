@@ -3,15 +3,21 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import android.graphics.BitmapFactory
-import android.net.Uri
-import androidx.exifinterface.media.ExifInterface
+import com.drew.imaging.ImageMetadataReader
+import com.drew.metadata.Directory
+import com.drew.metadata.Metadata
+import com.drew.metadata.exif.ExifIFD0Directory
+import com.drew.metadata.exif.ExifSubIFDDirectory
+import com.drew.metadata.exif.GpsDirectory
+import com.drew.metadata.webp.WebpDirectory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
+import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -67,38 +73,18 @@ data class ImageInfo(
 }
 
 /**
- * Inspects image headers and EXIF metadata using official AndroidX [ExifInterface]
- * (plus [BitmapFactory.Options.inJustDecodeBounds] for pixel dimensions when EXIF omits them)
+ * Inspects image headers and EXIF metadata using metadata-extractor
+ * (plus an [ImageIO] reader for pixel dimensions when EXIF omits them)
  * without decoding pixel bitmaps into memory.
  */
 object ImageInspector {
     private const val INSPECT_TIMEOUT_MS = 10_000L
     private const val REMOTE_INSPECT_MAX_BYTES = 2L * 1024L * 1024L
 
-    /** Camera RAW & TIFF extensions supported by AndroidX [ExifInterface] beyond [FileKind.Image]. */
+    /** Camera RAW & TIFF extensions with EXIF headers beyond [FileKind.Image]. */
     private val EXTRA_EXIF_EXTENSIONS = setOf(
         "dng", "tif", "tiff", "cr2", "nef", "nrw", "arw", "orf", "rw2", "pef", "srw", "raf",
     )
-
-    /** Local on-device [android.provider.DocumentsProvider] authorities safe for seekable FD reads. */
-    private val LOCAL_DOCUMENT_AUTHORITIES = setOf(
-        SystemDocumentsBridge.EXTERNAL_STORAGE_AUTHORITY,
-        "com.android.providers.media.documents",
-        "com.android.providers.downloads.documents",
-    )
-
-    /**
-     * True when [authority] belongs to a local on-device `DocumentsProvider` (shared storage,
-     * media, downloads, or the local Linux VM). Cloud/remote SAF & `doc://` providers (such as
-     * Google Drive or Cross-Device/MTP) return false so they use the single-read bounded prefix
-     * path in [inspectStream].
-     */
-    fun isLocalDocumentAuthority(authority: String?): Boolean {
-        if (authority.isNullOrBlank()) return false
-        val clean = authority.substringAfter('@').trim().lowercase(Locale.US)
-        if (clean.isEmpty()) return false
-        return clean in LOCAL_DOCUMENT_AUTHORITIES || GooglebookEcosystem.isLinuxAuthority(clean)
-    }
 
     /** True if [entry] is a raster/RAW image whose headers/EXIF can be inspected. */
     fun isInspectableImage(entry: FileEntry): Boolean {
@@ -109,46 +95,11 @@ object ImageInspector {
     }
 
     /** Inspects a local image [file] directly without decoding pixels. */
-    suspend fun inspectFile(file: File): ImageInfo? = withTimeout(INSPECT_TIMEOUT_MS) {
-        val exif = runCatching { ExifInterface(file) }.getOrNull()
-        val initial = exif?.let { extractFromExif(it) }
-        if (initial != null && initial.width != null && initial.height != null) {
-            return@withTimeout initial.takeUnless { it.isEmpty }
+    suspend fun inspectFile(file: File): ImageInfo? = withContext(Dispatchers.IO) {
+        withTimeout(INSPECT_TIMEOUT_MS) {
+            val metadata = runCatching { ImageMetadataReader.readMetadata(file) }.getOrNull()
+            extract(metadata) { file }
         }
-        val (bw, bh) = decodeBoundsFromFile(file)
-        val merged = if (exif != null) {
-            extractFromExif(exif, fallbackWidth = bw, fallbackHeight = bh)
-        } else {
-            ImageInfo(width = bw, height = bh)
-        }
-        merged.takeUnless { it.isEmpty }
-    }
-
-    /** Inspects a `content://` URI (SAF / `doc://`) without decoding pixels. */
-    suspend fun inspectUri(context: Context, uri: Uri): ImageInfo? = withTimeout(INSPECT_TIMEOUT_MS) {
-        val cr = context.applicationContext.contentResolver
-        val exif = runCatching {
-            cr.openFileDescriptor(uri, "r")?.use { pfd ->
-                ExifInterface(pfd.fileDescriptor)
-            }
-        }.getOrNull() ?: runCatching {
-            cr.openInputStream(uri)?.use { ExifInterface(it) }
-        }.getOrNull()
-
-        val initial = exif?.let { extractFromExif(it) }
-        if (initial != null && initial.width != null && initial.height != null) {
-            return@withTimeout initial.takeUnless { it.isEmpty }
-        }
-        val (bw, bh) = runCatching {
-            cr.openInputStream(uri)?.use { decodeBoundsFromStream(it) }
-        }.getOrNull() ?: (null to null)
-
-        val merged = if (exif != null) {
-            extractFromExif(exif, fallbackWidth = bw, fallbackHeight = bh)
-        } else {
-            ImageInfo(width = bw, height = bh)
-        }
-        merged.takeUnless { it.isEmpty }
     }
 
     /**
@@ -158,50 +109,54 @@ object ImageInspector {
     suspend fun inspectStream(
         openInput: () -> InputStream,
         maxBytes: Long = REMOTE_INSPECT_MAX_BYTES,
-    ): ImageInfo? = withTimeout(INSPECT_TIMEOUT_MS) {
-        val prefix = openInput().use { raw ->
-            readPrefix(raw, maxBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    ): ImageInfo? = withContext(Dispatchers.IO) {
+        withTimeout(INSPECT_TIMEOUT_MS) {
+            val prefix = openInput().use { raw ->
+                readPrefix(raw, maxBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            }
+            if (prefix.isEmpty()) return@withTimeout null
+            val metadata = runCatching { ImageMetadataReader.readMetadata(ByteArrayInputStream(prefix)) }.getOrNull()
+            extract(metadata) { ByteArrayInputStream(prefix) }
         }
-        if (prefix.isEmpty()) return@withTimeout null
-        val exif = runCatching { ByteArrayInputStream(prefix).use { ExifInterface(it) } }.getOrNull()
-        val initial = exif?.let { extractFromExif(it) }
-        if (initial != null && initial.width != null && initial.height != null) {
-            return@withTimeout initial.takeUnless { it.isEmpty }
-        }
-        val (bw, bh) = ByteArrayInputStream(prefix).use { decodeBoundsFromStream(it) }
-        val merged = if (exif != null) {
-            extractFromExif(exif, fallbackWidth = bw, fallbackHeight = bh)
-        } else {
-            ImageInfo(width = bw, height = bh)
-        }
-        merged.takeUnless { it.isEmpty }
     }
 
-    /** Extracts populated EXIF fields from an AndroidX [ExifInterface] instance. */
-    fun extractFromExif(
-        exif: ExifInterface,
-        fallbackWidth: Int? = null,
-        fallbackHeight: Int? = null,
-    ): ImageInfo {
-        val tags = HashMap<String, String?>(ALL_READ_TAGS.size)
-        for (tag in ALL_READ_TAGS) {
-            tags[tag] = exif.getAttribute(tag)
+    /** Builds [ImageInfo] from [metadata], reading pixel bounds from [boundsSource] only when EXIF omits them. */
+    private fun extract(metadata: Metadata?, boundsSource: () -> Any): ImageInfo? {
+        val tags = metadata?.let { tagMap(it) }.orEmpty()
+        val gps = metadata?.getFirstDirectoryOfType(GpsDirectory::class.java)
+        val latLong = gps?.geoLocation?.let { doubleArrayOf(it.latitude, it.longitude) }
+        val altitudeMeters = gps?.getDoubleObject(GpsDirectory.TAG_ALTITUDE)?.toDouble()
+            ?.takeIf { it.isFinite() }
+            ?.let { if (gps.getInteger(GpsDirectory.TAG_ALTITUDE_REF) == 1) -it else it }
+
+        val info = extractFromTagMap(tags, latLong, altitudeMeters)
+        if (info.width != null && info.height != null) return info.takeUnless { it.isEmpty }
+
+        val webp = metadata?.getFirstDirectoryOfType(WebpDirectory::class.java)
+        var width = webp?.getInteger(WebpDirectory.TAG_IMAGE_WIDTH)
+        var height = webp?.getInteger(WebpDirectory.TAG_IMAGE_HEIGHT)
+        if (width == null || height == null) {
+            val bounds = decodeBounds(boundsSource())
+            width = bounds.first
+            height = bounds.second
         }
-        val latLong = runCatching { exif.latLong }.getOrNull()
-        val rawAlt = exif.getAttribute(ExifInterface.TAG_GPS_ALTITUDE)
-        val altitudeMeters = if (!rawAlt.isNullOrBlank()) {
-            val alt = runCatching { exif.getAltitude(Double.NaN) }.getOrDefault(Double.NaN)
-            alt.takeIf { it.isFinite() }
-        } else {
-            null
+        return extractFromTagMap(tags, latLong, altitudeMeters, fallbackWidth = width, fallbackHeight = height)
+            .takeUnless { it.isEmpty }
+    }
+
+    private fun tagMap(metadata: Metadata): Map<String, String> = buildMap {
+        for ((name, type, tag) in TAG_SOURCES) {
+            val value = metadata.getDirectoriesOfType(type).firstNotNullOfOrNull { directory ->
+                when (name) {
+                    // Raw bytes with a charset prefix; the description decodes it.
+                    ExifInterface.TAG_USER_COMMENT -> directory.getDescription(tag)
+                    // Multi-value ISO is space separated.
+                    ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY -> directory.getString(tag)?.substringBefore(' ')
+                    else -> directory.getString(tag)
+                }
+            }
+            if (value != null) put(name, value)
         }
-        return extractFromTagMap(
-            tags = tags,
-            latLong = latLong,
-            altitudeMeters = altitudeMeters,
-            fallbackWidth = fallbackWidth,
-            fallbackHeight = fallbackHeight,
-        )
     }
 
     /**
@@ -331,17 +286,19 @@ object ImageInspector {
         )
     }
 
-    private fun decodeBoundsFromFile(file: File): Pair<Int?, Int?> = runCatching {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, opts)
-        opts.outWidth.takeIf { it > 0 } to opts.outHeight.takeIf { it > 0 }
-    }.getOrDefault(null to null)
-
-    private fun decodeBoundsFromStream(input: InputStream): Pair<Int?, Int?> = runCatching {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeStream(input, null, opts)
-        opts.outWidth.takeIf { it > 0 } to opts.outHeight.takeIf { it > 0 }
-    }.getOrDefault(null to null)
+    private fun decodeBounds(source: Any): Pair<Int?, Int?> = runCatching {
+        ImageIO.createImageInputStream(source)?.use { stream ->
+            val readers = ImageIO.getImageReaders(stream)
+            if (!readers.hasNext()) return@use null
+            val reader = readers.next()
+            try {
+                reader.input = stream
+                reader.getWidth(0).takeIf { it > 0 } to reader.getHeight(0).takeIf { it > 0 }
+            } finally {
+                reader.dispose()
+            }
+        }
+    }.getOrNull() ?: (null to null)
 
     private fun readPrefix(input: InputStream, limit: Int): ByteArray {
         val buf = ByteArray(minOf(64 * 1024, limit.coerceAtLeast(1)))
@@ -356,41 +313,42 @@ object ImageInspector {
         return out.toByteArray()
     }
 
-    private val ALL_READ_TAGS = arrayOf(
-        ExifInterface.TAG_PIXEL_X_DIMENSION,
-        ExifInterface.TAG_PIXEL_Y_DIMENSION,
-        ExifInterface.TAG_IMAGE_WIDTH,
-        ExifInterface.TAG_IMAGE_LENGTH,
-        ExifInterface.TAG_ORIENTATION,
-        ExifInterface.TAG_COLOR_SPACE,
-        ExifInterface.TAG_DATETIME_ORIGINAL,
-        ExifInterface.TAG_DATETIME_DIGITIZED,
-        ExifInterface.TAG_DATETIME,
-        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
-        ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
-        ExifInterface.TAG_OFFSET_TIME,
-        ExifInterface.TAG_MAKE,
-        ExifInterface.TAG_MODEL,
-        ExifInterface.TAG_LENS_MAKE,
-        ExifInterface.TAG_LENS_MODEL,
-        ExifInterface.TAG_SOFTWARE,
-        ExifInterface.TAG_F_NUMBER,
-        ExifInterface.TAG_APERTURE_VALUE,
-        ExifInterface.TAG_EXPOSURE_TIME,
-        ExifInterface.TAG_SHUTTER_SPEED_VALUE,
-        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
-        ExifInterface.TAG_ISO_SPEED,
-        ExifInterface.TAG_FOCAL_LENGTH,
-        ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
-        ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
-        ExifInterface.TAG_EXPOSURE_PROGRAM,
-        ExifInterface.TAG_METERING_MODE,
-        ExifInterface.TAG_FLASH,
-        ExifInterface.TAG_WHITE_BALANCE,
-        ExifInterface.TAG_ARTIST,
-        ExifInterface.TAG_COPYRIGHT,
-        ExifInterface.TAG_IMAGE_DESCRIPTION,
-        ExifInterface.TAG_USER_COMMENT,
+    // EXIF tag name (as ExifInterface.TAG_*) to (metadata-extractor directory class, EXIF tag id).
+    private val TAG_SOURCES: List<Triple<String, Class<out Directory>, Int>> = listOf(
+        Triple(ExifInterface.TAG_IMAGE_WIDTH, ExifIFD0Directory::class.java, 0x0100),
+        Triple(ExifInterface.TAG_IMAGE_LENGTH, ExifIFD0Directory::class.java, 0x0101),
+        Triple(ExifInterface.TAG_IMAGE_DESCRIPTION, ExifIFD0Directory::class.java, 0x010E),
+        Triple(ExifInterface.TAG_MAKE, ExifIFD0Directory::class.java, 0x010F),
+        Triple(ExifInterface.TAG_MODEL, ExifIFD0Directory::class.java, 0x0110),
+        Triple(ExifInterface.TAG_ORIENTATION, ExifIFD0Directory::class.java, 0x0112),
+        Triple(ExifInterface.TAG_SOFTWARE, ExifIFD0Directory::class.java, 0x0131),
+        Triple(ExifInterface.TAG_DATETIME, ExifIFD0Directory::class.java, 0x0132),
+        Triple(ExifInterface.TAG_ARTIST, ExifIFD0Directory::class.java, 0x013B),
+        Triple(ExifInterface.TAG_COPYRIGHT, ExifIFD0Directory::class.java, 0x8298),
+        Triple(ExifInterface.TAG_EXPOSURE_TIME, ExifSubIFDDirectory::class.java, 0x829A),
+        Triple(ExifInterface.TAG_F_NUMBER, ExifSubIFDDirectory::class.java, 0x829D),
+        Triple(ExifInterface.TAG_EXPOSURE_PROGRAM, ExifSubIFDDirectory::class.java, 0x8822),
+        Triple(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, ExifSubIFDDirectory::class.java, 0x8827),
+        Triple(ExifInterface.TAG_ISO_SPEED, ExifSubIFDDirectory::class.java, 0x8833),
+        Triple(ExifInterface.TAG_DATETIME_ORIGINAL, ExifSubIFDDirectory::class.java, 0x9003),
+        Triple(ExifInterface.TAG_DATETIME_DIGITIZED, ExifSubIFDDirectory::class.java, 0x9004),
+        Triple(ExifInterface.TAG_OFFSET_TIME, ExifSubIFDDirectory::class.java, 0x9010),
+        Triple(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifSubIFDDirectory::class.java, 0x9011),
+        Triple(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, ExifSubIFDDirectory::class.java, 0x9012),
+        Triple(ExifInterface.TAG_SHUTTER_SPEED_VALUE, ExifSubIFDDirectory::class.java, 0x9201),
+        Triple(ExifInterface.TAG_APERTURE_VALUE, ExifSubIFDDirectory::class.java, 0x9202),
+        Triple(ExifInterface.TAG_EXPOSURE_BIAS_VALUE, ExifSubIFDDirectory::class.java, 0x9204),
+        Triple(ExifInterface.TAG_METERING_MODE, ExifSubIFDDirectory::class.java, 0x9207),
+        Triple(ExifInterface.TAG_FLASH, ExifSubIFDDirectory::class.java, 0x9209),
+        Triple(ExifInterface.TAG_FOCAL_LENGTH, ExifSubIFDDirectory::class.java, 0x920A),
+        Triple(ExifInterface.TAG_USER_COMMENT, ExifSubIFDDirectory::class.java, 0x9286),
+        Triple(ExifInterface.TAG_COLOR_SPACE, ExifSubIFDDirectory::class.java, 0xA001),
+        Triple(ExifInterface.TAG_PIXEL_X_DIMENSION, ExifSubIFDDirectory::class.java, 0xA002),
+        Triple(ExifInterface.TAG_PIXEL_Y_DIMENSION, ExifSubIFDDirectory::class.java, 0xA003),
+        Triple(ExifInterface.TAG_WHITE_BALANCE, ExifSubIFDDirectory::class.java, 0xA403),
+        Triple(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, ExifSubIFDDirectory::class.java, 0xA405),
+        Triple(ExifInterface.TAG_LENS_MAKE, ExifSubIFDDirectory::class.java, 0xA433),
+        Triple(ExifInterface.TAG_LENS_MODEL, ExifSubIFDDirectory::class.java, 0xA434),
     )
 }
 

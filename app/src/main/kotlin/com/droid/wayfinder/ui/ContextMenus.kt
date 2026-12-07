@@ -54,7 +54,6 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.GridView
@@ -69,13 +68,9 @@ import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AppRegistration
 import androidx.compose.material.icons.outlined.FolderZip
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AddToDrive
-import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Web
 import androidx.compose.material.icons.outlined.FindInPage
@@ -770,10 +765,6 @@ fun fileMenu(vm: BrowserViewModel, s: AppState, entry: FileEntry): List<MenuEntr
         if (sel.size > 1 && local && !readOnlyHere) add(item(vm.icuStr(R.string.menu_batch_rename_plural, sel.size), Icons.Outlined.DriveFileRenameOutline, "Ctrl+Shift+R") { vm.requestBatchRename() })
         add(item(vm.str(R.string.action_compress_to_zip), Icons.Outlined.Archive, enabled = !entry.isServer && !entry.isShare && !readOnlyHere) { vm.requestCompress() })
         if (canExtract && !readOnlyHere) add(item(vm.str(R.string.action_extract_archive_here), Icons.Outlined.Unarchive) { vm.extractSelection() })
-        if (FsPath.isLocalFile(entry.path)) add(item(vm.str(R.string.action_share), Icons.Outlined.Share, enabled = sel.any { !it.isDir }) { vm.share() })
-        s.linuxRootPath?.takeIf { local && it != tab.path }?.let {
-            add(item(vm.str(R.string.action_copy_to_linux_files), Icons.AutoMirrored.Outlined.DriveFileMove) { vm.shareWithLinux() })
-        }
         add(MenuEntry.Divider)
         add(starItem(vm, s, markable))
         add(tagsItem(vm, s, markable) { self() })
@@ -866,21 +857,18 @@ fun sidebarMenu(vm: BrowserViewModel, s: AppState, path: String, pinned: Boolean
     }
 }
 
-/** Extra sidebar menu entries for a saved server or cloud / SAF mount. */
+/** Extra sidebar menu entries for a saved server or cloud mount. */
 fun mountMenu(vm: BrowserViewModel, m: Mount): List<MenuEntry> = buildList {
     add(MenuEntry.Divider)
-    val saved = if (m.saf) null else vm.state.value.savedServers.firstOrNull { it.key == m.key }
+    val saved = vm.state.value.savedServers.firstOrNull { it.key == m.key }
     if (saved != null) add(item(vm.str(R.string.action_edit_connection), Icons.Outlined.Link) { vm.showConnectDialog(vm.connectConfigFor(saved)) })
-    add(item(if (m.saf) vm.str(R.string.action_unmount) else vm.str(R.string.action_disconnect), Icons.Outlined.Eject) { vm.eject(m) })
+    add(item(vm.str(R.string.action_disconnect), Icons.Outlined.Eject) { vm.eject(m) })
     add(item(vm.str(R.string.action_forget), Icons.Outlined.Close) { vm.forgetMount(m) })
 }
 
 fun tabMenu(
     vm: BrowserViewModel,
     tabId: Long,
-    windowId: Int = 0,
-    currentDisplayId: Int = android.view.Display.DEFAULT_DISPLAY,
-    connectedDisplays: List<com.droid.wayfinder.data.DisplayTarget> = emptyList(),
     isRtl: Boolean = false,
 ): List<MenuEntry> {
     val s = vm.state.value
@@ -892,10 +880,6 @@ fun tabMenu(
     val canMoveVisuallyRight = idx >= 0 && (idx + rightDelta) in s.tabs.indices
     val canMoveStart = idx > 0
     val canMoveEnd = idx in 0 until s.tabs.lastIndex
-    val hasDualPanePartner = s.dualPane && s.secondary != null
-    val otherWindows = if (s.picker == null) com.droid.wayfinder.data.TabTransferRegistry.otherMergeableWindows(windowId) else emptyList()
-    val otherDisplays = if (s.picker == null) connectedDisplays.filter { it.displayId != currentDisplayId } else emptyList()
-    val canDrainLastTab = s.tabs.size > 1 || hasDualPanePartner || s.ops.isEmpty()
 
     val entries = buildList {
         add(item(vm.str(R.string.action_new_tab_right), Icons.Outlined.Add) { vm.newTabAfter(tabId) })
@@ -907,83 +891,20 @@ fun tabMenu(
             add(item(vm.str(R.string.action_move_tab_start), Icons.AutoMirrored.Outlined.ArrowBack, enabled = canMoveStart) { vm.moveTabToEdge(tabId, toEnd = false) })
             add(item(vm.str(R.string.action_move_tab_end), Icons.AutoMirrored.Outlined.ArrowForward, enabled = canMoveEnd) { vm.moveTabToEdge(tabId, toEnd = true) })
         }
-        if (s.picker == null) {
-            add(MenuEntry.Divider)
-            add(
-                item(
-                    vm.str(R.string.action_move_tab_new_window),
-                    Icons.AutoMirrored.Outlined.OpenInNew,
-                    "Alt+Shift+N",
-                    enabled = (s.tabs.size > 1 || hasDualPanePartner) && targetTab != null,
-                ) { vm.moveTabToNewWindow(tabId) },
-            )
-            add(
-                item(
-                    vm.str(R.string.action_open_in_new_window),
-                    Icons.Outlined.Web,
-                    enabled = targetTab != null,
-                ) { targetTab?.let { vm.newWindow(it.path) } },
-            )
-            if (otherWindows.isNotEmpty()) {
-                val displayNames = connectedDisplays.associate { it.displayId to it.name }
-                add(
-                    MenuEntry.Item(
-                        label = vm.str(R.string.action_move_tab_other_window),
-                        icon = Icons.Outlined.Tab,
-                        enabled = canDrainLastTab && targetTab != null,
-                        submenu = {
-                            otherWindows.map { win ->
-                                val winLabel = if (win.displayId != currentDisplayId) {
-                                    val dispName = displayNames[win.displayId] ?: "Display ${win.displayId}"
-                                    vm.str(R.string.menu_window_target_on_display, win.title, dispName)
-                                } else {
-                                    win.title
-                                }
-                                item(winLabel, Icons.Outlined.Web) { vm.moveTabToWindow(tabId, win.windowId) }
-                            }
-                        },
-                    ) {},
-                )
-            }
-            if (otherDisplays.isNotEmpty()) {
-                add(
-                    MenuEntry.Item(
-                        label = vm.str(R.string.action_move_tab_to_display),
-                        icon = Icons.Outlined.DesktopWindows,
-                        enabled = canDrainLastTab && targetTab != null,
-                        submenu = {
-                            otherDisplays.map { disp ->
-                                item(disp.name, Icons.Outlined.DesktopWindows) { vm.moveTabToDisplay(tabId, disp.displayId) }
-                            }
-                        },
-                    ) {},
-                )
-            }
-        }
+        add(MenuEntry.Divider)
+        add(
+            item(
+                vm.str(R.string.action_open_in_new_window),
+                Icons.Outlined.Web,
+                enabled = targetTab != null,
+            ) { targetTab?.let { vm.newWindow(it.path) } },
+        )
         add(MenuEntry.Divider)
         add(item(vm.str(R.string.action_close_tab), Icons.Outlined.Close, "Ctrl+W") { vm.closeTab(tabId) })
         add(item(vm.str(R.string.action_close_other_tabs), Icons.Outlined.Close, enabled = s.tabs.size > 1) { vm.closeOtherTabs(tabId) })
         add(item(vm.str(R.string.action_close_tabs_right), Icons.Outlined.Close, enabled = canMoveEnd) { vm.closeTabsToRight(tabId) })
     }
     return entries.trimDividersPublic()
-}
-
-fun driveAccountMenu(vm: BrowserViewModel, acc: com.droid.wayfinder.data.DriveAccount, mount: Mount?): List<MenuEntry> = buildList {
-    if (acc.isMounted && acc.mountPath != null) {
-        add(item(vm.str(R.string.action_open), Icons.Outlined.FolderOpen) { vm.navigate(acc.mountPath) })
-        add(item(vm.str(R.string.action_open_in_new_tab), Icons.Outlined.Tab) { vm.newTab(acc.mountPath, activate = true) })
-        add(item(vm.str(R.string.action_open_in_new_window), Icons.Outlined.Web) { vm.newWindow(acc.mountPath) })
-        if (mount != null) {
-            add(MenuEntry.Divider)
-            add(item(vm.str(R.string.action_unmount), Icons.Outlined.Eject) { vm.eject(mount) })
-            add(item(vm.str(R.string.action_forget), Icons.Outlined.Close) { vm.forgetMount(mount) })
-        }
-    } else {
-        add(item(vm.str(R.string.action_browse_drive_rest), Icons.Outlined.FolderOpen) { vm.navigate("gdrive://${acc.email}/root") })
-        add(item(vm.str(R.string.action_mount_drive_saf), Icons.Outlined.AddToDrive) { vm.requestMountSaf(acc.email) })
-    }
-    add(MenuEntry.Divider)
-    addAll(sidebarSectionMenu(vm, com.droid.wayfinder.data.SidebarModule.GoogleDrive))
 }
 
 fun oneDriveAccountMenu(vm: BrowserViewModel, acc: com.droid.wayfinder.data.OneDriveAccount): List<MenuEntry> = buildList {
@@ -1012,31 +933,6 @@ fun dropboxAccountMenu(vm: BrowserViewModel, acc: com.droid.wayfinder.data.Dropb
     add(item(vm.str(R.string.dropbox_action_sign_out), Icons.Outlined.Eject) { vm.signOutDropbox(acc.accountId) })
     add(MenuEntry.Divider)
     addAll(sidebarSectionMenu(vm, com.droid.wayfinder.data.SidebarModule.Dropbox))
-}
-
-fun phoneMenu(vm: BrowserViewModel, phone: com.droid.wayfinder.data.PairedPhone, mount: Mount? = null): List<MenuEntry> = buildList {
-    add(item(vm.str(R.string.action_open), Icons.Outlined.Smartphone) { vm.openPairedPhone(phone) })
-    if (phone.isMounted && phone.path != FsPath.PHONE_ROOT) {
-        add(item(vm.str(R.string.action_open_in_new_tab), Icons.Outlined.Tab) { vm.newTab(phone.path, activate = true) })
-        add(item(vm.str(R.string.action_open_in_new_window), Icons.Outlined.Web) { vm.newWindow(phone.path) })
-        if (mount != null) {
-            add(MenuEntry.Divider)
-            add(item(vm.str(R.string.action_unmount), Icons.Outlined.Eject) { vm.eject(mount) })
-            add(item(vm.str(R.string.action_forget), Icons.Outlined.Close) { vm.forgetMount(mount) })
-        }
-    } else {
-        add(item(vm.str(R.string.action_connect_phone_saf), Icons.Outlined.AddToDrive) { vm.requestMountPhoneStorage(phone) })
-    }
-    add(MenuEntry.Divider)
-    add(item(vm.str(R.string.action_quick_share_folder), Icons.Outlined.Folder) { vm.openQuickShareFolder() })
-    add(item(vm.str(R.string.action_phone_hub_settings), Icons.Outlined.Settings) { vm.openPhoneHubSettings() })
-    add(MenuEntry.Divider)
-    add(item(vm.str(R.string.action_hide_in_sidebar, vm.sidebarModuleTitle(com.droid.wayfinder.data.SidebarModule.Phone)), Icons.Outlined.VisibilityOff) {
-        vm.hideSidebarModuleWithUndo(com.droid.wayfinder.data.SidebarModule.Phone)
-    })
-    add(item(vm.str(R.string.action_customize_sidebar), Icons.Outlined.Settings) {
-        vm.showSettings(com.droid.wayfinder.data.SettingsSection.Integrations)
-    })
 }
 
 fun sidebarSectionMenu(vm: BrowserViewModel, module: com.droid.wayfinder.data.SidebarModule): List<MenuEntry> = listOf(

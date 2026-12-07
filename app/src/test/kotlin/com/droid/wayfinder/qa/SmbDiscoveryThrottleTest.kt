@@ -3,9 +3,6 @@
 
 package com.droid.wayfinder.qa
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.data.NetworkDiscovery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,18 +13,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.annotation.Config
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
 class SmbDiscoveryThrottleTest {
 
     @Test
     fun smbSubnetDiscoveryThrottlesConcurrencySkipsSelfIpAndHonorsCooldown() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val inFlight = AtomicInteger(0)
         val peakInFlight = AtomicInteger(0)
@@ -35,7 +27,6 @@ class SmbDiscoveryThrottleTest {
         var fakeNowMs = 100_000L
 
         val discovery = NetworkDiscovery(
-            context = ctx,
             scope = scope,
             maxConcurrentProbes = 8,
             probeDelayMs = 2L,

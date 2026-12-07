@@ -3,7 +3,6 @@
 
 package com.droid.wayfinder.data
 
-import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,8 +12,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.File
+import javax.imageio.ImageIO
 import kotlin.random.Random
 
 class ImageInfoTest {
@@ -32,24 +33,6 @@ class ImageInfoTest {
         assertFalse(ImageInspector.isInspectableImage(FileEntry("/a/icon.svg", "icon.svg", isDir = false)))
         assertFalse(ImageInspector.isInspectableImage(FileEntry("/a/dir", "dir", isDir = true)))
         assertFalse(ImageInspector.isInspectableImage(FileEntry("/a/clip.mp4", "clip.mp4", isDir = false)))
-    }
-
-    @Test
-    fun isLocalDocumentAuthorityDistinguishesLocalProvidersFromCloudAndMtp() {
-        assertTrue(ImageInspector.isLocalDocumentAuthority("com.android.externalstorage.documents"))
-        assertTrue(ImageInspector.isLocalDocumentAuthority("10@com.android.externalstorage.documents"))
-        assertTrue(ImageInspector.isLocalDocumentAuthority("com.android.providers.media.documents"))
-        assertTrue(ImageInspector.isLocalDocumentAuthority("com.android.providers.downloads.documents"))
-        assertTrue(ImageInspector.isLocalDocumentAuthority("com.android.virtualization.terminal.guestdocuments"))
-        assertTrue(ImageInspector.isLocalDocumentAuthority("10@com.google.android.virtualization.terminal.guestdocuments"))
-        assertTrue(ImageInspector.isLocalDocumentAuthority("org.chromium.arc.crostini.documents"))
-
-        assertFalse(ImageInspector.isLocalDocumentAuthority("com.google.android.apps.docs.storage"))
-        assertFalse(ImageInspector.isLocalDocumentAuthority("10@com.google.android.apps.docs.storage"))
-        assertFalse(ImageInspector.isLocalDocumentAuthority("com.android.mtp.documents"))
-        assertFalse(ImageInspector.isLocalDocumentAuthority("com.google.ambient.streaming.documents"))
-        assertFalse(ImageInspector.isLocalDocumentAuthority(""))
-        assertFalse(ImageInspector.isLocalDocumentAuthority(null))
     }
 
     @Test
@@ -219,6 +202,16 @@ class ImageInfoTest {
     }
 
     @Test
+    fun inspectFileReadsDimensionsFromJpegWithoutExif() = runBlocking {
+        val file = File(tmp.root, "plain.jpg")
+        assertTrue(ImageIO.write(BufferedImage(32, 16, BufferedImage.TYPE_INT_RGB), "jpg", file))
+
+        val info = ImageInspector.inspectFile(file)
+        assertEquals(32, info?.width)
+        assertEquals(16, info?.height)
+    }
+
+    @Test
     fun fuzzImageFormattersAndTagExtractorAgainstMalformedAndExtremeValues() {
         val rng = Random(0x45_58_49_46L)
         val specialDoubles = doubleArrayOf(
@@ -269,7 +262,7 @@ class ImageInfoTest {
     }
 
     companion object {
-        /** Builds a valid 1×1 JPEG containing a standard EXIF APP1 TIFF segment for real ExifInterface parsing. */
+        /** Builds a valid 1×1 JPEG containing a standard EXIF APP1 TIFF segment for real EXIF parsing. */
         private fun buildMinimalJpegWithExif(): ByteArray {
             val tiff = java.nio.ByteBuffer.allocate(512).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             // TIFF header: "II", magic 42, offset to IFD0 = 8
@@ -344,7 +337,7 @@ class ImageInfoTest {
             return out.toByteArray()
         }
 
-        /** Valid minimal 1×1 white baseline JPEG (no EXIF) for real ExifInterface round-trip tests. */
+        /** Valid minimal 1×1 white baseline JPEG (no EXIF) for real EXIF round-trip tests. */
         private val MINIMAL_1X1_JPEG = byteArrayOf(
             0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
             0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF.toByte(), 0xDB.toByte(), 0x00, 0x43, 0x00, 0x08, 0x06,

@@ -234,10 +234,7 @@ class DirectoryIndexTest {
         val tmp = createTempDirectory("wf-dir-index-test").toFile()
         try {
             File(tmp, "Ringtones").mkdirs()
-            File(tmp, "Android/data/com.example.app/cache").mkdirs()
-            File(tmp, "Android/obb/com.example.game").mkdirs()
-            File(tmp, "Android/media/com.whatsapp").mkdirs()
-            File(tmp, ".Wayfinder-Trash/slot1/OldFolder").mkdirs()
+            File(tmp, ".local/share/Trash/files/OldFolder").mkdirs()
             File(tmp, "Projects/App/node_modules/lodash").mkdirs()
             File(tmp, "Projects/App/.git/objects/aa").mkdirs()
             File(tmp, "Projects/App/src/main/kotlin/deep/beyond/cap").mkdirs()
@@ -252,12 +249,9 @@ class DirectoryIndexTest {
             val paths = scanned.map { it.path }.toSet()
 
             assertTrue("Expected Ringtones indexed", "${tmp.path}/Ringtones" in paths)
-            assertTrue("Expected Android/media indexed", "${tmp.path}/Android/media/com.whatsapp" in paths)
             assertTrue("Expected depth 4 src indexed", "${tmp.path}/Projects/App/src/main" in paths)
 
-            assertFalse("Must skip Android/data", paths.any { it.contains("/Android/data") })
-            assertFalse("Must skip Android/obb", paths.any { it.contains("/Android/obb") })
-            assertFalse("Must skip .Wayfinder-Trash", paths.any { it.contains(".Wayfinder-Trash") })
+            assertFalse("Must skip .local", paths.any { it.contains("/.local") })
             assertFalse("Must skip node_modules", paths.any { it.contains("node_modules") })
             assertFalse("Must skip .git", paths.any { it.contains("/.git") })
             assertFalse("Must respect maxDepth = 4", "${tmp.path}/Projects/App/src/main/kotlin" in paths)

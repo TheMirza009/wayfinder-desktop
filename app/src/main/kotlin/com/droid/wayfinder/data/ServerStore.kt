@@ -3,16 +3,14 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import android.content.SharedPreferences
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
-import java.security.KeyStore
+import com.droid.wayfinder.platform.Prefs
+import java.io.IOException
+import java.security.SecureRandom
+import java.util.Base64
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 data class SmbCred(val user: String, val password: String, val domain: String = "")
 
@@ -44,32 +42,22 @@ fun interface CredentialProvider {
     fun get(key: String): SmbCred?
 }
 
-/** AES-GCM encryption with a non-exportable Android Keystore key. */
+/**
+ * AES-GCM encryption with a 256-bit key kept in the desktop keyring (Secret Service, through `secret-tool`).
+ * The key is created on first use. Without a keyring, encrypt and decrypt throw: nothing is stored in plain text.
+ */
 class SecretBox(private val alias: String = "wayfinder_smb") {
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .setRandomizedEncryptionRequired(true)
-                .build(),
-        )
-        return gen.generateKey()
-    }
+    private fun key(): SecretKey = keys.getOrPut(alias) { loadOrCreateKey(alias) }
 
     fun encrypt(plain: String): String {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key())
         val ct = c.doFinal(plain.toByteArray())
-        return Base64.encodeToString(c.iv + ct, Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(c.iv + ct)
     }
 
     fun decrypt(encoded: String): String? = try {
-        val raw = Base64.decode(encoded, Base64.NO_WRAP)
+        val raw = Base64.getDecoder().decode(encoded)
         if (raw.size <= 12) null
         else {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -78,6 +66,27 @@ class SecretBox(private val alias: String = "wayfinder_smb") {
         }
     } catch (_: Exception) {
         null
+    }
+
+    private companion object {
+        val keys = java.util.concurrent.ConcurrentHashMap<String, SecretKey>()
+
+        fun loadOrCreateKey(alias: String): SecretKey {
+            val stored = secretTool("lookup", "application", "wayfinder", "key", alias)
+            val encoded = stored ?: Base64.getEncoder().encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) }).also {
+                secretTool("store", "--label=Wayfinder $alias", "application", "wayfinder", "key", alias, input = it)
+                    ?: throw IOException("Desktop keyring unavailable (secret-tool store failed)")
+            }
+            return SecretKeySpec(Base64.getDecoder().decode(encoded.trim()), "AES")
+        }
+
+        // Runs secret-tool; returns stdout on exit code 0, null otherwise.
+        fun secretTool(vararg args: String, input: String? = null): String? {
+            val process = ProcessBuilder("secret-tool", *args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            process.outputStream.use { out -> input?.let { out.write(it.toByteArray()) } }
+            val output = process.inputStream.bufferedReader().readText()
+            return if (process.waitFor() == 0) output else null
+        }
     }
 }
 
@@ -120,8 +129,8 @@ object ServerEntryCodec {
 }
 
 /** Saved servers of every protocol (credentials encrypted at rest) plus in-memory session credentials. */
-class ServerStore(context: Context, private val box: SecretBox = SecretBox()) : CredentialProvider {
-    private val prefs: SharedPreferences = context.getSharedPreferences("smb_servers", Context.MODE_PRIVATE)
+class ServerStore(private val box: SecretBox = SecretBox()) : CredentialProvider {
+    private val prefs: Prefs = Prefs.open("smb_servers")
     private val session = HashMap<String, SmbCred>()
 
     private fun decodeEntry(key: String, raw: String): SavedServer? = ServerEntryCodec.decode(key, raw)

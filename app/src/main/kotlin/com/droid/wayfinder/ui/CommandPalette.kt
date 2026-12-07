@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -29,7 +27,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewList
@@ -56,7 +53,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tab
@@ -72,7 +68,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,9 +87,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.stringResource
+import com.droid.wayfinder.platform.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -104,7 +98,6 @@ import androidx.compose.material.icons.outlined.AppRegistration
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Contrast
-import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Lock
@@ -137,10 +130,6 @@ data class PaletteItem(
 fun paletteCommands(
     vm: BrowserViewModel,
     s: AppState,
-    hasDesktopCaption: Boolean = false,
-    windowId: Int = 0,
-    currentDisplayId: Int = android.view.Display.DEFAULT_DISPLAY,
-    connectedDisplays: List<com.droid.wayfinder.data.DisplayTarget> = emptyList(),
     isRtl: Boolean = false,
 ): List<PaletteItem> {
     val tab = s.active
@@ -149,8 +138,6 @@ fun paletteCommands(
     val rightDelta = if (isRtl) -1 else 1
     val canMoveVisuallyLeft = activeTabIdx >= 0 && (activeTabIdx + leftDelta) in s.tabs.indices
     val canMoveVisuallyRight = activeTabIdx >= 0 && (activeTabIdx + rightDelta) in s.tabs.indices
-    val otherWindows = if (s.picker == null) com.droid.wayfinder.data.TabTransferRegistry.otherMergeableWindows(windowId) else emptyList()
-    val otherDisplays = if (s.picker == null) connectedDisplays.filter { it.displayId != currentDisplayId } else emptyList()
     fun c(name: String, desc: String, shortcut: String?, icon: ImageVector, action: () -> Unit) = PaletteItem(name, desc, shortcut, icon, action)
     return buildList {
         add(c(vm.str(R.string.palette_new_tab), vm.str(R.string.palette_new_tab_desc), "Ctrl+T", Icons.Outlined.Tab) { vm.newTab() })
@@ -174,24 +161,6 @@ fun paletteCommands(
         }
         if (activeTabIdx in 0 until s.tabs.lastIndex && s.tabs.size > 2) {
             add(c(vm.str(R.string.action_move_tab_end), vm.str(R.string.palette_move_tab_end_desc), null, Icons.AutoMirrored.Outlined.ArrowForward) { vm.moveTabToEdge(s.activeId, toEnd = true) })
-        }
-        if (s.picker == null) {
-            if (s.tabs.size > 1 || (s.dualPane && s.secondary != null)) {
-                add(c(vm.str(R.string.action_move_tab_new_window), vm.str(R.string.palette_move_tab_new_window_desc), "Alt+Shift+N", Icons.AutoMirrored.Outlined.OpenInNew) { vm.moveTabToNewWindow(tab.id) })
-            }
-            val displayNames = connectedDisplays.associate { it.displayId to it.name }
-            otherWindows.forEach { win ->
-                val winTitle = if (win.displayId != currentDisplayId) {
-                    val dispName = displayNames[win.displayId] ?: "Display ${win.displayId}"
-                    vm.str(R.string.menu_window_target_on_display, win.title, dispName)
-                } else {
-                    win.title
-                }
-                add(c(vm.str(R.string.palette_move_tab_to_window, winTitle), vm.str(R.string.palette_move_tab_to_window_desc), null, Icons.Outlined.Tab) { vm.moveTabToWindow(tab.id, win.windowId) })
-            }
-            otherDisplays.forEach { disp ->
-                add(c(vm.str(R.string.palette_move_tab_to_display, disp.name), vm.str(R.string.palette_move_tab_to_display_desc, disp.name), null, Icons.Outlined.DesktopWindows) { vm.moveTabToDisplay(tab.id, disp.displayId) })
-            }
         }
         add(c(vm.str(R.string.action_new_folder), vm.str(R.string.palette_new_folder_desc), "Ctrl+Shift+N", Icons.Outlined.CreateNewFolder) { vm.requestNewItem(true) })
         add(c(vm.str(R.string.action_new_text_file), vm.str(R.string.palette_new_text_file_desc), "Ctrl+Shift+M", Icons.AutoMirrored.Outlined.NoteAdd) { vm.requestNewItem(false) })
@@ -252,7 +221,6 @@ fun paletteCommands(
             add(c(vm.str(R.string.palette_connect_dropbox), vm.str(R.string.palette_connect_dropbox_desc), null, Icons.Outlined.Cloud) { vm.showConnectDropboxDialog() })
         }
         if (vis.networkAndCloud) {
-            add(c(vm.str(R.string.palette_mount_provider), vm.str(R.string.palette_mount_provider_desc), null, Icons.Outlined.Dns) { vm.requestMountSaf() })
             add(c(vm.str(R.string.palette_network), vm.str(R.string.palette_network_desc), null, Icons.Outlined.Dns) { vm.navigate(FsPath.SMB_ROOT) })
         }
         add(c(vm.str(R.string.nav_trash), vm.str(R.string.palette_trash_desc), null, Icons.Outlined.Delete) { vm.navigate(FsPath.TRASH_ROOT) })
@@ -299,20 +267,6 @@ fun paletteCommands(
             }
         }
         add(c(vm.str(R.string.nav_starred), vm.str(R.string.palette_starred_desc), null, Icons.Outlined.StarOutline) { vm.navigate(FsPath.STARRED_ROOT) })
-        if (vis.phone && s.phoneConnected) {
-            add(c(vm.str(R.string.palette_phone_quick_access), vm.str(R.string.palette_phone_quick_access_desc), null, Icons.Outlined.Smartphone) { vm.navigate(FsPath.PHONE_ROOT) })
-        }
-        if (vis.linuxFiles) {
-            s.linuxRootPath?.let { linuxPath ->
-                add(c(vm.str(R.string.palette_linux_files), vm.str(R.string.palette_linux_files_desc), null, Icons.Outlined.Dns) { vm.navigate(linuxPath) })
-                if (tab.selectedEntries(s.showHidden).isNotEmpty() && tab.path != linuxPath) {
-                    add(c(vm.str(R.string.action_copy_to_linux_files), vm.str(R.string.palette_copy_linux_desc), null, Icons.AutoMirrored.Outlined.DriveFileMove) { vm.shareWithLinux() })
-                }
-            }
-        }
-        s.workProfiles.forEach { wp ->
-            add(c(wp.label, vm.str(R.string.palette_work_profile_desc, wp.label), null, Icons.Outlined.Folder) { vm.openWorkProfile(wp) })
-        }
         add(c(vm.str(R.string.palette_toggle_star), vm.str(R.string.palette_toggle_star_desc), null, Icons.Outlined.StarOutline) { vm.toggleStar() })
         if (vis.colorTags) {
             ColorTag.entries.forEach { t ->
@@ -338,9 +292,6 @@ fun paletteCommands(
             }
         }
         add(c(vm.str(R.string.action_reset_columns), vm.str(R.string.palette_reset_columns_desc), null, Icons.Outlined.Refresh) { vm.resetColumns() })
-        if (!hasDesktopCaption) {
-            add(c(if (s.hideStatusBar) vm.str(R.string.palette_show_status_bar) else vm.str(R.string.palette_hide_status_bar), vm.str(R.string.palette_status_bar_desc), null, Icons.Outlined.Visibility) { vm.toggleHideStatusBar() })
-        }
         val one = tab.selectedEntries(s.showHidden).singleOrNull()
         if (one != null && !one.isDir) add(c(vm.str(R.string.action_open_with), vm.str(R.string.palette_open_with_desc, one.name), null, Icons.Outlined.AppRegistration) { vm.openWith() })
         if (one != null && vm.isBrowsableArchive(one)) {
@@ -354,7 +305,6 @@ fun paletteCommands(
         }
         add(c(vm.str(R.string.action_settings), vm.str(R.string.palette_settings_desc), "Ctrl+,", Icons.Outlined.Settings) { vm.showSettings() })
         add(c(vm.str(R.string.action_customize_sidebar), vm.str(R.string.palette_customize_sidebar_desc), null, Icons.Outlined.Settings) { vm.showSettings(com.droid.wayfinder.data.SettingsSection.Integrations) })
-        add(c(vm.str(R.string.action_default_file_handler), vm.str(R.string.palette_default_file_handler_desc), null, Icons.Outlined.AppRegistration) { vm.showDefaultHandlerDialog() })
         add(c("Keyboard shortcuts", "Show all shortcuts", "F1", Icons.Outlined.Keyboard) { vm.showDialog(Dialog.Shortcuts) })
         add(c("About Wayfinder", "Version and open-source licenses", null, Icons.Outlined.Info) { vm.showDialog(Dialog.About) })
     }
@@ -370,12 +320,9 @@ fun paletteFolders(vm: BrowserViewModel, s: AppState): List<PaletteItem> {
     }
     val vis = s.sidebarVisibility
     s.pins.forEach { add(it, vm.str(R.string.pinned_section)) }
-    s.roots.filter {
-        vis.linuxFiles || !com.droid.wayfinder.data.GooglebookEcosystem.isLinuxLocation(it.path, it.label, s.linuxRootPath)
-    }.forEach { add(it.path, vm.str(R.string.palette_kind_storage)) }
+    s.roots.forEach { add(it.path, vm.str(R.string.palette_kind_storage)) }
     if (vis.oneDrive) s.oneDriveAccounts.forEach { add(it.rootPath, vm.str(R.string.palette_kind_onedrive)) }
     if (vis.dropbox) s.dropboxAccounts.forEach { add(it.rootPath, vm.str(R.string.palette_kind_dropbox)) }
-    if (vis.phone && s.phoneConnected) add(FsPath.PHONE_ROOT, vm.str(R.string.quick_access_section))
     s.recentFolders.forEach { add(it, vm.str(R.string.nav_recents)) }
     s.active.visible(s.showHidden).filter { it.isDir && !it.isServer }.forEach { add(it.path, vm.str(R.string.palette_kind_current_folder)) }
     return out
@@ -385,14 +332,9 @@ fun paletteFolders(vm: BrowserViewModel, s: AppState): List<PaletteItem> {
 fun CommandPalette(
     vm: BrowserViewModel,
     s: AppState,
-    windowId: Int = 0,
-    currentDisplayId: Int = android.view.Display.DEFAULT_DISPLAY,
-    connectedDisplays: List<com.droid.wayfinder.data.DisplayTarget> = emptyList(),
 ) {
     val cs = MaterialTheme.colorScheme
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val hasDesktopCaption = WindowInsets.captionBar.getTop(LocalDensity.current) > 0
-    val registryRev by com.droid.wayfinder.data.TabTransferRegistry.revision.collectAsState()
     var query by remember { mutableStateOf("") }
     var index by remember { mutableIntStateOf(0) }
     val fr = remember { FocusRequester() }
@@ -426,15 +368,9 @@ fun CommandPalette(
         s.activeDetailsWidthDp,
         s.activeFontScale,
         s.statusBarVisible,
-        s.hideStatusBar,
-        hasDesktopCaption,
-        windowId,
-        currentDisplayId,
-        connectedDisplays,
-        registryRev,
         isRtl,
     ) {
-        paletteCommands(vm, s, hasDesktopCaption, windowId, currentDisplayId, connectedDisplays, isRtl) to paletteFolders(vm, s)
+        paletteCommands(vm, s, isRtl) to paletteFolders(vm, s)
     }
     val results = remember(query, commands) {
         val (cmds, folders) = commands

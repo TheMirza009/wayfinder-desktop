@@ -47,7 +47,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,50 +65,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * Tracks whether the current pointer gesture came from a mouse or trackpad. Android reports
- * trackpad taps/clicks with a finger tool type, which Compose maps to [PointerType.Touch];
- * MainActivity feeds every MotionEvent here so desktop click semantics still apply.
- */
+/** Whether pointer input has desktop (mouse/trackpad) precision; on desktop it always does. */
 object PointerSource {
-    private const val CLASSIFICATION_MULTI_FINGER_SWIPE = 4
-    private const val CLASSIFICATION_PINCH = 5
-
-    @Volatile var precise: Boolean = false
-        private set
-
-    fun isMultiFingerOrGesture(ev: android.view.MotionEvent): Boolean {
-        if (ev.pointerCount > 1) return true
-        if (android.os.Build.VERSION.SDK_INT >= 34) {
-            val c = ev.classification
-            if (c == android.view.MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE ||
-                c == CLASSIFICATION_MULTI_FINGER_SWIPE ||
-                c == CLASSIFICATION_PINCH
-            ) {
-                return true
-            }
-        }
-        return false
-    }
-
-    fun update(ev: android.view.MotionEvent) {
-        if (isMultiFingerOrGesture(ev)) {
-            precise = false
-            return
-        }
-        if (ev.actionMasked != android.view.MotionEvent.ACTION_DOWN &&
-            ev.actionMasked != android.view.MotionEvent.ACTION_BUTTON_PRESS
-        ) {
-            return
-        }
-        precise = ev.getToolType(0) == android.view.MotionEvent.TOOL_TYPE_MOUSE ||
-            ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) ||
-            ev.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD)
-    }
-
-    internal fun resetForTest() {
-        precise = false
-    }
+    const val precise: Boolean = true
 }
 
 /** True for mouse and trackpad input (desktop semantics), false for touchscreen/stylus. */
@@ -400,7 +358,7 @@ fun Modifier.dropTarget(path: String?): Modifier {
 /**
  * Starts a mouse/trackpad drag (immediate on touchSlop, gated by [canDrag] so empty row whitespace
  * can start marquee selection instead) or touch/stylus hold-and-drag (after long-press hold + slop)
- * of [paths], initiating system cross-app [android.view.View.startDragAndDrop] with seamless in-window fallback.
+ * of [paths] within the window.
  */
 @Composable
 fun Modifier.dragSource(
@@ -411,8 +369,6 @@ fun Modifier.dragSource(
 ): Modifier {
     val drag = LocalDrag.current
     val menu = LocalMenu.current
-    val view = LocalView.current
-    val windowDragId = LocalWindowDragId.current
     val vc = LocalViewConfiguration.current
     val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val currentPaths by rememberUpdatedState(paths)
@@ -459,12 +415,6 @@ fun Modifier.dragSource(
                 if (p.isEmpty()) return@awaitEachGesture
 
                 val initCopy = currentEvent.keyboardModifiers.isCtrlPressed || currentEvent.keyboardModifiers.isMetaPressed
-                val startedSystemDrag = startSystemFileDrag(view, windowDragId, p, initCopy)
-                if (startedSystemDrag) {
-                    // Android WindowManager now owns the drag stream and dispatches DragEvents to AppRoot / external apps.
-                    return@awaitEachGesture
-                }
-
                 val startPos = origin + dragStartChange.position
                 drag.start(p, startPos, initCopy)
                 var lastCtrl = initCopy
@@ -683,10 +633,6 @@ fun Modifier.rubberBand(
                     return@awaitEachGesture
                 }
                 if (!currentEvent.isPrimaryMouseAction()) return@awaitEachGesture
-                val allowMarqueeDrag = android.os.Build.VERSION.SDK_INT >= 34 ||
-                    down.type == PointerType.Mouse ||
-                    currentEvent.buttons.isPrimaryPressed
-
                 val initialSelection = selectionProvider()
                 if (state.isDraggableHit(downRoot, initialSelection, canDragProvider)) {
                     return@awaitEachGesture
@@ -816,7 +762,6 @@ fun Modifier.rubberBand(
                         lastPointerLocal = change.position
                         if (!dragging) {
                             if ((change.position - down.position).getDistance() >= slopPx) {
-                                if (!allowMarqueeDrag) break
                                 dragging = true
                                 val sess = MarqueeSession(
                                     startContentX = down.position.x,

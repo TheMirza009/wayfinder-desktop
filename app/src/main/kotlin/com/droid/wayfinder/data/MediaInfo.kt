@@ -3,45 +3,15 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import android.net.Uri
-import androidx.annotation.OptIn
-import androidx.media3.common.C
-import androidx.media3.common.ColorInfo
-import androidx.media3.common.Format
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Metadata
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.container.MdtaMetadataEntry
-import android.provider.MediaStore
-import androidx.media3.datasource.BaseDataSource
-import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSourceException
-import androidx.media3.datasource.DataSpec
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.TrackGroupArray
-import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.amr.AmrExtractor
-import androidx.media3.extractor.metadata.id3.TextInformationFrame
-import androidx.media3.extractor.metadata.vorbis.VorbisComment
-import androidx.media3.extractor.mp4.Mp4Extractor
-import androidx.media3.extractor.ts.AdtsExtractor
-import androidx.media3.inspector.MetadataRetriever
-import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
-import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.File
 import java.io.InputStream
-import java.io.InterruptedIOException
 import java.util.Locale
-import java.util.concurrent.ExecutionException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -112,231 +82,281 @@ data class MediaTags(
 }
 
 /**
- * Inspects audio/video files using official AndroidX Media3 [MetadataRetriever] without
- * instantiating a player or decoding/playing the media.
+ * Inspects audio/video files with the `ffprobe` command, without decoding or playing the media.
  */
 object MediaInspector {
+    // ── Control Panel ──
     private const val INSPECT_TIMEOUT_MS = 10_000L
     internal const val REMOTE_INSPECT_MAX_BYTES = 8L * 1024L * 1024L
 
-    private val LOCAL_SEEKABLE_CONTENT_AUTHORITIES = setOf(
-        SystemDocumentsBridge.EXTERNAL_STORAGE_AUTHORITY,
-        "com.android.providers.downloads.documents",
-        "com.android.providers.media.documents",
-        MediaStore.AUTHORITY,
-    )
+    /** ISO 639-2 codes (as ffprobe reports them) to the two-letter codes [Locale] can display. */
+    private val ISO3_LANGUAGES: Map<String, String> by lazy {
+        Locale.getISOLanguages().associateBy { Locale.forLanguageTag(it).isO3Language } +
+            // Bibliographic variants that differ from the terminology codes above.
+            mapOf(
+                "alb" to "sq", "arm" to "hy", "baq" to "eu", "bur" to "my", "chi" to "zh", "cze" to "cs",
+                "dut" to "nl", "fre" to "fr", "geo" to "ka", "ger" to "de", "gre" to "el", "ice" to "is",
+                "mac" to "mk", "mao" to "mi", "may" to "ms", "per" to "fa", "rum" to "ro", "slo" to "sk",
+                "tib" to "bo", "wel" to "cy",
+            )
+    }
 
-    /**
-     * Returns `true` only when [uri] is backed by on-device local storage where random `ContentResolver`
-     * seeks will neither stage multi-gigabyte cloud/Cross-Device downloads nor fail with `ESPIPE` on pipes.
-     */
-    fun isLocalSeekableContentUri(uri: Uri?): Boolean {
-        if (uri == null) return false
-        return when (uri.scheme?.lowercase(Locale.ROOT)) {
-            "file" -> true
-            "content" -> uri.authority in LOCAL_SEEKABLE_CONTENT_AUTHORITIES
-            else -> false
+    /** Runs ffprobe on a local [file]; null when ffprobe is missing, fails, or finds nothing. */
+    suspend fun inspectFile(file: File): MediaInfo? = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(INSPECT_TIMEOUT_MS) {
+            runCatching { runFfprobe(file.path, input = null, extension = file.extension) }.getOrNull()
         }
     }
 
-    @OptIn(UnstableApi::class)
-    internal fun buildStreamInspectorExtractorsFactory(): DefaultExtractorsFactory =
-        DefaultExtractorsFactory()
-            .setMp4ExtractorFlags(Mp4Extractor.FLAG_OMIT_TRACK_SAMPLE_TABLE)
-            .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
-            .setAmrExtractorFlags(AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
-
-    /** Inspects a seekable local `file://` or local-storage `content://` URI directly via Media3 [MetadataRetriever]. */
-    @OptIn(UnstableApi::class)
-    suspend fun inspectUri(
-        context: Context,
-        uri: Uri,
-        fileSizeBytes: Long = 0L,
-        fileExtension: String? = null,
-    ): MediaInfo? = withTimeout(INSPECT_TIMEOUT_MS) {
-        val appContext = context.applicationContext
-        val mediaItem = MediaItem.fromUri(uri)
-        MetadataRetriever.Builder(appContext, mediaItem).build().use { retriever ->
-            val trackGroups = retriever.retrieveTrackGroups().await()
-            val durationUs = runCatching { retriever.retrieveDurationUs().await() }.getOrDefault(C.TIME_UNSET)
-            extractFromTrackGroups(trackGroups, durationUs, fileSizeBytes, fileExtension)
-                .takeUnless { it.isEmpty }
-        }
-    }
-
-    /**
-     * Inspects a non-local media file (SMB, WebDAV, FTP, Drive, OneDrive, Cross-Device Phone, MTP, Zip)
-     * via a shared prefix-caching bounded [DataSource] backed by [openInput], capping total network/pipe
-     * bytes read across all extractor seeks at [maxBytes].
-     */
-    @OptIn(UnstableApi::class)
+    /** Pipes up to [maxBytes] of [openInput] into ffprobe (`-i pipe:0`), for remote and archive entries. */
     suspend fun inspectStream(
-        context: Context,
         fileName: String,
         fileSizeBytes: Long,
         openInput: () -> InputStream,
         maxBytes: Long = REMOTE_INSPECT_MAX_BYTES,
-    ): MediaInfo? {
-        val sharedBuffer = SharedPrefixStreamBuffer(openInput, fileSizeBytes, maxBytes)
-        return try {
-            withTimeout(INSPECT_TIMEOUT_MS) {
-                val appContext = context.applicationContext
-                val ext = fileName.substringAfterLast('.', "").takeIf { it.isNotBlank() }
-                val factory = DataSource.Factory { BoundedStreamDataSource(sharedBuffer) }
-                val mediaSourceFactory = DefaultMediaSourceFactory(factory, buildStreamInspectorExtractorsFactory())
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(/* minimumLoadableRetryCount = */ 0))
-                val mediaItem = MediaItem.fromUri(Uri.parse("wayfinder://inspect/${Uri.encode(fileName)}"))
-                MetadataRetriever.Builder(appContext, mediaItem)
-                    .setMediaSourceFactory(mediaSourceFactory)
-                    .build()
-                    .use { retriever ->
-                        val trackGroups = retriever.retrieveTrackGroups().await()
-                        val durationUs = runCatching { retriever.retrieveDurationUs().await() }.getOrDefault(C.TIME_UNSET)
-                        extractFromTrackGroups(trackGroups, durationUs, fileSizeBytes, ext)
-                            .takeUnless { it.isEmpty }
-                    }
-            }
-        } finally {
-            sharedBuffer.closeUnderlying()
+    ): MediaInfo? = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(INSPECT_TIMEOUT_MS) {
+            runCatching {
+                val extension = fileName.substringAfterLast('.', "")
+                val info = openInput().use { runFfprobe("pipe:0", BoundedInputStream(it, maxBytes), extension) }
+                // A piped prefix has no total size, so ffprobe often cannot report the bitrate itself.
+                info?.copy(
+                    overallBitrateBps = info.overallBitrateBps ?: computeOverallBitrate(
+                        fileSizeBytes = fileSizeBytes,
+                        durationUs = info.durationUs,
+                        trackBitrates = info.videoTracks.mapNotNull { it.bitrateBps } +
+                            info.audioTracks.mapNotNull { it.bitrateBps },
+                    ),
+                )
+            }.getOrNull()
         }
     }
 
-    /** Pure extraction from Media3 [TrackGroupArray] + [durationUs]; safe to run in unit tests. */
-    @OptIn(UnstableApi::class)
-    fun extractFromTrackGroups(
-        trackGroups: TrackGroupArray,
-        durationUs: Long,
-        fileSizeBytes: Long = 0L,
-        fileExtension: String? = null,
-    ): MediaInfo {
+    private fun runFfprobe(target: String, input: InputStream?, extension: String): MediaInfo? {
+        val process = ProcessBuilder(
+            "ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-i", target,
+        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        // Coroutine timeouts cannot interrupt a blocking pipe read, so kill a hung ffprobe ourselves.
+        CompletableFuture.delayedExecutor(INSPECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .execute { process.destroyForcibly() }
+        try {
+            // Feed stdin on a separate thread so a full stdout pipe can never deadlock us.
+            val feeder = input?.let { src ->
+                Thread { runCatching { process.outputStream.use { src.copyTo(it) } } }
+                    .apply { isDaemon = true; start() }
+            }
+            if (input == null) process.outputStream.close()
+            val json = process.inputStream.bufferedReader().readText()
+            feeder?.join(INSPECT_TIMEOUT_MS)
+            return if (process.waitFor() == 0) parseFfprobeJson(json, extension) else null
+        } finally {
+            process.destroy()
+        }
+    }
+
+    /** Pure: maps ffprobe's JSON (`-show_format -show_streams`) to [MediaInfo]; null when nothing useful. */
+    internal fun parseFfprobeJson(json: String, fileExtension: String? = null): MediaInfo? = runCatching {
+        val root = JSONObject(json)
+        val format = root.optJSONObject("format")
+        val formatName = format?.text("format_name")
         val videos = ArrayList<VideoTrackInfo>()
         val audios = ArrayList<AudioTrackInfo>()
         val subtitles = ArrayList<SubtitleTrackInfo>()
-        var containerMime: String? = null
-        val metadataList = ArrayList<Metadata>()
+        var audioStreamTags: JSONObject? = null
 
-        for (i in 0 until trackGroups.length) {
-            val group = trackGroups.get(i)
-            for (j in 0 until group.length) {
-                val format = group.getFormat(j)
-                if (containerMime == null && !format.containerMimeType.isNullOrBlank()) {
-                    containerMime = format.containerMimeType
+        val streams = root.optJSONArray("streams")
+        for (i in 0 until (streams?.length() ?: 0)) {
+            val stream = streams?.optJSONObject(i) ?: continue
+            val codecName = stream.text("codec_name") ?: continue
+            val tags = stream.optJSONObject("tags")
+            val language = friendlyStreamLanguage(tags?.text("language"))
+            val label = tags?.text("title")
+            val profile = stream.text("profile")?.takeUnless { it == "unknown" }
+            val bitrate = stream.positiveLong("bit_rate")
+            when (stream.text("codec_type")) {
+                // Embedded cover art is reported as a video stream; it is not a video track.
+                "video" -> if (stream.optJSONObject("disposition")?.optInt("attached_pic") != 1) {
+                    videos.add(
+                        VideoTrackInfo(
+                            codec = MediaFormatters.friendlyCodecName(videoMime(codecName)),
+                            codecProfile = profile,
+                            width = stream.positiveInt("width"),
+                            height = stream.positiveInt("height"),
+                            rotationDegrees = rotationOf(stream),
+                            pixelAspectRatio = ratioOf(stream.text("sample_aspect_ratio"), ':') ?: 1f,
+                            frameRate = ratioOf(stream.text("avg_frame_rate"), '/'),
+                            bitrateBps = bitrate,
+                            bitDepth = stream.positiveInt("bits_per_raw_sample"),
+                            colorSpace = stream.text("color_space")?.takeUnless { it == "unknown" },
+                            colorTransfer = stream.text("color_transfer")?.takeUnless { it == "unknown" },
+                            colorRange = stream.text("color_range")?.takeUnless { it == "unknown" },
+                            language = language,
+                            label = label,
+                        ),
+                    )
                 }
-                format.metadata?.let { metadataList.add(it) }
-
-                when (MimeTypes.getTrackType(format.sampleMimeType)) {
-                    C.TRACK_TYPE_VIDEO -> videos.add(extractVideoTrack(format))
-                    C.TRACK_TYPE_AUDIO -> audios.add(extractAudioTrack(format))
-                    C.TRACK_TYPE_TEXT -> subtitles.add(extractSubtitleTrack(format))
+                "audio" -> {
+                    if (audioStreamTags == null) audioStreamTags = tags
+                    audios.add(
+                        AudioTrackInfo(
+                            codec = MediaFormatters.friendlyCodecName(audioMime(codecName)),
+                            codecProfile = profile,
+                            channelCount = stream.positiveInt("channels"),
+                            sampleRateHz = stream.positiveInt("sample_rate"),
+                            bitDepth = stream.positiveInt("bits_per_raw_sample")
+                                ?: stream.positiveInt("bits_per_sample"),
+                            bitrateBps = bitrate,
+                            language = language,
+                            label = label,
+                        ),
+                    )
                 }
+                "subtitle" -> subtitles.add(
+                    SubtitleTrackInfo(
+                        codec = MediaFormatters.friendlyCodecName(subtitleMime(codecName)),
+                        language = language,
+                        label = label,
+                    ),
+                )
             }
         }
 
-        val validDurationUs = durationUs.takeIf { it > 0L && it != C.TIME_UNSET }
-        val overallBitrate = computeOverallBitrate(
-            fileSizeBytes = fileSizeBytes,
-            durationUs = validDurationUs,
-            trackBitrates = videos.mapNotNull { it.bitrateBps } + audios.mapNotNull { it.bitrateBps },
-        )
-
-        val container = MediaFormatters.friendlyContainerName(containerMime, fileExtension)
-        val tags = extractTags(metadataList)
-
-        return MediaInfo(
-            container = container,
-            durationUs = validDurationUs,
-            overallBitrateBps = overallBitrate,
+        val extension = fileExtension?.takeIf { it.isNotBlank() }
+            ?: format?.text("filename")?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
+        val hasTracks = videos.isNotEmpty() || audios.isNotEmpty() || subtitles.isNotEmpty()
+        MediaInfo(
+            container = if (formatName == null && !hasTracks) {
+                null
+            } else {
+                MediaFormatters.friendlyContainerName(
+                    containerMime(formatName, extension, hasVideo = videos.isNotEmpty()),
+                    extension,
+                )
+            },
+            durationUs = format?.text("duration")?.toDoubleOrNull()
+                ?.let { (it * 1_000_000.0).toLong() }
+                ?.takeIf { it > 0L },
+            overallBitrateBps = format?.positiveLong("bit_rate"),
             videoTracks = videos,
             audioTracks = audios,
             subtitleTracks = subtitles,
-            tags = tags,
-        )
+            // Ogg files carry their tags on the audio stream rather than the container.
+            tags = tagsOf(audioStreamTags.takeIf { formatName == "ogg" }, format?.optJSONObject("tags")),
+        ).takeUnless { it.isEmpty }
+    }.getOrNull()
+
+    private fun JSONObject.text(key: String): String? = optString(key).trim().takeIf { it.isNotEmpty() }
+
+    private fun JSONObject.positiveInt(key: String): Int? = text(key)?.toIntOrNull()?.takeIf { it > 0 }
+
+    private fun JSONObject.positiveLong(key: String): Long? = text(key)?.toLongOrNull()?.takeIf { it > 0L }
+
+    private fun ratioOf(raw: String?, separator: Char): Float? {
+        val parts = raw?.split(separator) ?: return null
+        if (parts.size != 2) return null
+        val num = parts[0].toFloatOrNull() ?: return null
+        val den = parts[1].toFloatOrNull() ?: return null
+        return (num / den).takeIf { it.isFinite() && it > 0f }
     }
 
-    @OptIn(UnstableApi::class)
-    private fun extractVideoTrack(f: Format): VideoTrackInfo {
-        val color = f.colorInfo
-        return VideoTrackInfo(
-            codec = MediaFormatters.friendlyCodecName(f.sampleMimeType, f.codecs),
-            codecProfile = f.codecs?.trim()?.takeIf { it.isNotEmpty() },
-            width = f.width.takeIf { it > 0 },
-            height = f.height.takeIf { it > 0 },
-            rotationDegrees = ((f.rotationDegrees % 360) + 360) % 360,
-            pixelAspectRatio = if (f.pixelWidthHeightRatio.isFinite() && f.pixelWidthHeightRatio > 0f) f.pixelWidthHeightRatio else 1f,
-            frameRate = f.frameRate.takeIf { it.isFinite() && it > 0f && it != Format.NO_VALUE.toFloat() },
-            bitrateBps = bestBitrate(f),
-            bitDepth = color?.lumaBitdepth?.takeIf { it > 0 && it != Format.NO_VALUE },
-            colorSpace = color?.let { friendlyColorSpace(it.colorSpace) },
-            colorTransfer = color?.let { friendlyColorTransfer(it.colorTransfer) },
-            colorRange = color?.let { friendlyColorRange(it.colorRange) },
-            language = MediaFormatters.friendlyLanguage(f.language),
-            label = f.label?.trim()?.takeIf { it.isNotEmpty() },
-        )
-    }
-
-    @OptIn(UnstableApi::class)
-    private fun extractAudioTrack(f: Format): AudioTrackInfo = AudioTrackInfo(
-        codec = MediaFormatters.friendlyCodecName(f.sampleMimeType, f.codecs),
-        codecProfile = f.codecs?.trim()?.takeIf { it.isNotEmpty() },
-        channelCount = f.channelCount.takeIf { it > 0 },
-        sampleRateHz = f.sampleRate.takeIf { it > 0 },
-        bitDepth = pcmBitDepth(f.pcmEncoding),
-        bitrateBps = bestBitrate(f),
-        language = MediaFormatters.friendlyLanguage(f.language),
-        label = f.label?.trim()?.takeIf { it.isNotEmpty() },
-    )
-
-    @OptIn(UnstableApi::class)
-    private fun extractSubtitleTrack(f: Format): SubtitleTrackInfo = SubtitleTrackInfo(
-        codec = MediaFormatters.friendlyCodecName(f.sampleMimeType, f.codecs),
-        language = MediaFormatters.friendlyLanguage(f.language),
-        label = f.label?.trim()?.takeIf { it.isNotEmpty() },
-    )
-
-    @OptIn(UnstableApi::class)
-    private fun bestBitrate(f: Format): Long? {
-        val raw = when {
-            f.averageBitrate > 0 -> f.averageBitrate
-            f.bitrate > 0 -> f.bitrate
-            f.peakBitrate > 0 -> f.peakBitrate
-            else -> Format.NO_VALUE
+    private fun rotationOf(stream: JSONObject): Int {
+        val sideData = stream.optJSONArray("side_data_list")
+        val fromSideData = (0 until (sideData?.length() ?: 0)).firstNotNullOfOrNull { i ->
+            sideData?.optJSONObject(i)?.text("rotation")?.toDoubleOrNull()
         }
-        return raw.takeIf { it > 0 }?.toLong()
+        val degrees = fromSideData
+            ?: stream.optJSONObject("tags")?.text("rotate")?.toDoubleOrNull()
+            ?: 0.0
+        return abs(degrees).toInt() % 360
     }
 
-    @OptIn(UnstableApi::class)
-    private fun pcmBitDepth(encoding: Int): Int? = when (encoding) {
-        C.ENCODING_PCM_8BIT -> 8
-        C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> 16
-        C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
-        C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
-        else -> null
+    private fun friendlyStreamLanguage(code: String?): String? {
+        if (code == null) return null
+        return MediaFormatters.friendlyLanguage(ISO3_LANGUAGES[code.lowercase(Locale.US)] ?: code)
     }
 
-    @OptIn(UnstableApi::class)
-    private fun friendlyColorSpace(space: Int): String? = when (space) {
-        C.COLOR_SPACE_BT601 -> "BT.601"
-        C.COLOR_SPACE_BT709 -> "BT.709"
-        C.COLOR_SPACE_BT2020 -> "BT.2020"
-        else -> null
+    private fun tagsOf(streamTags: JSONObject?, formatTags: JSONObject?): MediaTags? {
+        // Tag keys come in any case (`TITLE`, `title`); container tags win over stream tags.
+        val byKey = HashMap<String, String>()
+        for (source in listOfNotNull(streamTags, formatTags)) {
+            for (key in source.keySet()) {
+                source.text(key)?.let { byKey[key.lowercase(Locale.US)] = it }
+            }
+        }
+        val tags = MediaTags(
+            title = byKey["title"],
+            artist = byKey["artist"] ?: byKey["album_artist"],
+            album = byKey["album"],
+            year = byKey["date"]?.take(4),
+            genre = byKey["genre"],
+            encoder = byKey["encoder"] ?: byKey["encoded_by"],
+        )
+        return tags.takeUnless { it.isEmpty }
     }
 
-    @OptIn(UnstableApi::class)
-    private fun friendlyColorTransfer(transfer: Int): String? = when (transfer) {
-        C.COLOR_TRANSFER_SDR -> "SDR"
-        C.COLOR_TRANSFER_SRGB -> "sRGB"
-        C.COLOR_TRANSFER_ST2084 -> "HDR10 (PQ)"
-        C.COLOR_TRANSFER_HLG -> "HLG"
-        C.COLOR_TRANSFER_GAMMA_2_2 -> "Gamma 2.2"
-        C.COLOR_TRANSFER_LINEAR -> "Linear"
-        else -> null
+    private fun containerMime(formatName: String?, extension: String?, hasVideo: Boolean): String? =
+        when (formatName) {
+            "mov,mp4,m4a,3gp,3g2,mj2" -> if (hasVideo) MimeTypes.VIDEO_MP4 else MimeTypes.AUDIO_MP4
+            "matroska,webm" -> if (extension.equals("webm", ignoreCase = true)) {
+                if (hasVideo) MimeTypes.VIDEO_WEBM else MimeTypes.AUDIO_WEBM
+            } else {
+                if (hasVideo) MimeTypes.VIDEO_MATROSKA else MimeTypes.AUDIO_MATROSKA
+            }
+            "avi" -> MimeTypes.VIDEO_AVI
+            "flv" -> MimeTypes.VIDEO_FLV
+            "mpegts" -> MimeTypes.VIDEO_MP2T
+            "mpeg" -> MimeTypes.VIDEO_PS
+            "ogg" -> if (hasVideo) MimeTypes.VIDEO_OGG else MimeTypes.AUDIO_OGG
+            "wav" -> MimeTypes.AUDIO_WAV
+            "mp3" -> MimeTypes.AUDIO_MPEG
+            "flac" -> MimeTypes.AUDIO_FLAC
+            else -> null
+        }
+
+    private fun videoMime(codecName: String): String = when (codecName) {
+        "h264" -> MimeTypes.VIDEO_H264
+        "hevc" -> MimeTypes.VIDEO_H265
+        "av1" -> MimeTypes.VIDEO_AV1
+        "vp9" -> MimeTypes.VIDEO_VP9
+        "vp8" -> MimeTypes.VIDEO_VP8
+        "mpeg4" -> MimeTypes.VIDEO_MP4V
+        "mpeg2video" -> MimeTypes.VIDEO_MPEG2
+        "mpeg1video" -> MimeTypes.VIDEO_MPEG
+        "h263" -> MimeTypes.VIDEO_H263
+        "mjpeg" -> MimeTypes.VIDEO_MJPEG
+        else -> "video/$codecName"
     }
 
-    @OptIn(UnstableApi::class)
-    private fun friendlyColorRange(range: Int): String? = when (range) {
-        C.COLOR_RANGE_LIMITED -> "Limited"
-        C.COLOR_RANGE_FULL -> "Full"
-        else -> null
+    private fun audioMime(codecName: String): String = when (codecName) {
+        "aac" -> MimeTypes.AUDIO_AAC
+        "mp3" -> MimeTypes.AUDIO_MPEG
+        "mp2" -> MimeTypes.AUDIO_MPEG_L2
+        "mp1" -> MimeTypes.AUDIO_MPEG_L1
+        "flac" -> MimeTypes.AUDIO_FLAC
+        "opus" -> MimeTypes.AUDIO_OPUS
+        "vorbis" -> MimeTypes.AUDIO_VORBIS
+        "ac3" -> MimeTypes.AUDIO_AC3
+        "eac3" -> MimeTypes.AUDIO_E_AC3
+        "truehd" -> MimeTypes.AUDIO_TRUEHD
+        "dts" -> MimeTypes.AUDIO_DTS
+        "alac" -> MimeTypes.AUDIO_ALAC
+        "amr_nb" -> MimeTypes.AUDIO_AMR_NB
+        "amr_wb" -> MimeTypes.AUDIO_AMR_WB
+        "ac4" -> MimeTypes.AUDIO_AC4
+        else -> if (codecName.startsWith("pcm_")) MimeTypes.AUDIO_RAW else "audio/$codecName"
+    }
+
+    private fun subtitleMime(codecName: String): String = when (codecName) {
+        "subrip" -> MimeTypes.APPLICATION_SUBRIP
+        "ass", "ssa" -> MimeTypes.TEXT_SSA
+        "webvtt" -> MimeTypes.TEXT_VTT
+        "hdmv_pgs_subtitle" -> MimeTypes.APPLICATION_PGS
+        "dvd_subtitle" -> MimeTypes.APPLICATION_VOBSUB
+        "dvb_subtitle" -> MimeTypes.APPLICATION_DVBSUBS
+        "mov_text" -> MimeTypes.APPLICATION_TX3G
+        "ttml" -> MimeTypes.APPLICATION_TTML
+        "eia_608" -> MimeTypes.APPLICATION_CEA608
+        else -> "text/$codecName"
     }
 
     internal fun computeOverallBitrate(
@@ -352,60 +372,6 @@ object MediaInspector {
         }
         val summed = trackBitrates.filter { it > 0L }.sum()
         return summed.takeIf { it > 0L }
-    }
-
-    @OptIn(UnstableApi::class)
-    private fun extractTags(metadataList: List<Metadata>): MediaTags? {
-        if (metadataList.isEmpty()) return null
-        val builder = MediaMetadata.Builder()
-        var encoder: String? = null
-        for (md in metadataList) {
-            builder.populateFromMetadata(md)
-            if (encoder == null) {
-                encoder = findEncoderTag(md)
-            }
-        }
-        val mm = builder.build()
-        val year = mm.recordingYear?.toString()
-            ?: mm.releaseYear?.toString()
-        val tags = MediaTags(
-            title = mm.title?.toString()?.trim()?.takeIf { it.isNotEmpty() },
-            artist = (mm.artist ?: mm.albumArtist)?.toString()?.trim()?.takeIf { it.isNotEmpty() },
-            album = mm.albumTitle?.toString()?.trim()?.takeIf { it.isNotEmpty() },
-            year = year,
-            genre = mm.genre?.toString()?.trim()?.takeIf { it.isNotEmpty() },
-            encoder = encoder,
-        )
-        return tags.takeUnless { it.isEmpty }
-    }
-
-    @OptIn(UnstableApi::class)
-    private fun findEncoderTag(metadata: Metadata): String? {
-        for (i in 0 until metadata.length()) {
-            when (val entry = metadata.get(i)) {
-                is TextInformationFrame -> {
-                    if (entry.id.equals("TSSE", ignoreCase = true) || entry.id.equals("TENC", ignoreCase = true)) {
-                        val v = entry.values.firstOrNull()?.trim()
-                        if (!v.isNullOrEmpty()) return v
-                    }
-                }
-                is VorbisComment -> {
-                    if (entry.key.equals("ENCODER", ignoreCase = true) || entry.key.equals("ENCODED_BY", ignoreCase = true)) {
-                        val v = entry.value.trim()
-                        if (v.isNotEmpty()) return v
-                    }
-                }
-                is MdtaMetadataEntry -> {
-                    if (entry.key.contains("encoder", ignoreCase = true) || entry.key.contains("software", ignoreCase = true)) {
-                        if (entry.typeIndicator == MdtaMetadataEntry.TYPE_INDICATOR_STRING) {
-                            val v = String(entry.value, Charsets.UTF_8).trim()
-                            if (v.isNotEmpty()) return v
-                        }
-                    }
-                }
-            }
-        }
-        return null
     }
 }
 
@@ -678,235 +644,4 @@ object MediaFormatters {
             t.encoder?.let { appendLine("Encoder: $it") }
         }
     }.trimEnd()
-}
-
-/** Cancellable coroutine bridge for Guava [ListenableFuture] without an extra dependency. */
-internal suspend fun <T> ListenableFuture<T>.await(): T = suspendCancellableCoroutine { cont ->
-    addListener(
-        {
-            if (isCancelled) {
-                cont.cancel()
-                return@addListener
-            }
-            try {
-                cont.resume(get())
-            } catch (e: ExecutionException) {
-                cont.resumeWithException(e.cause ?: e)
-            } catch (t: Throwable) {
-                cont.resumeWithException(t)
-            }
-        },
-        MoreExecutors.directExecutor(),
-    )
-    cont.invokeOnCancellation { cancel(true) }
-}
-
-/**
- * Shared prefix cache over a single lazy [openInput] stream for [BoundedStreamDataSource].
- *
- * Ensures that multiple `close()` + `open(DataSpec(position))` extractor seeks within `[0, maxBytes)`
- * reuse a single underlying stream (serving backward seeks from memory and advancing forward seeks
- * incrementally), strictly cap total network/pipe bytes transferred at [maxBytes], and abort
- * blocking socket reads immediately when [closeUnderlying] is called on timeout or cancellation.
- */
-internal class SharedPrefixStreamBuffer(
-    private val openInput: () -> InputStream,
-    val totalSize: Long,
-    val maxBytes: Long,
-) {
-    companion object {
-        private const val CHUNK_SIZE = 64 * 1024
-    }
-
-    private val ioLock = Any()
-    private val chunkLock = Any()
-    private val chunks = ArrayList<ByteArray>()
-    private var bufferedBytes = 0L
-    private var eofReached = false
-    private var streamFailure: IOException? = null
-
-    @Volatile private var closed = false
-    @Volatile private var activeStream: InputStream? = null
-
-    val bytesDownloaded: Long
-        get() = synchronized(chunkLock) { bufferedBytes }
-
-    fun ensureBufferedTo(targetExclusive: Long) {
-        val clampedTarget = minOf(targetExclusive, maxBytes)
-        if (clampedTarget <= 0L) return
-        synchronized(ioLock) {
-            checkNotCancelled()
-            while (true) {
-                val curBuffered = synchronized(chunkLock) { bufferedBytes }
-                if (curBuffered >= clampedTarget || eofReached) return
-                streamFailure?.let { throw it }
-                checkNotCancelled()
-                val stream = try {
-                    activeStream ?: openInput().also { opened ->
-                        activeStream = opened
-                        if (closed) {
-                            runCatching { opened.close() }
-                            activeStream = null
-                            throw InterruptedIOException("Media inspection cancelled")
-                        }
-                    }
-                } catch (e: IOException) {
-                    closeActiveStream()
-                    streamFailure = e
-                    throw e
-                }
-                val chunkIndex = (curBuffered / CHUNK_SIZE).toInt()
-                val chunkOffset = (curBuffered % CHUNK_SIZE).toInt()
-                val chunk = synchronized(chunkLock) {
-                    while (chunks.size <= chunkIndex) {
-                        chunks.add(ByteArray(CHUNK_SIZE))
-                    }
-                    chunks[chunkIndex]
-                }
-                val maxToRead = minOf(
-                    (CHUNK_SIZE - chunkOffset).toLong(),
-                    maxBytes - curBuffered,
-                ).toInt()
-                if (maxToRead <= 0) return
-                val n = try {
-                    stream.read(chunk, chunkOffset, maxToRead)
-                } catch (e: IOException) {
-                    closeActiveStream()
-                    streamFailure = e
-                    throw e
-                }
-                checkNotCancelled()
-                if (n < 0) {
-                    eofReached = true
-                    closeActiveStream()
-                    return
-                }
-                if (n > 0) {
-                    val reachedCap = synchronized(chunkLock) {
-                        bufferedBytes += n
-                        if (bufferedBytes >= maxBytes) {
-                            eofReached = true
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    if (reachedCap) {
-                        closeActiveStream()
-                        return
-                    }
-                }
-            }
-        }
-    }
-
-    fun readAt(position: Long, dest: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (position < 0L || position >= maxBytes) return C.RESULT_END_OF_INPUT
-        checkNotCancelled()
-        val desiredEnd = minOf(position + length.toLong(), maxBytes)
-        ensureBufferedTo(desiredEnd)
-        synchronized(chunkLock) {
-            if (position >= bufferedBytes) return C.RESULT_END_OF_INPUT
-            val available = minOf(length.toLong(), bufferedBytes - position).toInt()
-            val chunkIndex = (position / CHUNK_SIZE).toInt()
-            val chunkOffset = (position % CHUNK_SIZE).toInt()
-            val toCopy = minOf(available, CHUNK_SIZE - chunkOffset)
-            System.arraycopy(chunks[chunkIndex], chunkOffset, dest, offset, toCopy)
-            return toCopy
-        }
-    }
-
-    fun closeUnderlying() {
-        closed = true
-        closeActiveStream()
-    }
-
-    private fun closeActiveStream() {
-        val s = activeStream
-        activeStream = null
-        if (s != null) {
-            runCatching { s.close() }
-        }
-    }
-
-    private fun checkNotCancelled() {
-        if (closed || Thread.currentThread().isInterrupted) {
-            throw InterruptedIOException("Media inspection cancelled")
-        }
-    }
-}
-
-/**
- * Bounded read-only Media3 [DataSource] backed by a [SharedPrefixStreamBuffer].
- * Caps total bytes read across all extractor seeks to [SharedPrefixStreamBuffer.maxBytes].
- */
-@OptIn(UnstableApi::class)
-internal class BoundedStreamDataSource(
-    private val shared: SharedPrefixStreamBuffer,
-) : BaseDataSource(/* isNetwork = */ true) {
-    private var uri: Uri? = null
-    private var readPosition = 0L
-    private var remainingLength = C.LENGTH_UNSET.toLong()
-    private var opened = false
-
-    override fun open(dataSpec: DataSpec): Long {
-        uri = dataSpec.uri
-        transferInitializing(dataSpec)
-        val position = dataSpec.position
-        if (position < 0L || position >= shared.maxBytes) {
-            throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
-        }
-        if (position > 0L) {
-            shared.ensureBufferedTo(position)
-            if (position > shared.bytesDownloaded) {
-                throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
-            }
-        }
-        readPosition = position
-        opened = true
-        transferStarted(dataSpec)
-        val remainingSize = if (shared.totalSize in 1L..shared.maxBytes) {
-            (shared.totalSize - position).coerceAtLeast(0L)
-        } else {
-            C.LENGTH_UNSET.toLong()
-        }
-        val resolvedLength = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-            if (remainingSize != C.LENGTH_UNSET.toLong()) minOf(dataSpec.length, remainingSize) else dataSpec.length
-        } else {
-            remainingSize
-        }
-        remainingLength = resolvedLength
-        return resolvedLength
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (!opened) return C.RESULT_END_OF_INPUT
-        if (remainingLength == 0L) return C.RESULT_END_OF_INPUT
-        val maxRead = if (remainingLength != C.LENGTH_UNSET.toLong()) {
-            minOf(length.toLong(), remainingLength).toInt()
-        } else {
-            length
-        }
-        val n = shared.readAt(readPosition, buffer, offset, maxRead)
-        if (n == C.RESULT_END_OF_INPUT) return C.RESULT_END_OF_INPUT
-        readPosition += n
-        if (remainingLength != C.LENGTH_UNSET.toLong()) {
-            remainingLength = (remainingLength - n).coerceAtLeast(0L)
-        }
-        bytesTransferred(n)
-        return n
-    }
-
-    override fun getUri(): Uri? = uri
-
-    override fun close() {
-        uri = null
-        remainingLength = C.LENGTH_UNSET.toLong()
-        if (opened) {
-            opened = false
-            transferEnded()
-        }
-    }
 }

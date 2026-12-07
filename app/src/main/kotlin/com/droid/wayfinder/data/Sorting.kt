@@ -3,7 +3,7 @@
 
 package com.droid.wayfinder.data
 
-import android.icu.text.MessageFormat
+import com.ibm.icu.text.MessageFormat
 import java.text.Normalizer
 import java.text.NumberFormat
 import java.util.Locale

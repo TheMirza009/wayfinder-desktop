@@ -3,38 +3,20 @@
 
 package com.droid.wayfinder.ui
 
-import android.app.Application
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.hardware.usb.UsbManager
-import android.net.Uri
-import android.os.Environment
-import android.os.storage.StorageManager
-import android.provider.OpenableColumns
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.droid.wayfinder.data.ColorTag
 import com.droid.wayfinder.data.Conflict
 import com.droid.wayfinder.data.DirectoryIndex
 import com.droid.wayfinder.data.DirectorySource
-import com.droid.wayfinder.data.DocFileSystem
-import com.droid.wayfinder.data.DriveRestFileSystem
 import com.droid.wayfinder.data.FileEntry
 import com.droid.wayfinder.data.FileKind
 import com.droid.wayfinder.data.FileInfo
 import com.droid.wayfinder.data.FileOperations
 import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.GoogleDriveManager
-import com.droid.wayfinder.data.GooglebookEcosystem
 import com.droid.wayfinder.data.IndexedDirectory
-import com.droid.wayfinder.data.WorkProfileTarget
 import com.droid.wayfinder.data.FsPath
+import com.droid.wayfinder.data.GvfsNames
 import com.droid.wayfinder.data.LocalFileSystem
 import com.droid.wayfinder.data.NetworkDiscovery
 import com.droid.wayfinder.data.DropboxAccount
@@ -45,7 +27,6 @@ import com.droid.wayfinder.data.OneDriveAccount
 import com.droid.wayfinder.data.OneDriveAccountStore
 import com.droid.wayfinder.data.OneDriveAuthManager
 import com.droid.wayfinder.data.OneDriveRestFileSystem
-import com.droid.wayfinder.data.PickerMode
 import com.droid.wayfinder.data.Progress
 import com.droid.wayfinder.data.RecentFiles
 import com.droid.wayfinder.data.RecentsFilter
@@ -57,10 +38,6 @@ import com.droid.wayfinder.data.Settings
 import com.droid.wayfinder.data.ConnectConfig
 import com.droid.wayfinder.data.CredentialProvider
 import com.droid.wayfinder.data.FtpFileSystem
-import com.droid.wayfinder.data.MimeFilter
-import com.droid.wayfinder.data.PhoneDetector
-import com.droid.wayfinder.data.PhoneFileSystem
-import com.droid.wayfinder.data.PickerRequest
 import com.droid.wayfinder.data.Protocol
 import com.droid.wayfinder.data.ZipCompressOptions
 import com.droid.wayfinder.data.ZipCrypto
@@ -68,9 +45,6 @@ import com.droid.wayfinder.data.ZipPasswordRequiredException
 import com.droid.wayfinder.data.RemoteAuthException
 import com.droid.wayfinder.data.RemoteFileSystem
 import com.droid.wayfinder.data.RemoteUri
-import com.droid.wayfinder.data.SafFileSystem
-import com.droid.wayfinder.data.SafLabels
-import com.droid.wayfinder.data.SafMount
 import com.droid.wayfinder.data.SavedServer
 import com.droid.wayfinder.data.SmbCred
 import com.droid.wayfinder.data.SmbFileSystem
@@ -86,6 +60,8 @@ import com.droid.wayfinder.data.TrashManager
 import com.droid.wayfinder.data.ViewMode
 import com.droid.wayfinder.data.foldForSearch
 import com.droid.wayfinder.data.naturalCompare
+import com.droid.wayfinder.platform.AppDirs
+import com.droid.wayfinder.platform.getString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -119,22 +95,17 @@ private sealed interface Undo {
     data class SidebarModuleToggle(val module: SidebarModule, val previousVisible: Boolean) : Undo
 }
 
-/**
- * State holder for one window. [handle] carries the launching intent's extras: windows opened with Ctrl+N
- * pass [EXTRA_NEW_WINDOW] (and optionally [EXTRA_PATH]) and don't persist their tabs. File-picker windows
- * (GET_CONTENT / OPEN_DOCUMENT, see MainActivity) pass [EXTRA_PICKER] and don't persist their tabs either.
- */
-class BrowserViewModel(private val app: Application, private val handle: SavedStateHandle) : AndroidViewModel(app) {
+/** Launch options for one window. */
+data class LaunchOptions(
+    /** Folder or file to open; null = restore saved tabs (primary window) or Home. */
+    val startPath: String? = null,
+    /** True for windows opened with Ctrl+N: they do not save their tabs. */
+    val secondaryWindow: Boolean = false,
+)
+
+/** State holder for one window. */
+class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : ViewModel() {
     companion object {
-        const val EXTRA_PATH = "com.droid.wayfinder.extra.PATH"
-        const val EXTRA_NEW_WINDOW = "com.droid.wayfinder.extra.NEW_WINDOW"
-        const val EXTRA_OPEN_IN_NEW_TAB = "com.droid.wayfinder.extra.OPEN_IN_NEW_TAB"
-        const val EXTRA_PICKER = "com.droid.wayfinder.extra.PICKER"
-        const val EXTRA_PICKER_MULTIPLE = "com.droid.wayfinder.extra.PICKER_MULTIPLE"
-        const val EXTRA_PICKER_MIME = "com.droid.wayfinder.extra.PICKER_MIME"
-        const val EXTRA_PICKER_MODE = "com.droid.wayfinder.extra.PICKER_MODE"
-        const val EXTRA_PICKER_TITLE = "com.droid.wayfinder.extra.PICKER_TITLE"
-        private const val STATE_SECONDARY_TABS = "com.droid.wayfinder.state.SECONDARY_TABS"
         private const val RECENT_DAYS = 30
         internal const val RECENTS_CACHE_TTL_MS = 60_000L
         internal const val THUMBS_DIR = "thumbs"
@@ -144,57 +115,32 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         private val ADDRESS_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
     }
 
-    private val settings = Settings(app)
-    private var secondaryWindow: Boolean = handle.get<Any>(EXTRA_NEW_WINDOW) as? Boolean == true
-    private val openStartInNewTab: Boolean = handle.get<Any>(EXTRA_OPEN_IN_NEW_TAB) as? Boolean == true
-    private val startPath: String? = (handle.get<Any>(EXTRA_PATH) as? String)?.takeIf { it.isNotBlank() && !it.contains('\u0000') }
-    private val initialTearSessionId: String? = (handle.get<Any>(com.droid.wayfinder.data.EXTRA_TEAR_SESSION_ID) as? String)
-    private val initialTearLaunchSecret: String? = (handle.get<Any>(com.droid.wayfinder.data.EXTRA_TEAR_LAUNCH_SECRET) as? String)
-    internal val vmOwnerId: Int = System.identityHashCode(this)
-    internal var registeredWindowId: Int = vmOwnerId
-    private val picker: PickerRequest? = if (handle.get<Any>(EXTRA_PICKER) as? Boolean == true) {
-        val rawMode = handle.get<Any>(EXTRA_PICKER_MODE) as? String
-        val mode = runCatching { com.droid.wayfinder.data.PickerMode.valueOf(rawMode.orEmpty()) }
-            .getOrDefault(com.droid.wayfinder.data.PickerMode.OpenFile)
-        val suggested = (handle.get<Any>(EXTRA_PICKER_TITLE) as? String)?.takeIf { it.isNotBlank() }.orEmpty()
-        PickerRequest(
-            allowMultiple = handle.get<Any>(EXTRA_PICKER_MULTIPLE) as? Boolean == true,
-            mimeTypes = (handle.get<Any>(EXTRA_PICKER_MIME) as? Array<*>)?.filterIsInstance<String>().orEmpty(),
-            mode = mode,
-            suggestedName = if (mode == com.droid.wayfinder.data.PickerMode.CreateDocument && suggested.isEmpty()) "Untitled" else suggested,
-        )
-    } else null
-    private val servers = ServerStore(app)
+    private val settings = Settings()
+    private val secondaryWindow: Boolean = launch.secondaryWindow
+    private val startPath: String? = launch.startPath?.takeIf { it.isNotBlank() && !it.contains('\u0000') }
+    private val servers = ServerStore()
     private val smb = SmbFileSystem(servers)
     private val dav = WebDavFileSystem(servers)
     private val ftp = FtpFileSystem(servers)
-    private var safMounts: List<SafMount> = settings.safMounts
-    private val saf = SafFileSystem(app) { safMounts }
-    private val gdrive = DriveRestFileSystem(app)
-    internal val oneDriveStore = OneDriveAccountStore(app)
+    internal val oneDriveStore = OneDriveAccountStore()
     internal val oneDriveAuth = OneDriveAuthManager(oneDriveStore)
-    internal val onedrive = OneDriveRestFileSystem(app, oneDriveAuth)
-    internal val dropboxStore = DropboxAccountStore(app)
+    internal val onedrive = OneDriveRestFileSystem(AppDirs.cache, oneDriveAuth)
+    internal val dropboxStore = DropboxAccountStore()
     internal val dropboxAuth = DropboxAuthManager(dropboxStore)
-    internal val dropbox = DropboxRestFileSystem(app, dropboxStore, dropboxAuth)
-    private val docFs = DocFileSystem(app)
-    private val phoneFs = PhoneFileSystem(app)
-    private val primary: String = Environment.getExternalStorageDirectory().path
-    private val trash = TrashManager(File(primary, ".Wayfinder-Trash"))
-    private val discovery = NetworkDiscovery(app, viewModelScope)
+    internal val dropbox = DropboxRestFileSystem(AppDirs.cache, dropboxStore, dropboxAuth)
+    private val primary: String = AppDirs.home.path
+    private val trash = TrashManager()
+    private val discovery = NetworkDiscovery(viewModelScope)
     private val repo = FileRepository(
         LocalFileSystem(), smb, trash, networkRoot = { networkEntries() },
         byScheme = mapOf(
             "dav" to dav, "davs" to dav, "ftp" to ftp, "ftps" to ftp,
-            RemoteUri.SAF_SCHEME to saf, RemoteUri.GDRIVE_SCHEME to gdrive,
             RemoteUri.ONEDRIVE_SCHEME to onedrive,
             RemoteUri.DROPBOX_SCHEME to dropbox,
-            RemoteUri.DOC_SCHEME to docFs,
-            RemoteUri.PHONE_SCHEME to phoneFs,
         ),
     )
     internal val vmSessionId: String = java.util.UUID.randomUUID().toString()
-    private val ops = FileOperations(repo, stagingRoot = File(app.cacheDir, "zip-stage/$vmSessionId"))
+    private val ops = FileOperations(repo, stagingRoot = File(AppDirs.cache, "zip-stage/$vmSessionId"))
 
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -216,131 +162,67 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     private var hashJob: Job? = null
     private var mediaJob: Job? = null
     private var imageJob: Job? = null
-    private var apkJob: Job? = null
     private var zipVerifyJob: Job? = null
     private var pendingZipAction: (() -> Unit)? = null
     private var pendingZipCancel: (() -> Unit)? = null
     private var pendingZipRemoteStamp: Long? = null
     @Volatile private var stagedRemoteZip: Pair<String, File>? = null
     private val encryptedStagedDirs = java.util.Collections.synchronizedSet(LinkedHashSet<File>())
-    private val encryptedStagedUris = java.util.Collections.synchronizedSet(LinkedHashSet<Uri>())
     private var recentsCache: Pair<Long, List<FileEntry>>? = null
     private val recentsGeneration = java.util.concurrent.atomic.AtomicLong(0L)
-    private var phoneReceiver: BroadcastReceiver? = null
-    private var packageReceiver: BroadcastReceiver? = null
-    private var rootsObserver: android.database.ContentObserver? = null
-    private val observedPhoneTreeUris = HashSet<String>()
-    private var phoneRetryJob: Job? = null
     private var oneDriveAuthJob: Job? = null
     private var dropboxAuthJob: Job? = null
-    private var shortcutSyncJob: Job? = null
-    @Volatile private var lastPublishedShortcuts: Pair<java.util.Locale, List<com.droid.wayfinder.data.AppShortcutSpec>>? = null
     private var directoryIndexJob: Job? = null
     private val directoryIndexGen = java.util.concurrent.atomic.AtomicLong(0L)
     private val lastDirectoryScanCompletedMs = java.util.concurrent.atomic.AtomicLong(-1L)
     internal var directoryScanMinIntervalMs: Long = 60_000L
-    internal var directoryScanClockMs: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+    internal var directoryScanClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
     private var addressSegmentJob: Job? = null
     private val addressSegmentGen = java.util.concurrent.atomic.AtomicLong(0L)
     private var activeAddressSegmentParent: String? = null
     private val liveListedParents = LinkedHashSet<String>()
     internal var remoteAddressDebounceMs: Long = 200L
     internal var remoteAddressTimeoutMs: Long = 4_000L
-    private val privateLocalDataDirs: List<String> by lazy {
-        buildList {
-            app.applicationInfo?.dataDir?.takeIf { it.isNotBlank() }?.let { add(FsPath.normalize(it)) }
-            runCatching { app.createDeviceProtectedStorageContext().dataDir?.path }
-                .getOrNull()?.takeIf { it.isNotBlank() }?.let { add(FsPath.normalize(it)) }
-            addAll(DirectoryIndex.FORBIDDEN_LOCAL_PREFIXES)
-        }.distinct()
-    }
-    private var storageVolumeCallback: Any? = null
-    private var pendingMountAccount: String? = null
     private var returnToSettingsSection: SettingsSection? = null
     internal val isNetworkDiscoveryRunning: Boolean get() = discovery.isStarted
-    internal var phoneConnectRetryDelaysMs: LongArray = longArrayOf(0L, 1_000L, 3_000L, 6_000L)
-    internal var phoneDisconnectRetryDelaysMs: LongArray = longArrayOf(0L, 1_000L)
-    internal var safPhoneMountReachabilityOverride: ((SafMount) -> Boolean)? = null
-
     init {
         com.droid.wayfinder.data.CacheJanitor.registerSession(vmSessionId)
-        SharedUi.init(app)
+        SharedUi.init()
         // Downloaded network files / extracted archive entries may be sensitive: don't keep them around forever.
         viewModelScope.launch(Dispatchers.IO) { cleanCaches() }
-        syncPersistedSafMounts()
-        if (openStartInNewTab || (startPath != null && !secondaryWindow && picker == null)) {
-            handle.remove<Any>(EXTRA_OPEN_IN_NEW_TAB)
-            handle.remove<Any>(EXTRA_PATH)
-        }
         val roots = loadRoots()
-        val pins = settings.pins ?: defaultPins(roots)
-        // Clear one-shot launch extras immediately so process-death recreation never re-consumes stale start paths.
-        handle.remove<Any>(EXTRA_PATH)
-        handle.remove<Any>(com.droid.wayfinder.data.EXTRA_TEAR_SESSION_ID)
-        handle.remove<Any>(com.droid.wayfinder.data.EXTRA_TEAR_LAUNCH_SECRET)
+        val pins = settings.pins ?: defaultPins()
 
         val validSavedPath: (String) -> Boolean = {
             FsPath.isVirtual(it) ||
                 (FsPath.isRemote(it) &&
-                    (!FsPath.isSaf(it) || safMounts.any { m -> FsPath.isWithin(m.path, it) }) &&
                     (!FsPath.isOneDrive(it) || oneDriveStore.getAccount(it.removePrefix("onedrive://").substringBefore('/')) != null) &&
                     (!FsPath.isDropbox(it) || dropboxStore.getAccount(it.removePrefix("dropbox://").substringBefore('/')) != null)) ||
                 File(it).isDirectory || FsPath.zipSplit(it)?.let { z -> File(z.first).isFile } == true
         }
         val savedTabs = settings.tabs.filter(validSavedPath)
-        val savedSecondaryTabs = (handle.get<Any>(STATE_SECONDARY_TABS) as? List<*>)
-            ?.filterIsInstance<String>()
-            ?.filter(validSavedPath)
-            .orEmpty()
 
-        // A torn/moved tab transferred from another Wayfinder window brings its full TabState snapshot.
-        val claimedTransfer = if (picker == null) {
-            com.droid.wayfinder.data.TabTransferRegistry.claimForNewWindow(initialTearSessionId, initialTearLaunchSecret)
-        } else null
-        if (claimedTransfer != null) {
-            secondaryWindow = !claimedTransfer.promoteTargetToPrimary
-            handle[EXTRA_NEW_WINDOW] = secondaryWindow
-            if (!secondaryWindow) handle.remove<Any>(STATE_SECONDARY_TABS)
-        }
-        // A requested file (e.g. an .apk from another app) opens its enclosing folder with the file selected.
-        val startNorm = startPath?.let { localizeDocPath(FsPath.normalize(it)) }
-        val startFile = if (claimedTransfer == null) startNorm?.let { fileTarget(it) } else null
+        // A requested file opens its enclosing folder with the file selected.
+        val startNorm = startPath?.let { FsPath.normalize(it) }
+        val startFile = startNorm?.let { fileTarget(it) }
         val start = startFile?.first ?: startNorm?.let { p -> archiveTarget(p) ?: p }
-        val startShowsHidden = if (claimedTransfer != null) {
-            hasHiddenSegment(claimedTransfer.path) || claimedTransfer.selection.any { hasHiddenSegment(it) }
-        } else {
-            start != null && (hasHiddenSegment(start) || startFile?.second?.let { hasHiddenSegment(it) } == true)
-        }
+        val startShowsHidden = start != null && (hasHiddenSegment(start) || startFile?.second?.let { hasHiddenSegment(it) } == true)
         val startPaths = when {
-            claimedTransfer != null -> listOf(claimedTransfer.path)
-            picker != null -> listOf(start ?: File(primary, Environment.DIRECTORY_DOWNLOADS).path.takeIf { File(it).isDirectory } ?: primary)
-            secondaryWindow -> if (start != null) listOf(start) else savedSecondaryTabs.ifEmpty { listOf(FsPath.RECENTS_ROOT) }
-            start != null && openStartInNewTab -> savedTabs + start
-            start != null -> listOf(start)
-            else -> savedTabs.ifEmpty { listOf(FsPath.RECENTS_ROOT) }
+            secondaryWindow -> listOf(start ?: primary)
+            // A folder passed on the command line (e.g. by xdg-open) opens as a new tab after the restored ones.
+            start != null -> savedTabs + start
+            else -> savedTabs.ifEmpty { listOf(primary) }
         }
         if (!settings.isColumnVisible(settings.sortKey)) {
             settings.sortKey = SortKey.Name
             settings.sortAsc = true
         }
-        val tabs = if (claimedTransfer != null) {
-            listOf(tabStateFromTransfer(claimedTransfer))
-        } else {
-            startPaths.map { newTabState(it) }
-        }
+        val tabs = startPaths.map { newTabState(it) }
         val initialActiveIdx = when {
-            claimedTransfer != null || secondaryWindow || picker != null -> 0
-            start != null && openStartInNewTab -> tabs.lastIndex
-            startPath != null -> 0
+            secondaryWindow -> 0
+            start != null -> tabs.lastIndex
             else -> settings.activeTab
         }.coerceIn(0, tabs.lastIndex)
-        val initialDrive = GoogleDriveManager.discoverAccounts(app, safMounts)
-        val initialPhone = detectPhone(emptyList(), safMounts)
-        val initialBtGranted = PhoneDetector.hasBluetoothConnectPermission(app)
-        val initialQuickAccess = PhoneDetector.isQuickAccessProviderAvailable(app)
-        val initialLinux = GooglebookEcosystem.discoverLinuxRoot(app, primary, safMounts = safMounts)?.path
-        val initialLinuxProvider = GooglebookEcosystem.findInstalledLinuxProviderAuthority(app)
-        val initialWorkProfiles = GooglebookEcosystem.discoverWorkProfiles(app)
         val initialVisibility = SharedUi.sidebarVisibility.value
         _state.value = AppState(
             tabs = tabs,
@@ -357,45 +239,20 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             columnOrder = settings.columnOrder,
             columnWidths = settings.columnWidths,
             statusBarVisible = settings.statusBarVisible,
-            hideStatusBar = SharedUi.hideStatusBar.value,
             secondaryWindow = secondaryWindow,
-            picker = picker,
-            createFileName = picker?.suggestedName.orEmpty(),
-            driveAccounts = initialDrive,
             oneDriveAccounts = oneDriveStore.accounts(),
             oneDriveDefaultClientId = oneDriveStore.defaultClientId,
             dropboxAccounts = dropboxStore.accounts(),
             dropboxDefaultAppKey = dropboxStore.defaultAppKey,
-            pairedPhone = initialPhone,
-            phoneConnected = initialPhone != null,
-            bluetoothPermissionGranted = initialBtGranted,
-            quickAccessAvailable = initialQuickAccess,
-            linuxRootPath = initialLinux,
-            linuxProviderAuthority = initialLinuxProvider,
-            workProfiles = initialWorkProfiles,
             sidebarVisibility = initialVisibility,
-            showSafMountTip = settings.showSafMountTip,
         )
         refreshMounts()
         refreshDirectoryIndex()
-        if (claimedTransfer != null) {
-            persist()
-            load(tabs[0].id, keepSelection = true)
-            if (claimedTransfer.wasSearching && claimedTransfer.query.isNotBlank()) {
-                setQuery(claimedTransfer.query)
-            }
-        } else {
-            if (openStartInNewTab && start != null && picker == null && !secondaryWindow) persist()
-            if (secondaryWindow && picker == null) {
-                handle[STATE_SECONDARY_TABS] = ArrayList(tabs.map { it.path })
-            }
-            tabs.forEachIndexed { i, t -> load(t.id, select = startFile?.second?.takeIf { i == initialActiveIdx }) }
-        }
+        if (!secondaryWindow && start != null) persist()
+        tabs.forEachIndexed { i, t -> load(t.id, select = startFile?.second?.takeIf { i == initialActiveIdx }) }
         revealInTree(_state.value.active.path)
         roots.firstOrNull()?.let { ensureChildren(it.path) }
-        if (initialVisibility.networkAndCloud) {
-            discovery.start()
-        }
+        if (initialVisibility.networkAndCloud) discovery.start()
         viewModelScope.launch {
             discovery.hosts.collect { _state.update { s -> s.copy(network = networkEntries()) } }
         }
@@ -414,145 +271,17 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             }
         }
         viewModelScope.launch { SharedUi.theme.collect { t -> _state.update { it.copy(theme = t) } } }
-        viewModelScope.launch { SharedUi.hideStatusBar.collect { h -> _state.update { it.copy(hideStatusBar = h) } } }
         viewModelScope.launch { SharedUi.sidebarVisibility.collect { vis -> onSidebarVisibilityUpdated(vis) } }
-
-        if (initialVisibility.phone) {
-            PhoneDetector.warmConnectedClassicProfiles(app) {
-                if (_state.value.sidebarVisibility.phone) refreshPhoneStatus()
-            }
-            refreshPhoneStatus()
-        }
-        phoneReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (!_state.value.sidebarVisibility.phone) return
-                val btDevice = intent?.let {
-                    androidx.core.content.IntentCompat.getParcelableExtra(it, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                }
-                when (intent?.action) {
-                    BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                        PhoneDetector.onBluetoothAclChanged(btDevice, connected = true)
-                        refreshPhoneStatus(stagedRetry = true)
-                    }
-                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                        PhoneDetector.onBluetoothAclChanged(btDevice, connected = false)
-                        refreshPhoneStatus(disconnectRetry = true)
-                    }
-                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
-                        val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
-                        if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
-                            PhoneDetector.clearActiveBluetoothPhones()
-                            refreshPhoneStatus(disconnectRetry = true)
-                        } else if (state == BluetoothAdapter.STATE_ON) {
-                            PhoneDetector.warmConnectedClassicProfiles(app) { refreshPhoneStatus() }
-                            refreshPhoneStatus(stagedRetry = true)
-                        }
-                    }
-                    UsbManager.ACTION_USB_DEVICE_DETACHED -> refreshPhoneStatus(disconnectRetry = true)
-                    else -> refreshPhoneStatus(stagedRetry = true)
-                }
-            }
-        }
-        val phoneFilter = IntentFilter().apply {
-            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-            addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
-            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
-            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
-            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
-        }
-        runCatching {
-            ContextCompat.registerReceiver(app, phoneReceiver, phoneFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        }
-        packageReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val pkg = intent?.data?.schemeSpecificPart.orEmpty()
-                if (
-                    pkg.isEmpty() ||
-                    pkg == "com.google.ambient.streaming" ||
-                    pkg == "com.android.mtp" ||
-                    pkg == "com.google.android.apps.docs" ||
-                    pkg.contains("virtualization.terminal")
-                ) {
-                    refreshMounts()
-                    if (_state.value.sidebarVisibility.phone) {
-                        refreshPhoneStatus(stagedRetry = true)
-                    }
-                }
-            }
-        }
-        val pkgFilter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_CHANGED)
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REPLACED)
-            addDataScheme("package")
-        }
-        runCatching {
-            ContextCompat.registerReceiver(app, packageReceiver, pkgFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            runCatching {
-                val sm = app.getSystemService(StorageManager::class.java)
-                val cb = object : StorageManager.StorageVolumeCallback() {
-                    override fun onStateChanged(volume: android.os.storage.StorageVolume) {
-                        _state.update { it.copy(roots = loadRoots()) }
-                        if (_state.value.sidebarVisibility.phone) {
-                            refreshPhoneStatus(stagedRetry = true)
-                        }
-                        refreshDirectoryIndex()
-                    }
-                }
-                sm?.registerStorageVolumeCallback(ContextCompat.getMainExecutor(app), cb)
-                storageVolumeCallback = cb
-            }
-        }
-        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean, uri: Uri?) {
-                if (!_state.value.sidebarVisibility.phone && PhoneDetector.isPhoneAuthority(uri?.authority)) return
-                refreshMounts()
-            }
-        }
-        rootsObserver = observer
-        for (auth in listOf(GoogleDriveManager.DOCS_AUTHORITY, PhoneDetector.QUICK_ACCESS_AUTHORITY, PhoneDetector.MTP_AUTHORITY)) {
-            runCatching {
-                val rootsUri = android.provider.DocumentsContract.buildRootsUri(auth)
-                app.contentResolver.registerContentObserver(rootsUri, true, observer)
-            }
-        }
-        if (initialVisibility.phone) {
-            registerPhoneTreeObservers()
-        }
     }
 
-    /** Registers [rootsObserver] on persisted phone tree URIs so 3P installs receive live Cross-Device / MTP updates. */
-    private fun registerPhoneTreeObservers() {
-        val observer = rootsObserver ?: return
-        for (sm in safMounts) {
-            if (!isPhoneSafMount(sm)) continue
-            if (observedPhoneTreeUris.add(sm.uri)) {
-                runCatching {
-                    app.contentResolver.registerContentObserver(Uri.parse(sm.uri), true, observer)
-                }
-            }
-        }
-    }
-
-    /** Removes cached downloads (open / picker results) older than TTL, and sweeps orphaned encrypted staging. */
+    /** Removes cached downloads (opened files) older than TTL, and sweeps orphaned encrypted staging. */
     private fun cleanCaches() {
-        com.droid.wayfinder.data.CacheJanitor.sweepOrphanedEncryptedStaging(app.cacheDir)
-        com.droid.wayfinder.data.CacheJanitor.pruneStaleCaches(app.cacheDir)
+        com.droid.wayfinder.data.CacheJanitor.sweepOrphanedEncryptedStaging(AppDirs.cache)
+        com.droid.wayfinder.data.CacheJanitor.pruneStaleCaches(AppDirs.cache)
     }
 
-    private fun trackEncryptedStagedFile(dir: File, filePath: String) {
+    private fun trackEncryptedStagedFile(dir: File) {
         encryptedStagedDirs += dir
-        runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                app,
-                "${app.packageName}.fileprovider",
-                File(filePath),
-            )
-            encryptedStagedUris += uri
-        }
     }
 
     private fun clearStagedRemoteZip() {
@@ -563,22 +292,13 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
     private fun wipeEncryptedStagedFiles() {
         clearStagedRemoteZip()
-        val uris = synchronized(encryptedStagedUris) { encryptedStagedUris.toList().also { encryptedStagedUris.clear() } }
-        for (uri in uris) {
-            runCatching {
-                app.revokeUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            }
-        }
         val dirs = synchronized(encryptedStagedDirs) { encryptedStagedDirs.toList().also { encryptedStagedDirs.clear() } }
         for (dir in dirs) {
             runCatching { FileInfo.deleteTree(dir) }
         }
         // Unregister and delete only this window's encrypted staging subtrees so sibling desktop
-        // windows and freshly returned picker/enc/ URIs remain undisturbed.
-        runCatching { com.droid.wayfinder.data.CacheJanitor.unregisterSession(app.cacheDir, vmSessionId) }
+        // windows remain undisturbed.
+        runCatching { com.droid.wayfinder.data.CacheJanitor.unregisterSession(AppDirs.cache, vmSessionId) }
     }
 
     override fun onCleared() {
@@ -590,241 +310,38 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         pendingZipRemoteStamp = null
         repo.zip.clearAllPasswords()
         wipeEncryptedStagedFiles()
-        phoneRetryJob?.cancel()
-        phoneRetryJob = null
         oneDriveAuthJob?.cancel()
         oneDriveAuthJob = null
         dropboxAuthJob?.cancel()
         dropboxAuthJob = null
-        shortcutSyncJob?.cancel()
-        shortcutSyncJob = null
         directoryIndexGen.incrementAndGet()
         directoryIndexJob?.cancel()
         directoryIndexJob = null
         addressSegmentGen.incrementAndGet()
         addressSegmentJob?.cancel()
         addressSegmentJob = null
-        phoneReceiver?.let {
-            runCatching { app.unregisterReceiver(it) }
-            phoneReceiver = null
-        }
-        packageReceiver?.let {
-            runCatching { app.unregisterReceiver(it) }
-            packageReceiver = null
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            (storageVolumeCallback as? StorageManager.StorageVolumeCallback)?.let { cb ->
-                runCatching { app.getSystemService(StorageManager::class.java)?.unregisterStorageVolumeCallback(cb) }
-            }
-            storageVolumeCallback = null
-        }
-        rootsObserver?.let {
-            runCatching { app.contentResolver.unregisterContentObserver(it) }
-            rootsObserver = null
-        }
-        observedPhoneTreeUris.clear()
-    }
-
-    private fun detectPhone(
-        mounts: List<Mount>,
-        safs: List<SafMount> = safMounts,
-    ): com.droid.wayfinder.data.PairedPhone? {
-        val override = safPhoneMountReachabilityOverride
-        return if (override != null) {
-            PhoneDetector.detectPairedPhone(app, mounts, safs, override)
-        } else {
-            PhoneDetector.detectPairedPhone(app, mounts, safs)
-        }
-    }
-
-    private fun isPhoneSafMount(m: SafMount): Boolean {
-        val auth = runCatching { Uri.parse(m.uri).authority }.getOrNull()
-        return PhoneDetector.isPhoneAuthority(auth) || PhoneDetector.isPhoneMount(m.label)
-    }
-
-    /**
-     * Updates tabs and sidebar tree state when a phone dynamically mounts or disconnects:
-     *  - On auto-mount: tabs waiting at `phone://` automatically enter the newly mounted phone path.
-     *  - On disconnect: tabs inside the disconnected phone mount fall back cleanly to `phone://`.
-     */
-    private fun applyPhoneTransition(
-        previousPhone: com.droid.wayfinder.data.PairedPhone?,
-        newPhone: com.droid.wayfinder.data.PairedPhone?,
-    ) {
-        val prevMountedPath = previousPhone?.takeIf { it.isMounted && it.path != FsPath.PHONE_ROOT }?.path
-        val newMountedPath = newPhone?.takeIf { it.isMounted && it.path != FsPath.PHONE_ROOT }?.path
-        if (prevMountedPath == newMountedPath) return
-
-        val tabsToReload = ArrayList<Long>()
-        if (newMountedPath != null) {
-            _state.update { s ->
-                val updatedTabs = s.tabs.map { t ->
-                    if (t.path == FsPath.PHONE_ROOT) {
-                        tabsToReload += t.id
-                        t.navigatedTo(newMountedPath)
-                    } else {
-                        t
-                    }
-                }
-                val updatedSecondary = s.secondary?.let { t ->
-                    if (t.path == FsPath.PHONE_ROOT) {
-                        tabsToReload += t.id
-                        t.navigatedTo(newMountedPath)
-                    } else {
-                        t
-                    }
-                }
-                s.copy(tabs = updatedTabs, secondary = updatedSecondary)
-            }
-        }
-        if (prevMountedPath != null && newMountedPath != prevMountedPath) {
-            val fallbackPath = newMountedPath ?: FsPath.PHONE_ROOT
-            _state.update { s ->
-                val updatedTabs = s.tabs.map { t ->
-                    if (FsPath.isWithin(prevMountedPath, t.path)) {
-                        tabsToReload += t.id
-                        t.navigatedTo(fallbackPath).copy(
-                            back = t.back.filterNot { FsPath.isWithin(prevMountedPath, it) },
-                        )
-                    } else {
-                        t
-                    }
-                }
-                val updatedSecondary = s.secondary?.let { t ->
-                    if (FsPath.isWithin(prevMountedPath, t.path)) {
-                        tabsToReload += t.id
-                        t.navigatedTo(fallbackPath).copy(
-                            back = t.back.filterNot { FsPath.isWithin(prevMountedPath, it) },
-                        )
-                    } else {
-                        t
-                    }
-                }
-                val prunedTree = s.tree.copy(
-                    expanded = s.tree.expanded.filterNotTo(HashSet()) { FsPath.isWithin(prevMountedPath, it) },
-                    children = s.tree.children.filterKeys { !FsPath.isWithin(prevMountedPath, it) },
-                    loading = s.tree.loading.filterNotTo(HashSet()) { FsPath.isWithin(prevMountedPath, it) },
-                )
-                s.copy(tabs = updatedTabs, secondary = updatedSecondary, tree = prunedTree)
-            }
-        }
-        if (tabsToReload.isNotEmpty()) {
-            persist()
-            tabsToReload.distinct().forEach { load(it) }
-        }
-    }
-
-    fun requestBluetoothPermission() {
-        emit(UiEvent.RequestBluetoothPermission)
-    }
-
-    fun onBluetoothPermissionResult(granted: Boolean) {
-        _state.update { it.copy(bluetoothPermissionGranted = granted || PhoneDetector.hasBluetoothConnectPermission(app)) }
-        if (granted) {
-            PhoneDetector.warmConnectedClassicProfiles(app) { refreshPhoneStatus() }
-        }
-        refreshPhoneStatus(stagedRetry = granted)
-    }
-
-    fun refreshPhoneStatus(stagedRetry: Boolean = false, disconnectRetry: Boolean = false) {
-        if (stagedRetry || disconnectRetry) {
-            phoneRetryJob?.cancel()
-        }
-        val delays = when {
-            stagedRetry -> phoneConnectRetryDelaysMs
-            disconnectRetry -> phoneDisconnectRetryDelaysMs
-            else -> longArrayOf(0L)
-        }
-        val job = viewModelScope.launch {
-            for (delayMs in delays) {
-                if (delayMs > 0L) withContext(Dispatchers.Default) { kotlinx.coroutines.delay(delayMs) }
-                val snapshot = withContext(Dispatchers.IO) {
-                    safMounts = settings.safMounts
-                    syncPersistedSafMounts()
-                    val saved = servers.saved()
-                    val serverMounts = saved.filter { it.mounted }.map { sv ->
-                        Mount(
-                            sv.rootPath,
-                            sv.label,
-                            "${sv.protocol.label}${if (sv.user.isNotEmpty() && !sv.guest) " · ${sv.user}" else ""}",
-                            sv.key,
-                            saf = false,
-                        )
-                    }
-                    val phone = detectPhone(serverMounts, safMounts)
-                    val btGranted = PhoneDetector.hasBluetoothConnectPermission(app)
-                    val qaAvailable = PhoneDetector.isQuickAccessProviderAvailable(app)
-                    val currentMounts = computeMounts(saved, phone?.takeIf { it.isMounted }?.path)
-                    Triple(saved, phone, currentMounts) to (btGranted to qaAvailable)
-                }
-                val (triple, flags) = snapshot
-                val (btGranted, qaAvailable) = flags
-                val (saved, phone, currentMounts) = triple
-                val prevPhone = _state.value.pairedPhone
-                _state.update {
-                    it.copy(
-                        savedServers = saved,
-                        mounts = currentMounts,
-                        network = networkEntries(saved, currentMounts),
-                        pairedPhone = phone,
-                        phoneConnected = phone != null,
-                        bluetoothPermissionGranted = btGranted,
-                        quickAccessAvailable = qaAvailable,
-                    )
-                }
-                registerPhoneTreeObservers()
-                applyPhoneTransition(prevPhone, phone)
-                if (stagedRetry && phone?.isMounted == true) break
-                if (disconnectRetry && phone?.isMounted != true) break
-            }
-        }
-        if (stagedRetry || disconnectRetry) {
-            phoneRetryJob = job
-        }
     }
 
     // ---------------------------------------------------------------- setup helpers
 
-    private fun loadRoots(): List<RootVolume> {
-        val sm = app.getSystemService(StorageManager::class.java)
-        val disallowPhysicalMedia = GooglebookEcosystem.isPhysicalMediaMountDisallowed(app)
-        val primaryFree = runCatching {
-            val stat = android.os.StatFs(primary)
-            val gb = stat.availableBytes / (1024L * 1024 * 1024)
-            "$gb GB free"
-        }.getOrNull()
-        val vols = sm.storageVolumes
-            .filter { it.state == Environment.MEDIA_MOUNTED && it.directory != null && (!disallowPhysicalMedia || it.isPrimary) }
-            .map { RootVolume(it.directory!!.path, if (it.isPrimary) "Internal storage" else it.getDescription(app), !it.isPrimary, if (it.isPrimary) primaryFree else null) }
-            .toMutableList()
-
-        // Also discover any additional mounted storage directories under /storage (SD cards, USB drives, MTP mounts)
-        if (!disallowPhysicalMedia) {
-            runCatching {
-                File("/storage").listFiles()?.forEach { f ->
-                    if (f.isDirectory && f.name != "emulated" && f.name != "self") {
-                        val p = f.absolutePath
-                        if (vols.none { it.path == p }) {
-                            vols += RootVolume(p, f.name, true)
-                        }
-                    }
-                }
-            }
+    /** Sidebar roots: Home, the whole file system, removable drives, and GVfs mounts (SMB, MTP phones, …). */
+    private fun loadRoots(): List<RootVolume> = buildList {
+        add(RootVolume(primary, "Home", removable = false, subtitle = freeSpaceLabel(primary)))
+        add(RootVolume("/", "File System", removable = false, subtitle = freeSpaceLabel("/")))
+        val user = System.getProperty("user.name")
+        File("/run/media/$user").listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }?.forEach {
+            add(RootVolume(it.path, it.name, removable = true, subtitle = freeSpaceLabel(it.path)))
         }
-        GooglebookEcosystem.discoverLinuxRoot(app, primary, safMounts = safMounts)?.let { linuxRoot ->
-            if (vols.none { it.path == linuxRoot.path }) {
-                vols += linuxRoot
-            }
-        }
-        return vols.ifEmpty { listOf(RootVolume(primary, "Internal storage", false, primaryFree)) }
-            .sortedByDescending { !it.removable }
+        System.getenv("XDG_RUNTIME_DIR")?.let { File(it, "gvfs") }?.listFiles()?.filter { it.isDirectory }
+            ?.sortedBy { it.name }?.forEach { add(RootVolume(it.path, GvfsNames.label(it.name), removable = true)) }
     }
 
-    private fun defaultPins(roots: List<RootVolume>): List<String> {
-        val base = roots.first().path
-        return listOf("Download", "Documents", "Pictures", "Music", "Movies")
-            .map { File(base, it) }.filter { it.isDirectory }.map { it.path }
-    }
+    private fun freeSpaceLabel(path: String): String? =
+        FileInfo.space(path)?.let { "${it.free / (1024L * 1024 * 1024)} GB free" }
+
+    private fun defaultPins(): List<String> =
+        listOf("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos")
+            .map { File(primary, it) }.filter { it.isDirectory }.map { it.path }
 
     private fun newTabState(path: String) = TabState(
         id = nextTabId++, path = FsPath.normalize(path),
@@ -832,131 +349,28 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         recentsNowMs = System.currentTimeMillis(),
     )
 
-    private fun tabStateFromTransfer(transferred: com.droid.wayfinder.data.TransferredTab): TabState {
-        val safeSortKey = if (!settings.isColumnVisible(transferred.sortKey) && transferred.viewMode == ViewMode.Details) {
-            SortKey.Name
-        } else {
-            transferred.sortKey
-        }
-        return TabState(
-            id = nextTabId++,
-            path = FsPath.normalize(transferred.path),
-            back = transferred.back,
-            forward = transferred.forward,
-            entries = transferred.entries,
-            loading = false,
-            error = null,
-            selection = transferred.selection,
-            anchor = transferred.anchor,
-            focused = transferred.focused,
-            viewMode = transferred.viewMode,
-            sortKey = safeSortKey,
-            sortAsc = if (safeSortKey != transferred.sortKey) true else transferred.sortAsc,
-            query = transferred.query,
-            searchResults = transferred.searchResults,
-            searching = false,
-            searchFilter = transferred.searchFilter,
-            recentsFilter = transferred.recentsFilter,
-            recentsNowMs = transferred.recentsNowMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
-        )
-    }
-
-    /** Saved (mounted) servers and SAF mounts for the sidebar's "Network & cloud" section. */
-    private fun computeMounts(
-        saved: List<SavedServer>,
-        mountedPhonePath: String? = _state.value.pairedPhone?.takeIf { it.isMounted }?.path,
-        linuxPath: String? = _state.value.linuxRootPath,
-    ): List<Mount> =
+    /** Saved (mounted) servers for the sidebar's "Network & cloud" section. */
+    private fun computeMounts(saved: List<SavedServer>): List<Mount> =
         saved.filter { it.mounted }.map { sv ->
-            Mount(sv.rootPath, sv.label, "${sv.protocol.label}${if (sv.user.isNotEmpty() && !sv.guest) " · ${sv.user}" else ""}", sv.key, saf = false)
-        } + safMounts
-            .filter { m -> (!isPhoneSafMount(m) || m.path == mountedPhonePath) && m.path != linuxPath }
-            .map { m -> Mount(m.path, m.label, "Cloud / storage provider", m.id, saf = true) }
-
-    /**
-     * Synchronizes any persisted SAF tree URI permissions held by the app into [safMounts]
-     * so tree grants received on startup or across sessions are automatically mounted.
-     */
-    private fun syncPersistedSafMounts() {
-        val persisted = runCatching {
-            app.contentResolver.persistedUriPermissions.filter { perm ->
-                perm.isReadPermission && android.provider.DocumentsContract.isTreeUri(perm.uri)
-            }
-        }.getOrDefault(emptyList())
-        if (persisted.isEmpty()) return
-        var updated = safMounts
-        var changed = false
-        for (perm in persisted) {
-            val rawUri = perm.uri
-            val auth = rawUri.authority.orEmpty()
-            val uri = if (auth.contains('@')) rawUri.buildUpon().authority(auth.substringAfter('@')).build() else rawUri
-            val uriStr = uri.toString()
-            if (updated.any { it.uri == uriStr }) continue
-            val treeId = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrDefault("")
-            val provider = SafLabels.providerLabel(uri.authority.orEmpty(), treeId)
-            val name = GoogleDriveManager.queryTreeDisplayName(app, uri)
-            val label = when {
-                !name.isNullOrBlank() && name.contains("@") && uri.authority == GoogleDriveManager.DOCS_AUTHORITY ->
-                    "Drive ($name)"
-                PhoneDetector.isPhoneAuthority(uri.authority) ->
-                    name?.takeIf { it.isNotBlank() } ?: provider
-                name.isNullOrBlank() || name == provider -> provider
-                else -> "$provider · $name"
-            }
-            val mount = SafMount(java.util.UUID.randomUUID().toString().replace("-", "").take(8), label, uriStr)
-            updated = updated + mount
-            changed = true
+            Mount(sv.rootPath, sv.label, "${sv.protocol.label}${if (sv.user.isNotEmpty() && !sv.guest) " · ${sv.user}" else ""}", sv.key)
         }
-        if (changed) {
-            safMounts = updated
-            settings.safMounts = updated
-        }
-    }
 
     private fun refreshMounts() {
-        safMounts = settings.safMounts // other windows may have (un)mounted locations
-        syncPersistedSafMounts()
         val saved = servers.saved()
-        val serverMounts = saved.filter { it.mounted }.map { sv ->
-            Mount(sv.rootPath, sv.label, "${sv.protocol.label}${if (sv.user.isNotEmpty() && !sv.guest) " · ${sv.user}" else ""}", sv.key, saf = false)
-        }
-        val driveAccs = GoogleDriveManager.discoverAccounts(app, safMounts)
-        val phoneVisible = _state.value.sidebarVisibility.phone
-        val phone = if (phoneVisible) detectPhone(serverMounts, safMounts) else null
-        val btGranted = if (phoneVisible) PhoneDetector.hasBluetoothConnectPermission(app) else _state.value.bluetoothPermissionGranted
-        val qaAvailable = if (phoneVisible) PhoneDetector.isQuickAccessProviderAvailable(app) else false
-        val linuxPath = GooglebookEcosystem.discoverLinuxRoot(app, primary, safMounts = safMounts)?.path
-        val linuxProvider = GooglebookEcosystem.findInstalledLinuxProviderAuthority(app)
-        val currentMounts = computeMounts(saved, phone?.takeIf { it.isMounted }?.path, linuxPath)
-        val workProfiles = GooglebookEcosystem.discoverWorkProfiles(app)
-        val prevPhone = _state.value.pairedPhone
-        val prevLinux = _state.value.linuxRootPath
-        val updatedRoots = if (linuxPath != prevLinux) loadRoots() else null
+        val currentMounts = computeMounts(saved)
         val persistedPins = settings.pins
+        val updatedRoots = loadRoots() // drives and mounts can appear at any time
         _state.update { it.copy(
-            roots = updatedRoots ?: it.roots,
+            roots = updatedRoots,
             pins = persistedPins ?: it.pins,
             savedServers = saved,
             mounts = currentMounts,
             network = networkEntries(saved, currentMounts),
-            driveAccounts = driveAccs,
             oneDriveAccounts = oneDriveStore.accounts(),
             oneDriveDefaultClientId = oneDriveStore.defaultClientId,
             dropboxAccounts = dropboxStore.accounts(),
             dropboxDefaultAppKey = dropboxStore.defaultAppKey,
-            pairedPhone = phone,
-            phoneConnected = phone != null,
-            bluetoothPermissionGranted = btGranted,
-            quickAccessAvailable = qaAvailable,
-            linuxRootPath = linuxPath,
-            linuxProviderAuthority = linuxProvider,
-            workProfiles = workProfiles,
         ) }
-        if (phoneVisible) {
-            registerPhoneTreeObservers()
-            applyPhoneTransition(prevPhone, phone)
-        }
-        syncAppShortcuts()
     }
 
     /** The Network root listing: mounts first, then servers seen this session or found on the LAN. */
@@ -996,30 +410,8 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     private fun toast(msg: String, undo: Boolean = false, key: String? = null, durationMs: Long? = null) =
         emit(UiEvent.Toast(msg, undo, key, durationMs))
     internal fun str(@androidx.annotation.StringRes id: Int, vararg args: Any): String =
-        if (args.isEmpty()) app.getString(id) else app.getString(id, *args)
-    internal fun icuStr(@androidx.annotation.StringRes id: Int, vararg args: Any): String = app.icuString(id, *args)
-
-    internal fun promoteToPrimaryWindow() {
-        if (picker != null) return
-        secondaryWindow = false
-        handle[EXTRA_NEW_WINDOW] = false
-        handle.remove<Any>(EXTRA_PATH)
-        handle.remove<Any>(STATE_SECONDARY_TABS)
-        if (_state.value.secondaryWindow) {
-            _state.update { it.copy(secondaryWindow = false) }
-        }
-        persist()
-    }
-
-    internal fun demoteToSecondaryWindow() {
-        if (picker != null) return
-        secondaryWindow = true
-        handle[EXTRA_NEW_WINDOW] = true
-        handle[STATE_SECONDARY_TABS] = ArrayList(_state.value.tabs.map { it.path })
-        if (!_state.value.secondaryWindow) {
-            _state.update { it.copy(secondaryWindow = true) }
-        }
-    }
+        getString(id, *args)
+    internal fun icuStr(@androidx.annotation.StringRes id: Int, vararg args: Any): String = icuString(id, *args)
 
     private fun cancelSearchIfForTabs(ids: Collection<Long>) {
         if (searchTabId in ids) {
@@ -1030,12 +422,8 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     }
 
     private fun persist() {
-        if (picker != null) return
+        if (secondaryWindow) return
         val s = _state.value
-        if (secondaryWindow) {
-            handle[STATE_SECONDARY_TABS] = ArrayList(s.tabs.map { it.path })
-            return
-        }
         settings.tabs = s.tabs.map { it.path }
         settings.activeTab = s.tabs.indexOfFirst { it.id == s.activeId }.coerceAtLeast(0)
     }
@@ -1059,18 +447,11 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         updateTab(id) { it.copy(loading = true, error = null) }
         loadJobs[id] = viewModelScope.launch {
             try {
-                val list = withContext(Dispatchers.IO) {
-                    if (FsPath.isLocal(path) && isUnsafeLocalLoadTarget(path, allKnownRootPaths())) {
-                        throw java.io.IOException("Access denied")
-                    }
-                    listAny(path)
-                }
+                val list = withContext(Dispatchers.IO) { listAny(path) }
                 if (recordRecent && _state.value.tabById(id)?.path == path) {
                     noteRecent(path)
                 }
-                if (!FsPath.isVirtual(path) && !FsPath.isZip(path) && !trash.isInTrash(path) &&
-                    (!FsPath.isLocal(path) || !isLexicalPrivateLocalPath(path))
-                ) {
+                if (!FsPath.isVirtual(path) && !FsPath.isZip(path) && !trash.isInTrash(path)) {
                     _state.update { s ->
                         val knownRoots = allKnownRootPaths(s)
                         if (s.tabById(id)?.path != path || !isWithinKnownRoots(path, knownRoots)) {
@@ -1146,37 +527,11 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         )
     }
 
-    private suspend fun queryMediaStoreCancellable(
-        roots: List<String>,
-        since: Long,
-        skip: (File) -> Boolean,
-    ): List<FileEntry> {
-        val ctx = currentCoroutineContext()
-        val signal = android.os.CancellationSignal()
-        val handle = ctx[Job]?.invokeOnCompletion { err ->
-            if (err != null) signal.cancel()
-        }
-        if (!ctx.isActive) signal.cancel()
-        return try {
-            RecentFiles.queryMediaStore(
-                context = app,
-                roots = roots,
-                since = since,
-                limit = 200,
-                skip = skip,
-                isActive = { ctx.isActive },
-                cancellationSignal = signal,
-            )
-        } finally {
-            handle?.dispose()
-        }
-    }
-
     /**
      * Loads `recents://` with a 3-tier fast path:
      *  1. Warm [recentsCache] (within [RECENTS_CACHE_TTL_MS]) renders cached entries immediately on the main thread.
-     *  2. Cold/expired cache queries [android.provider.MediaStore] first (~10 ms) and prunes deleted items right away.
-     *  3. Runs a pruned single-syscall NIO scan on IO to merge any unindexed POSIX / Linux VM files.
+     *  2. Cold/expired cache prunes deleted items from the shown list right away.
+     *  3. Runs a pruned single-syscall NIO scan of the user's standard folders on IO.
      */
     private fun loadRecents(id: Long, keepSelection: Boolean = false, select: String? = null) {
         val initialNow = System.currentTimeMillis()
@@ -1195,25 +550,15 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             try {
                 val now = System.currentTimeMillis()
                 val since = now - RECENT_DAYS * 24L * 3600 * 1000
-                val rootPaths = roots().map { it.path }.filter { FsPath.isLocalFile(it) }
-                val trashDir = File(primary, ".Wayfinder-Trash").path
-                val skipFn: (File) -> Boolean = { FsPath.isWithin(trashDir, it.path) }
+                val rootPaths = defaultPins()
+                val skipFn: (File) -> Boolean = { trash.isInTrash(it.path) }
 
                 val prevEntries = _state.value.tabById(id)?.entries.orEmpty()
-                val (mediaEntries, tier2Entries) = if (cached == null) {
-                    withContext(Dispatchers.IO) {
-                        val media = queryMediaStoreCancellable(rootPaths, since, skipFn)
-                        val surviving = if (prevEntries.isEmpty()) {
-                            emptyList()
-                        } else {
-                            prevEntries.filter { RecentFiles.isValidRegularFileNoFollow(it.path) && !skipFn(File(it.path)) }
-                        }
-                        media to RecentFiles.merge(surviving, media, limitPerCategory = 200)
+                if (cached == null && prevEntries.isNotEmpty()) {
+                    val surviving = withContext(Dispatchers.IO) {
+                        prevEntries.filter { RecentFiles.isValidRegularFileNoFollow(it.path) && !skipFn(File(it.path)) }
                     }
-                } else {
-                    emptyList<FileEntry>() to emptyList()
-                }
-                if (cached == null && (tier2Entries.isNotEmpty() || prevEntries.isNotEmpty())) {
+                    val tier2Entries = RecentFiles.merge(surviving, emptyList(), limitPerCategory = 200)
                     val midNow = System.currentTimeMillis()
                     updateTab(id) { cur ->
                         applyLoadedEntries(cur, FsPath.RECENTS_ROOT, tier2Entries, stillLoading = true, keepSelection = true, select = select, nowMs = midNow)
@@ -1222,22 +567,16 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
                 val merged = withContext(Dispatchers.IO) {
                     val ctx = kotlin.coroutines.coroutineContext
-                    val privateDirs = RecentFiles.privateAppDirs(app)
-                    val baseMedia = if (cached != null) {
-                        queryMediaStoreCancellable(rootPaths, since, skipFn)
-                    } else {
-                        mediaEntries
-                    }
                     val scanned = RecentFiles.scan(
                         roots = rootPaths,
                         since = since,
                         limit = 200,
                         perCategory = true,
-                        privateDirs = privateDirs,
+                        privateDirs = emptyList(),
                         skip = skipFn,
                         isActive = { ctx.isActive },
                     )
-                    RecentFiles.merge(baseMedia, scanned, limitPerCategory = 200)
+                    RecentFiles.merge(emptyList(), scanned, limitPerCategory = 200)
                 }
                 val endNow = System.currentTimeMillis()
                 if (recentsGeneration.get() == gen) {
@@ -1262,11 +601,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         }
     }
 
-    /** Lists real folders, archives and the virtual collections (Recents, Starred, Phone, color tags). */
+    /** Lists real folders, archives and the virtual collections (Recents, Starred, color tags). */
     private suspend fun listAny(path: String, fresh: Boolean = false): List<FileEntry> = when {
         path == FsPath.RECENTS_ROOT -> recents(fresh)
         path == FsPath.STARRED_ROOT -> statAll(_state.value.marks.starred)
-        FsPath.isPhone(path) -> phoneFs.list(path)
         FsPath.tagOf(path) != null -> statAll(_state.value.marks.pathsWith(FsPath.tagOf(path)!!))
         else -> repo.list(path)
     }
@@ -1274,90 +612,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     private fun statAll(paths: Collection<String>): List<FileEntry> =
         paths.mapNotNull { p -> try { repo.fs(p).stat(p) } catch (_: Exception) { null } }
 
-    private fun quickShareDir(): File =
-        (runCatching { File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Quick Share") }.getOrNull()
-            ?: File(Environment.getExternalStorageDirectory(), "Download/Quick Share")).apply { mkdirs() }
-
-    /** Files from phone integration (Quick Share / Nearby Share transfers, connected phone MTP storage). */
-    private suspend fun phoneFiles(): List<FileEntry> {
-        val results = mutableListOf<FileEntry>()
-        val seen = HashSet<String>()
-        val downloadsDir = runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }.getOrNull()
-        val candidates = listOfNotNull(
-            downloadsDir?.let { File(it, "Quick Share") },
-            downloadsDir?.let { File(it, "Nearby Share") },
-        )
-        for (dir in candidates) {
-            if (dir.isDirectory) {
-                dir.listFiles()?.filter { !it.name.startsWith(".") }?.forEach { f ->
-                    if (seen.add(f.absolutePath)) {
-                        results += FileEntry(
-                            path = f.absolutePath,
-                            name = f.name,
-                            isDir = f.isDirectory,
-                            size = f.length(),
-                            modified = f.lastModified(),
-                            subtitle = "Quick Share",
-                        )
-                    }
-                }
-            }
-        }
-        for (m in _state.value.mounts) {
-            val lbl = m.label.lowercase()
-            if (lbl.contains("phone") || lbl.contains("mtp") || lbl.contains("pixel") || lbl.contains("galaxy")) {
-                try {
-                    repo.list(m.path).forEach { e ->
-                        if (seen.add(e.path)) results += e.copy(subtitle = m.label)
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-        // Also check any secondary volume mounted under /storage (e.g. Pixel 9 MTP / external storage)
-        runCatching {
-            File("/storage").listFiles()?.forEach { sub ->
-                if (sub.isDirectory && sub.name != "emulated" && sub.name != "self") {
-                    sub.listFiles()?.filter { !it.name.startsWith(".") }?.forEach { f ->
-                        if (seen.add(f.absolutePath)) {
-                            results += FileEntry(
-                                path = f.absolutePath,
-                                name = f.name,
-                                isDir = f.isDirectory,
-                                size = if (f.isDirectory) 0L else f.length(),
-                                modified = f.lastModified(),
-                                subtitle = "Pixel 9",
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        return results.sortedByDescending { it.modified }
-    }
-
-    fun openQuickShareFolder() {
-        navigate(quickShareDir().absolutePath)
-    }
-
-    fun openPhoneHubSettings() {
-        val context = app
-        val intents = listOf(
-            Intent("android.settings.CROSS_DEVICE_SETTINGS"),
-            Intent("com.google.android.gms.nearby.sharing.ACTION_NEARBY_SHARING_SETTINGS"),
-            Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS),
-            Intent(android.provider.Settings.ACTION_SETTINGS),
-        )
-        for (intent in intents) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                context.startActivity(intent)
-                return
-            } catch (_: Exception) {}
-        }
-        toast("Unable to open settings")
-    }
-
-    /** Recently modified files across all storage roots (hybrid MediaStore + pruned scan, cached for a short while). */
+    /** Recently modified files in the standard home folders (pruned scan, cached for a short while). */
     private suspend fun recents(fresh: Boolean): List<FileEntry> {
         val now = System.currentTimeMillis()
         if (!fresh) {
@@ -1367,22 +622,17 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         }
         val gen = recentsGeneration.get()
         val ctx = kotlin.coroutines.coroutineContext
-        val trashDir = File(primary, ".Wayfinder-Trash").path
         val since = now - RECENT_DAYS * 24L * 3600 * 1000
-        val rootPaths = roots().map { it.path }.filter { FsPath.isLocalFile(it) }
-        val privateDirs = RecentFiles.privateAppDirs(app)
-        val skipFn: (File) -> Boolean = { FsPath.isWithin(trashDir, it.path) }
-        val media = queryMediaStoreCancellable(rootPaths, since, skipFn)
         val scanned = RecentFiles.scan(
-            roots = rootPaths,
+            roots = defaultPins(),
             since = since,
             limit = 200,
             perCategory = true,
-            privateDirs = privateDirs,
-            skip = skipFn,
+            privateDirs = emptyList(),
+            skip = { trash.isInTrash(it.path) },
             isActive = { ctx.isActive },
         )
-        val list = RecentFiles.merge(media, scanned, limitPerCategory = 200)
+        val list = RecentFiles.merge(emptyList(), scanned, limitPerCategory = 200)
         if (recentsGeneration.get() == gen) {
             recentsCache = System.currentTimeMillis() to list
         }
@@ -1414,7 +664,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             discovery.scan(force = true)
         }
         if (t.path == FsPath.RECENTS_ROOT) invalidateRecentsCache()
-        if (_state.value.sidebarVisibility.phone) refreshPhoneStatus()
         refreshDirectoryIndex()
         load(t.id, keepSelection = true)
         _state.update { s -> s.copy(tree = s.tree.copy(children = s.tree.children.filterKeys { k -> k in s.tree.expanded })) }
@@ -1424,12 +673,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     fun refreshAll() {
         invalidateRecentsCache()
         refreshMounts()
-        if (_state.value.sidebarVisibility.phone) {
-            PhoneDetector.warmConnectedClassicProfiles(app) {
-                if (_state.value.sidebarVisibility.phone) refreshPhoneStatus()
-            }
-            refreshPhoneStatus()
-        }
         refreshDirectoryIndex(force = false)
         val s = _state.value
         s.tabs.filter { it.id != s.activeId && (!s.dualPane || it.id != s.secondary?.id) }.forEach {
@@ -1542,14 +785,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                         secondary = null,
                         rightActive = false,
                         closedTabs = if (closing != null) (it.closedTabs + closing.path).takeLast(20) else it.closedTabs,
-                        detachedTabId = null,
                     )
                 }
                 activateStale(sec.id); persist(); revealInTree(sec.path)
                 return
-            }
-            if (!secondaryWindow && picker == null && registeredWindowId != 0) {
-                com.droid.wayfinder.data.TabTransferRegistry.notifyPrimaryWindowClosing(registeredWindowId)
             }
             emit(UiEvent.Finish)
             return
@@ -1567,7 +806,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 tabs = remaining,
                 activeId = if (it.activeId == id) remaining[idx.coerceAtMost(remaining.lastIndex)].id else it.activeId,
                 closedTabs = (it.closedTabs + closing.path).takeLast(20),
-                detachedTabId = if (it.detachedTabId == id) null else it.detachedTabId,
                 addressEditing = if (wasActive) false else it.addressEditing,
                 addressTabCompletable = if (wasActive) false else it.addressTabCompletable,
             )
@@ -1591,7 +829,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 activeId = id,
                 rightActive = false,
                 closedTabs = (it.closedTabs + others.map { t -> t.path }).takeLast(20),
-                detachedTabId = if (it.detachedTabId != id) null else it.detachedTabId,
                 addressEditing = if (switched) false else it.addressEditing,
                 addressTabCompletable = if (switched) false else it.addressTabCompletable,
             )
@@ -1616,7 +853,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 activeId = nextActive,
                 rightActive = if (nextActive != s.activeId) false else it.rightActive,
                 closedTabs = (it.closedTabs + closing.map { t -> t.path }).takeLast(20),
-                detachedTabId = it.detachedTabId?.takeIf { d -> remaining.any { r -> r.id == d } },
                 addressEditing = if (nextActive != s.activeId) false else it.addressEditing,
                 addressTabCompletable = if (nextActive != s.activeId) false else it.addressTabCompletable,
             )
@@ -1683,243 +919,13 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     fun moveTabToInsertionSlot(id: Long, slotInRemaining: Int) {
         _state.update { s ->
             val curIdx = s.tabs.indexOfFirst { it.id == id }
-            if (curIdx < 0) return@update s.copy(detachedTabId = null)
+            if (curIdx < 0) return@update s
             val list = s.tabs.toMutableList()
             val item = list.removeAt(curIdx)
             list.add(slotInRemaining.coerceIn(0, list.size), item)
-            s.copy(tabs = list, activeId = id, rightActive = false, detachedTabId = null)
+            s.copy(tabs = list, activeId = id, rightActive = false)
         }
         persist(); revealInTree(tab.path)
-    }
-
-    fun setDetachedTab(id: Long?) {
-        _state.update { s ->
-            if (id != null && s.tabs.none { it.id == id }) s else s.copy(detachedTabId = id)
-        }
-    }
-
-    fun snapshotTabForTransfer(
-        id: Long,
-        willDrainWindow: Boolean = _state.value.tabs.size <= 1 && !(_state.value.dualPane && _state.value.secondary != null),
-    ): com.droid.wayfinder.data.TransferredTab? {
-        val s = _state.value
-        val t = s.tabById(id) ?: return null
-        val effectiveDrain = willDrainWindow && !(s.dualPane && s.secondary != null) && s.secondary?.id != id
-        return com.droid.wayfinder.data.TransferredTab(
-            path = t.path,
-            back = t.back,
-            forward = t.forward,
-            entries = t.entries,
-            selection = t.selection,
-            anchor = t.anchor,
-            focused = t.focused,
-            viewMode = t.viewMode,
-            sortKey = t.sortKey,
-            sortAsc = t.sortAsc,
-            query = t.query,
-            searchResults = t.searchResults,
-            wasSearching = t.searching,
-            searchFilter = t.searchFilter,
-            recentsFilter = t.recentsFilter,
-            recentsNowMs = t.recentsNowMs,
-            promoteTargetToPrimary = effectiveDrain && !secondaryWindow && picker == null,
-        )
-    }
-
-    /** Commits removal of a tab that was merged into another window or torn into a newly spawned window. */
-    fun commitDetachedTab(id: Long) {
-        val s = _state.value
-        if (s.dualPane && s.secondary?.id == id) {
-            loadJobs.remove(id)?.cancel()
-            cancelSearchIfForTabs(listOf(id))
-            _state.update {
-                it.copy(
-                    dualPane = false,
-                    secondary = null,
-                    rightActive = false,
-                    detachedTabId = if (it.detachedTabId == id) null else it.detachedTabId,
-                )
-            }
-            revealInTree(_state.value.active.path)
-            return
-        }
-        val idx = s.tabs.indexOfFirst { it.id == id }
-        if (idx < 0) {
-            if (s.detachedTabId == id) _state.update { it.copy(detachedTabId = null) }
-            return
-        }
-        loadJobs.remove(id)?.cancel()
-        cancelSearchIfForTabs(listOf(id))
-        val remaining = s.tabs.filter { it.id != id }
-        if (remaining.isEmpty()) {
-            val sec = s.secondary?.takeIf { s.dualPane }
-            if (sec != null) {
-                _state.update {
-                    it.copy(
-                        tabs = listOf(sec),
-                        activeId = sec.id,
-                        dualPane = false,
-                        secondary = null,
-                        rightActive = false,
-                        detachedTabId = null,
-                    )
-                }
-                activateStale(sec.id); persist(); revealInTree(sec.path)
-            } else if (_state.value.ops.isNotEmpty()) {
-                val fallback = newTabState(roots().firstOrNull()?.path ?: primary)
-                _state.update { it.copy(tabs = listOf(fallback), activeId = fallback.id, rightActive = false, detachedTabId = null) }
-                load(fallback.id); persist(); revealInTree(fallback.path)
-            } else {
-                // Do not overwrite saved primary-window tabs with an empty list; the target window inherits persistence.
-                if (!secondaryWindow && picker == null && registeredWindowId != 0) {
-                    com.droid.wayfinder.data.TabTransferRegistry.notifyPrimaryWindowClosing(registeredWindowId)
-                }
-                _state.update { it.copy(detachedTabId = null) }
-                emit(UiEvent.Finish)
-            }
-            return
-        }
-        val nextActive = if (s.activeId == id) remaining[idx.coerceAtMost(remaining.lastIndex)].id else s.activeId
-        _state.update {
-            it.copy(
-                tabs = remaining,
-                activeId = nextActive,
-                rightActive = if (s.activeId == id) false else it.rightActive,
-                detachedTabId = if (it.detachedTabId == id) null else it.detachedTabId,
-            )
-        }
-        activateStale(nextActive); persist(); revealInTree(_state.value.active.path)
-    }
-
-    /** Adopts a [com.droid.wayfinder.data.TransferredTab] merged from another Wayfinder window. */
-    fun adoptTransferredTab(
-        transferred: com.droid.wayfinder.data.TransferredTab,
-        insertIndex: Int? = null,
-    ): Boolean {
-        if (picker != null) return false
-        if (transferred.promoteTargetToPrimary) {
-            if (registeredWindowId != 0) {
-                com.droid.wayfinder.data.TabTransferRegistry.promoteWindowToPrimary(registeredWindowId)
-            }
-            promoteToPrimaryWindow()
-        }
-        val adopted = tabStateFromTransfer(transferred)
-        revealHiddenFor(adopted.path, adopted.selection.firstOrNull())
-        cancelAddressAutocomplete()
-        _state.update { s ->
-            val list = s.tabs.toMutableList()
-            val targetIdx = (insertIndex ?: list.size).coerceIn(0, list.size)
-            list.add(targetIdx, adopted)
-            s.copy(
-                tabs = list,
-                activeId = adopted.id,
-                rightActive = false,
-                secondaryWindow = secondaryWindow,
-                addressEditing = false,
-                addressTabCompletable = false,
-            )
-        }
-        load(adopted.id, keepSelection = true)
-        if (transferred.wasSearching && adopted.query.isNotBlank()) {
-            setQuery(adopted.query)
-        }
-        persist()
-        revealInTree(adopted.path)
-        return true
-    }
-
-    /**
-     * Detaches tab [id] into its own window (optionally on [targetDisplayId] or at `[dropX, dropY]`).
-     * Single-tab windows without a dual-pane secondary only allow moving to a different connected display.
-     */
-    fun moveTabToNewWindow(
-        id: Long = _state.value.active.id,
-        targetDisplayId: Int? = null,
-        dropX: Int? = null,
-        dropY: Int? = null,
-    ): Boolean {
-        if (picker != null) return false
-        val s = _state.value
-        val isSecondaryPane = s.dualPane && s.secondary?.id == id
-        val inStrip = s.tabs.any { it.id == id }
-        if (!inStrip && !isSecondaryPane) return false
-
-        val hasDualPanePartner = s.dualPane && s.secondary != null
-        val willDrainWindow = !isSecondaryPane && s.tabs.size <= 1 && !hasDualPanePartner
-        if (willDrainWindow && s.ops.isNotEmpty()) {
-            toast(str(com.droid.wayfinder.R.string.toast_wait_file_ops_before_moving_tab))
-            return false
-        }
-        if (willDrainWindow && targetDisplayId == null) return false
-        val snap = snapshotTabForTransfer(id, willDrainWindow = willDrainWindow) ?: return false
-        if (inStrip) setDetachedTab(id)
-        val session = com.droid.wayfinder.data.TabTransferRegistry.createDirectNewWindowSession(
-            snapshot = snap,
-            sourceWindowId = registeredWindowId,
-            sourceOwnerId = vmOwnerId,
-            sourceTabId = id,
-            onCommitSource = { commitDetachedTab(id) },
-            onRestoreSource = { if (inStrip) setDetachedTab(null) },
-        )
-        emit(
-            UiEvent.LaunchTransferredTabWindow(
-                sessionId = session.sessionId,
-                launchSecret = session.launchSecret,
-                promoteToPrimary = snap.promoteTargetToPrimary,
-                targetDisplayId = targetDisplayId,
-                dropX = dropX,
-                dropY = dropY,
-                onLaunchFailed = {
-                    com.droid.wayfinder.data.TabTransferRegistry.cancelSession(session.sessionId)
-                },
-            ),
-        )
-        return true
-    }
-
-    fun moveTabToDisplay(id: Long, targetDisplayId: Int): Boolean =
-        moveTabToNewWindow(id = id, targetDisplayId = targetDisplayId)
-
-    /** Merges tab [id] into an already-running Wayfinder window [targetWindowId]. */
-    fun moveTabToWindow(id: Long, targetWindowId: Int): Boolean {
-        if (picker != null) return false
-        val s = _state.value
-        if (s.tabById(id) == null) return false
-        val hasDualPanePartner = s.dualPane && s.secondary != null
-        val willDrain = s.secondary?.id != id && s.tabs.size <= 1 && !hasDualPanePartner
-        if (willDrain && s.ops.isNotEmpty()) {
-            toast(str(com.droid.wayfinder.R.string.toast_wait_file_ops_before_moving_tab))
-            return false
-        }
-        val snap = snapshotTabForTransfer(id, willDrainWindow = willDrain) ?: return false
-        if (!com.droid.wayfinder.data.TabTransferRegistry.mergeIntoRegisteredWindow(targetWindowId, snap, insertIndex = null, bringToFront = true)) {
-            return false
-        }
-        commitDetachedTab(id)
-        return true
-    }
-
-    /** Emits a window launch for an active drag session that was dropped into tear-off space. */
-    internal fun launchDetachedSessionWindow(
-        sessionId: String,
-        launchSecret: String,
-        promoteToPrimary: Boolean,
-        targetDisplayId: Int? = null,
-        dropX: Int? = null,
-        dropY: Int? = null,
-        onLaunchFailed: (() -> Unit)? = null,
-    ) {
-        emit(
-            UiEvent.LaunchTransferredTabWindow(
-                sessionId = sessionId,
-                launchSecret = launchSecret,
-                promoteToPrimary = promoteToPrimary,
-                targetDisplayId = targetDisplayId,
-                dropX = dropX,
-                dropY = dropY,
-                onLaunchFailed = onLaunchFailed,
-            ),
-        )
     }
 
     // ---------------------------------------------------------------- dual pane
@@ -1969,24 +975,12 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     // ---------------------------------------------------------------- navigation
 
     fun navigate(path: String, id: Long = tab.id, select: String? = null) {
-        var p = localizeDocPath(FsPath.normalize(path))
-        if (FsPath.isLocal(p) && !isStagedViewArchiveZip(p) && isLexicalPrivateLocalPath(FsPath.zipSplit(p)?.first ?: p)) {
-            toast("Can't open this location")
-            cancelAddressAutocomplete()
-            _state.update { it.copy(addressEditing = false, addressTabCompletable = false) }
-            return
-        }
+        var p = FsPath.normalize(path)
         var sel = select
         var requestedFile: String? = null
-        // Asked to open a file (e.g. an .apk): open the folder that contains it, with the file selected.
+        // Asked to open a file: open the folder that contains it, with the file selected.
         fileTarget(p)?.let { (folder, file) -> p = folder; sel = file; requestedFile = file }
             ?: archiveTarget(p)?.let { p = it }
-        if (FsPath.isLocal(p) && !isStagedViewArchiveZip(p) && isLexicalPrivateLocalPath(FsPath.zipSplit(p)?.first ?: p)) {
-            toast("Can't open this location")
-            cancelAddressAutocomplete()
-            _state.update { it.copy(addressEditing = false, addressTabCompletable = false) }
-            return
-        }
         if (p != FsPath.TRASH_ROOT && trash.isInTrash(p)) {
             val outer = FsPath.zipSplit(p)?.takeIf { it.second.isEmpty() }?.first ?: p
             if (!trash.isTopLevelItem(outer) && !trash.isNestedItem(outer)) {
@@ -2005,75 +999,19 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         _state.update { it.copy(addressEditing = false, addressTabCompletable = false, compactSidebarOpen = false) }
     }
 
-    /**
-     * doc:// paths from providers that mirror shared storage with relative-path IDs (e.g. Antigravity) map to the
-     * local path. Locations Wayfinder can already browse (phone, Linux files, Drive and SAF mounts) are left alone.
-     */
-    private fun localizeDocPath(p: String): String {
-        if (!FsPath.isDoc(p) || com.droid.wayfinder.data.SystemDocumentsBridge.isPhonePath(p)) return p
-        val s = _state.value
-        val browsable = listOfNotNull(s.pairedPhone?.path, s.linuxRootPath) +
-            s.driveAccounts.filter { it.isMounted }.mapNotNull { it.mountPath } + s.mounts.map { it.path }
-        if (browsable.any { FsPath.isWithin(it, p) }) return p
-        return com.droid.wayfinder.data.SystemDocumentsBridge.localPathForRelativeDocId(p.removePrefix("doc://").substringAfter('/', ""), primary) ?: p
-    }
-
-    /** Opens a location requested by another app (folder, archive, or a file such as an .apk) in the active tab. */
+    /** Opens a location requested by another app (folder, archive, or file) in the active tab. */
     fun openExternalPath(path: String) {
         if (path.isBlank() || path.contains('\u0000')) return
         navigate(path)
     }
 
-    /** Opens a taskbar / launcher app shortcut folder in a new active tab in this window. */
-    fun openShortcutPath(path: String) {
-        if (picker != null || path.isBlank() || path.contains('\u0000')) return
-        val target = localizeDocPath(FsPath.normalize(path))
-        val fileHit = fileTarget(target) ?: if (
-            FsPath.isRemote(target) &&
-            com.droid.wayfinder.data.RemoteUri.relOf(target).isNotEmpty() &&
-            com.droid.wayfinder.data.AppShortcuts.looksLikeRegularFileName(FsPath.name(target))
-        ) {
-            FsPath.parent(target)?.takeIf { it != FsPath.SMB_ROOT }?.let { it to target }
-        } else {
-            null
-        }
-        val tabDir = fileHit?.first ?: archiveTarget(target) ?: target
-        val selectFile = fileHit?.second
-        revealHiddenFor(tabDir, selectFile)
-        val t = newTabState(tabDir)
-        _state.update { s ->
-            val idx = s.tabs.indexOfFirst { it.id == s.activeId } + 1
-            s.copy(
-                tabs = s.tabs.toMutableList().also { it.add(idx.coerceIn(0, it.size), t) },
-                activeId = t.id,
-                rightActive = false,
-                compactSidebarOpen = false,
-                paletteOpen = false,
-                quickLook = null,
-            )
-        }
-        load(t.id, select = selectFile)
-        persist()
-        revealInTree(t.path)
-    }
-
     /**
-     * If [p] points at a file rather than a folder (e.g. `/…/app-debug.apk`), returns the enclosing folder
-     * and the file. Browsable archives, folders and virtual locations return null.
+     * If [p] points at a local file rather than a folder, returns the enclosing folder and the file.
+     * Browsable archives, folders and virtual or remote locations return null.
      */
     private fun fileTarget(p: String): Pair<String, String>? {
-        if (FsPath.isVirtual(p) || FsPath.isZip(p) || FsPath.isDoc(p) || FsPath.isPhone(p)) return null
-        val name = FsPath.name(p)
-        val apk = com.droid.wayfinder.MainActivity.isApkName(name)
-        val isFile = if (FsPath.isLocalFile(p)) {
-            val f = File(p)
-            if (f.isDirectory) false
-            else if (f.isFile) apk || !com.droid.wayfinder.MainActivity.isSupportedArchiveName(name)
-            else apk
-        } else {
-            apk
-        }
-        if (!isFile) return null
+        if (FsPath.isVirtual(p) || !FsPath.isLocalFile(p)) return null
+        if (!File(p).isFile || FsPath.isSupportedArchiveName(FsPath.name(p))) return null
         if (trash.isTopLevelItem(p)) return FsPath.TRASH_ROOT to p
         val parent = FsPath.parent(p) ?: return null
         return parent to p
@@ -2082,7 +1020,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     /** A local archive file path opens as its browsable root. */
     private fun archiveTarget(p: String): String? =
         p.takeIf {
-            FsPath.isLocalFile(it) && com.droid.wayfinder.MainActivity.isSupportedArchiveName(FsPath.name(it)) &&
+            FsPath.isLocalFile(it) && FsPath.isSupportedArchiveName(FsPath.name(it)) &&
                 runCatching {
                     java.nio.file.Files.isRegularFile(
                         java.nio.file.Paths.get(it),
@@ -2093,7 +1031,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
     /** True when [p] goes through a hidden (dot) folder or names a hidden file. */
     internal fun hasHiddenSegment(p: String): Boolean {
-        if (FsPath.isVirtual(p) || FsPath.isDoc(p) || trash.isInTrash(p)) return false
+        if (FsPath.isVirtual(p) || trash.isInTrash(p)) return false
         return p.split('/', '!').any { it.length > 1 && it.startsWith('.') && it != ".." }
     }
 
@@ -2110,15 +1048,12 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     }
 
     private fun noteRecent(p: String) {
-        if (FsPath.isVirtual(p) || trash.isInTrash(p) || isStagedViewArchiveZip(p)) return
+        if (FsPath.isVirtual(p) || trash.isInTrash(p)) return
         val norm = FsPath.normalize(p)
-        val localCheck = FsPath.zipSplit(norm)?.first ?: norm
-        if (FsPath.isLocal(localCheck) && isLexicalPrivateLocalPath(localCheck)) return
         _state.update { s ->
             val rootsNow = allKnownRootPaths(s)
             val nextIndex = if (
                 DirectoryIndex.isIndexablePath(norm) &&
-                DirectoryIndex.isAllowedForPicker(norm, s.picker?.mode) &&
                 isWithinKnownRoots(norm, rootsNow)
             ) {
                 val entry = IndexedDirectory(
@@ -2165,17 +1100,11 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     }
 
     fun open(entry: FileEntry, newTab: Boolean = false) {
-        // Picker mode: double-clicking a file selects it and returns it to the calling app.
-        if (picker != null && picker.mode == com.droid.wayfinder.data.PickerMode.OpenFile && !entry.isDir) { pick(listOf(entry)); return }
         when {
             entry.isDir && newTab -> newTab(entry.path, activate = false)
             entry.isDir -> navigate(entry.path)
             isBrowsableArchive(entry) && newTab -> newTab(FsPath.zipRoot(entry.path), activate = false)
             isBrowsableArchive(entry) -> navigate(FsPath.zipRoot(entry.path))
-            // APKs found via Recents / Starred / tags / search open their containing folder, with the APK selected.
-            com.droid.wayfinder.MainActivity.isApkName(entry.name) &&
-                (FsPath.isVirtual(tab.path) || tab.searchResults != null || FsPath.parent(entry.path) != tab.path) ->
-                showInEnclosingFolder(entry.path)
             else -> openFile(entry.path, displayName = entry.name)
         }
     }
@@ -2225,81 +1154,20 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
     private fun openFile(path: String, chooser: Boolean = false, displayName: String = FsPath.name(path)) {
         setCompactSidebarOpen(false)
-        val isApk = com.droid.wayfinder.MainActivity.isApkName(displayName) ||
-            com.droid.wayfinder.MainActivity.isApkName(FsPath.name(path))
-        val isSingleApk = com.droid.wayfinder.MainActivity.isSingleApkName(displayName) ||
-            com.droid.wayfinder.MainActivity.isSingleApkName(FsPath.name(path))
-        if (isSingleApk && !chooser && trash.isInTrash(path)) {
-            toast(app.getString(com.droid.wayfinder.R.string.apk_install_restore_from_trash))
-            return
-        }
         if (FsPath.isLocalFile(path)) {
-            if (isUnsafeToExpose(path)) { toast("This file can't be opened"); return }
-            // APKs always use a read-only WayfinderFileProvider URI rather than MediaStore or
-            // persisted ExternalStorageProvider SAF trees so Android's PackageInstaller receives
-            // an owned content:// grant with application/vnd.android.package-archive.
-            if (isApk || !com.droid.wayfinder.data.LocalUriResolver.anyMayResolveExternalLocalUri(app, listOf(path))) {
-                if (isDirectlyServableByFileProvider(path)) {
-                    emit(UiEvent.OpenFile(path, chooser))
-                } else {
-                    stageAndOpenFile(path, chooser, displayName)
-                }
-                return
-            }
-            viewModelScope.launch {
-                val directUri = withContext(Dispatchers.IO) {
-                    com.droid.wayfinder.data.LocalUriResolver.resolvePreferredLocalUri(
-                        ctx = app,
-                        path = path,
-                        primaryStorageRoot = primary,
-                        allowScan = true,
-                    )
-                }
-                when {
-                    directUri != null -> emit(UiEvent.OpenFile(path, chooser, uri = directUri))
-                    isDirectlyServableByFileProvider(path) -> emit(UiEvent.OpenFile(path, chooser))
-                    else -> stageAndOpenFile(path, chooser, displayName)
-                }
-            }
-            return
-        }
-        if (FsPath.isSaf(path) || FsPath.isDoc(path)) {
-            // Stage remote/cloud SAF & DocumentsProvider APKs to local read-only cache so
-            // PackageInstaller does not rely on cross-app forwarding of external provider URIs.
-            if (isApk) {
-                stageAndOpenFile(path, chooser, displayName)
-                return
-            }
-            viewModelScope.launch {
-                val directUri = withContext(Dispatchers.IO) { resolveDirectOpenDocumentUri(path) }
-                if (directUri != null) {
-                    emit(UiEvent.OpenFile(path, chooser, uri = directUri))
-                } else {
-                    stageAndOpenFile(path, chooser, displayName)
-                }
-            }
+            emit(UiEvent.OpenFile(path, chooser))
             return
         }
         stageAndOpenFile(path, chooser, displayName)
     }
 
-    private fun resolveDirectOpenDocumentUri(path: String): Uri? {
-        val docUri = when {
-            FsPath.isSaf(path) -> saf.documentUriOf(path)
-            FsPath.isDoc(path) -> com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(path, tree = false)
-            else -> null
-        } ?: return null
-        return docUri.takeIf { hasSelfReadUriGrant(app, it) }
-    }
-
     private fun stageAndOpenFile(path: String, chooser: Boolean, displayName: String = FsPath.name(path)) {
-        // Network files, archive entries, and removable/Linux local volumes outside FileProvider roots
-        // are staged into cacheDir first so external apps receive a valid FileProvider URI.
+        // Network files and archive entries are staged into the cache first so other apps can read them.
         val zip = FsPath.isZip(path)
         var stagedDir: File? = null
         var isEncryptedZipEntry = false
         launchOp(
-            title = if (zip) "Extracting" else if (FsPath.isLocalFile(path)) "Preparing" else "Downloading",
+            title = if (zip) "Extracting" else "Downloading",
             work = { report ->
                 if (zip) {
                     isEncryptedZipEntry = repo.zip.hasEncryptedEntry(path)
@@ -2317,7 +1185,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                     zip -> "zip-open"
                     else -> "remote-open"
                 }
-                val dir = File(app.cacheDir, "$subdir/${cacheKeyFor(path)}").apply { mkdirs() }
+                val dir = File(AppDirs.cache, "$subdir/${cacheKeyFor(path)}").apply { mkdirs() }
                 stagedDir = dir
                 ops.transfer(listOf(path), dir.path, move = false, conflict = Conflict.Replace, onProgress = report)
             },
@@ -2334,15 +1202,15 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             val staged = res.firstOrNull()?.target
                 ?: dir?.let { File(it, fallbackName).path }
                 ?: return@launchOp
-            // Opaque provider IDs (e.g. doc://…/msf:1234) stage without the real extension; restore it so
-            // MIME inference (e.g. application/vnd.android.package-archive for .apk) works downstream.
+            // Opaque provider IDs can stage without the real extension; restore it so
+            // file-type detection works downstream.
             val wantedExt = fallbackName.substringAfterLast('.', "").lowercase()
             val target = if (wantedExt.isNotEmpty() && !staged.lowercase().endsWith(".$wantedExt")) {
                 val renamed = File(File(staged).parentFile, fallbackName)
                 if (File(staged).renameTo(renamed)) renamed.path else staged
             } else staged
             if (isEncryptedZipEntry && dir != null) {
-                trackEncryptedStagedFile(dir, target)
+                trackEncryptedStagedFile(dir)
             }
             emit(UiEvent.OpenFile(target, chooser))
         }
@@ -2359,20 +1227,20 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     private val thumbSlots = kotlinx.coroutines.sync.Semaphore(3)
     private val thumbLocks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
-    /** True if [e] can get an image/video thumbnail (local files, and network/cloud files such as SMB, NAS, WebDAV, FTP, SAF). */
+    /** True if [e] can get an image/video thumbnail (local files, and network/cloud files such as SMB, NAS, WebDAV, FTP, cloud). */
     fun canThumbnail(e: FileEntry): Boolean {
         if (e.isDir || e.isLink || e.isServer || e.isShare) return false
         if (e.kind != FileKind.Image && e.kind != FileKind.Video) return false
         if (FsPath.isLocalFile(e.path)) {
             return e.mode == 0 || FileInfo.typeChar(e.mode) == '-'
         }
-        if (!FsPath.isRemote(e.path) || FsPath.isZip(e.path) || FsPath.isPhone(e.path)) return false
+        if (!FsPath.isRemote(e.path) || FsPath.isZip(e.path)) return false
         return e.kind == FileKind.Video || e.size <= REMOTE_THUMB_MAX_IMAGE_BYTES
     }
 
     /**
-     * Local file to decode a thumbnail/preview from. Local files are used after verifying regular-file
-     * and non-private path safety; network and cloud files (SMB/NAS, WebDAV, FTP, SAF/Drive) are fetched
+     * Local file to decode a thumbnail/preview from. Local files are used after verifying they are regular
+     * files; network and cloud files (SMB/NAS, WebDAV, FTP, OneDrive, Dropbox) are fetched
      * once into `cacheDir/thumbs` keyed by path, size and modification time. Large videos only fetch
      * their first [REMOTE_THUMB_VIDEO_PREFIX_BYTES], which is enough for a frame from most streamable files.
      * Returns null when no thumbnail can be produced.
@@ -2381,10 +1249,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         if (!canThumbnail(e)) return null
         return withContext(Dispatchers.IO) {
             if (FsPath.isLocalFile(e.path)) {
-                return@withContext File(e.path).takeIf { isSafeLocalRegularFile(e) }
+                return@withContext File(e.path).takeIf { FileInfo.isRegularFileNoFollow(e.path) }
             }
             val ext = e.extension.lowercase().filter { it.isLetterOrDigit() }.take(8).ifEmpty { "bin" }
-            val dir = File(app.cacheDir, THUMBS_DIR)
+            val dir = File(AppDirs.cache, THUMBS_DIR)
             val target = File(dir, "${cacheKeyFor("${e.path}|${e.size}|${e.modified}")}.$ext")
             if (target.length() > 0) return@withContext target
             val lock = thumbLocks.getOrPut(target.name) { kotlinx.coroutines.sync.Mutex() }
@@ -2500,23 +1368,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         tab.focused?.let { f -> _state.update { it.copy(quickLook = f) } }
     }
 
-    /**
-     * Resolves a direct seekable [Uri] suitable for in-place Quick Look media playback or native
-     * [android.graphics.ImageDecoder] decoding. Only returns `file://` URIs for local files and
-     * local-storage-backed `content://` URIs for SAF/DocumentsContract entries so remote/cloud
-     * storage never triggers unbounded streaming.
-     */
-    suspend fun resolvePreviewUri(entry: FileEntry): Uri? = withContext(Dispatchers.IO) {
-        when {
-            FsPath.isLocalFile(entry.path) -> if (isSafeLocalRegularFile(entry)) Uri.fromFile(File(entry.path)) else null
-            FsPath.isSaf(entry.path) -> saf.documentUriOf(entry.path)
-                ?.takeIf { com.droid.wayfinder.data.MediaInspector.isLocalSeekableContentUri(it) }
-            FsPath.isDoc(entry.path) -> com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(entry.path, tree = false)
-                ?.takeIf { com.droid.wayfinder.data.MediaInspector.isLocalSeekableContentUri(it) }
-            else -> null
-        }
-    }
-
     // ---------------------------------------------------------------- view options
 
     fun setViewMode(m: ViewMode) {
@@ -2601,7 +1452,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             hashJob?.cancel(); hashJob = null
             mediaJob?.cancel(); mediaJob = null
             imageJob?.cancel(); imageJob = null
-            apkJob?.cancel(); apkJob = null
         }
         val cur = _state.value.dialog
         if (d != null && d !is Dialog.Settings && cur is Dialog.Settings) {
@@ -2656,18 +1506,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         showDialog(null)
     }
 
-    fun setShowSafMountTip(enabled: Boolean) {
-        settings.showSafMountTip = enabled
-        _state.update { it.copy(showSafMountTip = enabled) }
-    }
-
     fun sidebarModuleTitle(module: SidebarModule): String = when (module) {
-        SidebarModule.GoogleDrive -> str(com.droid.wayfinder.R.string.google_drive_section)
         SidebarModule.OneDrive -> str(com.droid.wayfinder.R.string.onedrive_section)
         SidebarModule.Dropbox -> str(com.droid.wayfinder.R.string.dropbox_section)
         SidebarModule.NetworkAndCloud -> str(com.droid.wayfinder.R.string.network_and_cloud_section)
-        SidebarModule.Phone -> "Phone"
-        SidebarModule.LinuxFiles -> "Linux files"
         SidebarModule.ColorTags -> str(com.droid.wayfinder.R.string.color_tags_section)
     }
 
@@ -2680,17 +1522,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             discovery.stop()
         } else if (!discovery.isStarted) {
             discovery.start()
-        }
-        if (!vis.phone) {
-            phoneRetryJob?.cancel()
-            phoneRetryJob = null
-            if (prev.phone) refreshMounts()
-        } else if (!prev.phone) {
-            refreshMounts()
-            PhoneDetector.warmConnectedClassicProfiles(app) {
-                if (_state.value.sidebarVisibility.phone) refreshPhoneStatus()
-            }
-            refreshPhoneStatus()
         }
     }
 
@@ -2799,22 +1630,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 toast(e.message ?: "Couldn't unlock archive")
             }
         }
-    }
-
-    /**
-     * Shows the one-time "Make Wayfinder your default file handler?" onboarding dialog on first install
-     * (skipped in secondary windows and file-picker mode).
-     */
-    fun maybeShowDefaultHandlerPrompt() {
-        if (!secondaryWindow && picker == null && !settings.shownDefaultHandlerPrompt && _state.value.dialog == null) {
-            settings.shownDefaultHandlerPrompt = true
-            showDialog(Dialog.DefaultHandler)
-        }
-    }
-
-    fun showDefaultHandlerDialog() {
-        settings.shownDefaultHandlerPrompt = true
-        showDialog(Dialog.DefaultHandler)
     }
 
     // ---------------------------------------------------------------- zoom, theme, columns, windows
@@ -2979,15 +1794,8 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         _state.update { it.copy(statusBarVisible = next) }
     }
 
-    fun toggleHideStatusBar() {
-        val next = !_state.value.hideStatusBar
-        SharedUi.setHideStatusBar(next)
-        toast(str(if (next) com.droid.wayfinder.R.string.toast_status_bar_hidden else com.droid.wayfinder.R.string.toast_status_bar_shown))
-    }
-
     /** Ctrl+N / "Open in new window". */
-    fun newWindow(path: String? = null, targetDisplayId: Int? = null) =
-        emit(UiEvent.NewWindow(path ?: FsPath.RECENTS_ROOT, targetDisplayId))
+    fun newWindow(path: String? = null) = emit(UiEvent.NewWindow(path))
 
     // ---------------------------------------------------------------- stars & color tags
 
@@ -3029,12 +1837,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 }.distinct()
             }
             if (updatedPins != curPins) setPins(updatedPins)
-        }
-        val oldPaths = pairs.filter { it.first != it.second }.map { it.first }
-        if (oldPaths.isNotEmpty()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                com.droid.wayfinder.AppShortcutSync.disablePinnedShortcutsForPaths(app, oldPaths)
-            }
         }
     }
 
@@ -3118,7 +1920,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         val filter = tab.searchFilter
         // "Everywhere" walks every storage volume; "This folder" walks the current folder (not virtual views).
         val starts = when {
-            filter.scope == SearchScope.Everywhere -> roots().map { it.path }
+            filter.scope == SearchScope.Everywhere -> roots().map { it.path }.filter { it != "/" } // never walk "/"
             FsPath.isVirtual(root) -> emptyList()
             else -> listOf(root)
         }
@@ -3151,7 +1953,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                     for (e in list) {
                         // Linked folders are not followed (symlink loops would make the walk endless).
                         if (e.isDir && !e.isLink && (hidden || !e.isHidden) && seen.add(e.path)) queue.add(e.path)
-                        if (GooglebookEcosystem.matchesSearchQuery(e, needle) && filter.matches(e, now)) found += e
+                        if (matchesSearchQuery(e, needle) && filter.matches(e, now)) found += e
                     }
                     val tick = System.currentTimeMillis()
                     if (tick - lastPush > 150) {
@@ -3188,16 +1990,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     private fun ensureChildren(path: String, force: Boolean = false) {
         val t = _state.value.tree
         if ((!force && path in t.children) || path in t.loading) return
-        if (FsPath.isLocal(path) && isLexicalPrivateLocalPath(path)) return
         _state.update { it.copy(tree = it.tree.copy(loading = it.tree.loading + path)) }
         viewModelScope.launch {
-            var accessDenied = false
             try {
                 val dirs = withContext(Dispatchers.IO) {
-                    if (FsPath.isLocal(path) && isUnsafeLocalLoadTarget(path, allKnownRootPaths())) {
-                        accessDenied = true
-                        throw java.io.IOException("Access denied")
-                    }
                     repo.list(path).filter { it.isDir && !it.isLink }.sortedWith { a, b -> naturalCompare(a.name, b.name) }
                 }
                 _state.update {
@@ -3218,7 +2014,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 promptAuth(e.host)
             } catch (e: Exception) {
                 _state.update {
-                    if (accessDenied || !isWithinKnownRoots(path, allKnownRootPaths(it))) {
+                    if (!isWithinKnownRoots(path, allKnownRootPaths(it))) {
                         it.copy(tree = it.tree.copy(expanded = it.tree.expanded - path, loading = it.tree.loading - path))
                     } else {
                         it.copy(tree = it.tree.copy(children = it.tree.children + (path to emptyList()), loading = it.tree.loading - path))
@@ -3245,11 +2041,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         val rootPaths = _state.value.roots.map { it.path } +
             _state.value.network.map { it.path } +
             _state.value.mounts.map { it.path } +
-            _state.value.driveAccounts.mapNotNull { it.mountPath } +
             _state.value.oneDriveAccounts.map { it.rootPath } +
-            _state.value.dropboxAccounts.map { it.rootPath } +
-            listOfNotNull(_state.value.pairedPhone?.path).filter { it != FsPath.PHONE_ROOT }
-        if (rootPaths.none { FsPath.isWithin(it, path) }) return
+            _state.value.dropboxAccounts.map { it.rootPath }
+        // A root is already visible: don't expand the roots that contain it.
+        if (path in rootPaths || rootPaths.none { FsPath.isWithin(it, path) }) return
         var cur = FsPath.parent(path)
         while (cur != null && cur != FsPath.SMB_ROOT) {
             if (cur !in _state.value.tree.expanded) expandTree(cur) else ensureChildren(cur)
@@ -3355,7 +2150,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         settings.pins = l
         if (l.any { it !in prev }) lastDirectoryScanCompletedMs.set(-1L)
         _state.update { it.copy(pins = l) }
-        syncAppShortcuts()
     }
 
     private fun pruneDeletedPins(deletedPaths: Collection<String>) {
@@ -3368,69 +2162,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         }
         if (remaining != cur) {
             setPins(remaining)
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            com.droid.wayfinder.AppShortcutSync.disablePinnedShortcutsForPaths(app, normalizedDeleted)
-        }
-    }
-
-    /** Mirrors the top sidebar folder pins into Android's dynamic launcher / taskbar app shortcuts. */
-    private fun syncAppShortcuts() {
-        if (picker != null) return
-        val snapshot = _state.value
-        val pins = settings.pins ?: snapshot.pins
-        val knownEntries = HashMap<String, FileEntry>()
-        (snapshot.tabs + listOfNotNull(snapshot.secondary)).forEach { t ->
-            t.entries.forEach { e -> knownEntries[FsPath.normalize(e.path)] = e }
-            t.searchResults?.forEach { e -> knownEntries[FsPath.normalize(e.path)] = e }
-        }
-        snapshot.tree.children.values.flatten().forEach { e -> knownEntries[FsPath.normalize(e.path)] = e }
-        val knownDriveTitles = knownEntries.values
-            .filter { it.isDir && FsPath.isGdrive(it.path) }
-            .associate { FsPath.normalize(it.path) to it.name }
-        val rootLabels = knownDriveTitles + snapshot.rootLabels
-        val primaryRoot = primary
-        val trashRoot = File(primaryRoot, ".Wayfinder-Trash").path
-        shortcutSyncJob?.cancel()
-        shortcutSyncJob = viewModelScope.launch(Dispatchers.IO) {
-            val maxCount = com.droid.wayfinder.AppShortcutSync.maxShortcutCount(app)
-            val labels = com.droid.wayfinder.AppShortcutSync.standardLabels(app)
-            val secretKey = com.droid.wayfinder.IntentGuard.token(app)
-            val allowedRoots = com.droid.wayfinder.AppShortcutSync.allowedLocalStorageRoots(app, primaryRoot)
-            val specs = com.droid.wayfinder.data.AppShortcuts.planShortcuts(
-                pins = pins,
-                maxCount = maxCount,
-                primaryStorageRoot = primaryRoot,
-                rootLabels = rootLabels,
-                standardLabels = labels,
-                trashRoot = trashRoot,
-                secretKey = secretKey,
-                isPinEligible = { path ->
-                    when {
-                        FsPath.isLocalFile(path) ->
-                            com.droid.wayfinder.AppShortcutSync.isSafeLocalDirectory(app, path, trashRoot, allowedRoots)
-                        FsPath.isRemote(path) -> {
-                            val known = knownEntries[path]
-                            if (known != null && !known.isDir) {
-                                false
-                            } else if (!com.droid.wayfinder.AppShortcutSync.isValidRemotePin(app, path)) {
-                                false
-                            } else if (known == null && (FsPath.isSaf(path) || FsPath.isDoc(path))) {
-                                runCatching { repo.fs(path).stat(path)?.isDir == true }.getOrDefault(false)
-                            } else {
-                                true
-                            }
-                        }
-                        else -> false
-                    }
-                },
-            )
-            currentCoroutineContext().ensureActive()
-            val key = java.util.Locale.getDefault() to specs
-            val changed = lastPublishedShortcuts != key
-            if (com.droid.wayfinder.AppShortcutSync.publish(app, specs, updateDynamic = changed)) {
-                lastPublishedShortcuts = key
-            }
         }
     }
 
@@ -3447,7 +2178,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         opJobs[id] = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    com.droid.wayfinder.data.CacheJanitor.pruneIfDue(app.cacheDir)
+                    com.droid.wayfinder.data.CacheJanitor.pruneIfDue(AppDirs.cache)
                     work { p -> _state.update { s -> s.copy(ops = s.ops.map { if (it.id == id) it.copy(progress = p) else it }) } }
                 }
                 after(result)
@@ -3485,9 +2216,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
     fun paste() {
         val c = _state.value.clipboard ?: return
-        val dest = if (tab.path == FsPath.PHONE_ROOT) {
-            quickShareDir().absolutePath
-        } else tab.path
+        val dest = tab.path
         if (FsPath.isReadOnly(dest) || trash.isInTrash(dest)) { toast(if (FsPath.isZip(dest)) str(com.droid.wayfinder.R.string.toast_archives_read_only) else str(com.droid.wayfinder.R.string.toast_cannot_paste_here)); return }
         transferWithPrompt(c.paths, dest, move = c.cut)
     }
@@ -3511,9 +2240,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             if (local.isNotEmpty()) moveToTrash(local)
             return
         }
-        val dest = if (targetDir == FsPath.PHONE_ROOT) {
-            quickShareDir().absolutePath
-        } else targetDir
+        val dest = targetDir
         val real = paths.filter { p -> FsPath.parent(p) != dest && !FsPath.isWithin(p, dest) }
         if (FsPath.isZip(dest)) { toast(str(com.droid.wayfinder.R.string.toast_archives_read_only)); return }
         if (real.isEmpty() || FsPath.isVirtual(dest) || trash.isInTrash(dest)) return
@@ -3589,15 +2316,24 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     }
 
     private fun moveToTrash(paths: List<String>) {
-        launchOp(str(com.droid.wayfinder.R.string.op_moving_to_trash), { _ -> trash.moveToTrash(paths) }) { res ->
-            record(Undo.TrashOp(res))
+        val title = str(com.droid.wayfinder.R.string.op_moving_to_trash)
+        launchOp(title, { _ -> runCatching { trash.moveToTrash(paths) } }) { outcome ->
+            val res = outcome.getOrElse { e ->
+                // Some locations have no trash (e.g. /tmp): say why, then offer permanent deletion.
+                toast(e.message ?: "$title failed")
+                showDialog(Dialog.Delete(paths))
+                return@launchOp
+            }
+            if (res.isNotEmpty()) record(Undo.TrashOp(res))
             _state.update { s ->
                 s.copy(directoryIndex = paths.fold(s.directoryIndex) { idx, p -> idx.removedWithin(p) })
             }
+            val moved = if (paths.size == 1) str(com.droid.wayfinder.R.string.toast_moved_single_to_trash, FsPath.name(paths[0]))
+            else icuStr(com.droid.wayfinder.R.string.toast_moved_many_to_trash_plural, paths.size)
+            // Items that went to another drive's trash are not reported back, so they can't be restored here.
             toast(
-                if (res.size == 1) str(com.droid.wayfinder.R.string.toast_moved_single_to_trash, FsPath.name(res[0].original))
-                else icuStr(com.droid.wayfinder.R.string.toast_moved_many_to_trash_plural, res.size),
-                undo = true,
+                if (res.size < paths.size) "$moved. Restore from that drive's trash." else moved,
+                undo = res.isNotEmpty(),
             )
         }
     }
@@ -3861,82 +2597,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         }
     }
 
-    fun share() {
-        val files = tab.selectedEntries(hidden).filter { !it.isDir && FsPath.isLocalFile(it.path) }.map { it.path }
-        if (files.isEmpty()) { toast("Select local files to share"); return }
-        if (files.any { isUnsafeToExpose(it) }) { toast("This file can't be shared"); return }
-        if (!com.droid.wayfinder.data.LocalUriResolver.anyMayResolveExternalLocalUri(app, files)) {
-            val (direct, needsStaging) = files.partition { isDirectlyServableByFileProvider(it) }
-            if (needsStaging.isEmpty()) {
-                emit(UiEvent.Share(direct))
-                return
-            }
-            stageAndShareFiles(direct, needsStaging, emptyMap())
-            return
-        }
-        viewModelScope.launch {
-            val preferred = withContext(Dispatchers.IO) {
-                val ioPerms = runCatching { app.contentResolver.persistedUriPermissions }.getOrDefault(emptyList())
-                files.mapNotNull { path ->
-                    com.droid.wayfinder.data.LocalUriResolver.resolvePreferredLocalUri(
-                        ctx = app,
-                        path = path,
-                        primaryStorageRoot = primary,
-                        allowScan = true,
-                        cachedPerms = ioPerms,
-                    )?.let { uri -> path to uri }
-                }.toMap()
-            }
-            val (direct, needsStaging) = files.partition {
-                it in preferred || isDirectlyServableByFileProvider(it)
-            }
-            if (needsStaging.isEmpty()) {
-                emit(UiEvent.Share(direct, preferred))
-            } else {
-                stageAndShareFiles(direct, needsStaging, preferred)
-            }
-        }
-    }
-
-    private fun stageAndShareFiles(
-        direct: List<String>,
-        needsStaging: List<String>,
-        preferredUris: Map<String, Uri>,
-    ) {
-        val base = File(app.cacheDir, "remote-open")
-        val now = System.currentTimeMillis()
-        val dir = File(base, "share-$now").apply { mkdirs() }
-        launchOp("Preparing share", { report ->
-            ops.transfer(needsStaging, dir.path, move = false, conflict = Conflict.KeepBoth, onProgress = report).map { it.target }
-        }) { staged -> emit(UiEvent.Share(direct + staged, preferredUris)) }
-    }
-
-    /** Copies the selected items into the Googlebook Linux development environment (`Linux files`). */
-    fun shareWithLinux() {
-        val linuxDest = _state.value.linuxRootPath ?: GooglebookEcosystem.discoverLinuxRoot(app, primary)?.path
-        if (linuxDest == null) {
-            toast(str(com.droid.wayfinder.R.string.toast_linux_not_enabled))
-            return
-        }
-        val sources = selectionPaths().filter { !FsPath.isVirtual(it) }
-        if (sources.isEmpty()) {
-            toast(str(com.droid.wayfinder.R.string.toast_select_items_for_linux))
-            return
-        }
-        if (tab.path == linuxDest) {
-            toast(str(com.droid.wayfinder.R.string.toast_already_in_linux))
-            return
-        }
-        transferWithPrompt(sources, linuxDest, move = false)
-    }
-
-    /** Switches to the selected managed Work / Personal profile via [CrossProfileApps]. */
-    fun openWorkProfile(target: WorkProfileTarget) {
-        if (!GooglebookEcosystem.switchToWorkProfile(app, target)) {
-            toast(str(com.droid.wayfinder.R.string.toast_unable_switch_profile, target.label))
-        }
-    }
-
     fun copyPathToClipboard() {
         val p = selectionPaths().ifEmpty { listOf(tab.path) }
         emit(UiEvent.CopyText(p.joinToString("\n")))
@@ -3997,43 +2657,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                             patch { it.copy(imageLoading = false, imageError = str(com.droid.wayfinder.R.string.properties_image_unavailable)) }
                         }
                     }
-                } else if (com.droid.wayfinder.data.ApkInspector.isInspectableApk(single)) {
-                    if (single.isLink) {
-                        patch { it.copy(apkLoading = false, apkError = str(com.droid.wayfinder.R.string.properties_apk_unavailable)) }
-                    } else if (!FsPath.isLocalFile(single.path) && !FsPath.isSaf(single.path) && !FsPath.isDoc(single.path)) {
-                        patch { it.copy(apkLoading = false, apkError = str(com.droid.wayfinder.R.string.properties_apk_local_only)) }
-                    } else {
-                        patch { it.copy(apkLoading = true, apkError = null) }
-                        apkJob?.cancel()
-                        apkJob = viewModelScope.launch {
-                            try {
-                                val (info, err) = withContext(Dispatchers.IO) {
-                                    if (FsPath.isLocalFile(single.path)) {
-                                        if (isUnsafeToExpose(single.path)) {
-                                            null to str(com.droid.wayfinder.R.string.properties_apk_unavailable)
-                                        } else {
-                                            val parsed = com.droid.wayfinder.data.ApkInspector.inspectFile(app, File(single.path))
-                                            parsed to (if (parsed == null) str(com.droid.wayfinder.R.string.properties_apk_unavailable) else null)
-                                        }
-                                    } else if (!isLocalDocumentEntry(single)) {
-                                        null to str(com.droid.wayfinder.R.string.properties_apk_local_only)
-                                    } else {
-                                        val parsed = com.droid.wayfinder.data.ApkInspector.inspectStagedStream(
-                                            context = app,
-                                            openInput = { repo.fs(single.path).openInput(single.path) },
-                                        )
-                                        parsed to (if (parsed == null) str(com.droid.wayfinder.R.string.properties_apk_unavailable) else null)
-                                    }
-                                }
-                                patch { it.copy(apkInfo = info, apkLoading = false, apkError = err) }
-                            } catch (e: CancellationException) {
-                                currentCoroutineContext().ensureActive()
-                                patch { it.copy(apkLoading = false, apkError = str(com.droid.wayfinder.R.string.properties_apk_unavailable)) }
-                            } catch (_: Exception) {
-                                patch { it.copy(apkLoading = false, apkError = str(com.droid.wayfinder.R.string.properties_apk_unavailable)) }
-                            }
-                        }
-                    }
                 }
                 patch { it.copy(hashProgress = "Computing SHA-256 & CRC32…") }
                 hashJob?.cancel()
@@ -4062,136 +2685,23 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
     fun copyValue(text: String, what: String) = emit(UiEvent.CopyText(text, what))
 
-    private suspend fun inspectMediaEntry(entry: FileEntry): com.droid.wayfinder.data.MediaInfo? {
-        val ext = entry.extension.takeIf { it.isNotBlank() }
-        val directUri = when {
-            FsPath.isLocalFile(entry.path) -> Uri.fromFile(File(entry.path))
-            FsPath.isSaf(entry.path) -> saf.documentUriOf(entry.path)
-                ?.takeIf { com.droid.wayfinder.data.MediaInspector.isLocalSeekableContentUri(it) }
-            FsPath.isDoc(entry.path) -> com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(entry.path, tree = false)
-                ?.takeIf { com.droid.wayfinder.data.MediaInspector.isLocalSeekableContentUri(it) }
-            else -> null
-        }
-        return if (directUri != null) {
-            com.droid.wayfinder.data.MediaInspector.inspectUri(app, directUri, entry.size, ext)
+    private suspend fun inspectMediaEntry(entry: FileEntry): com.droid.wayfinder.data.MediaInfo? =
+        if (FsPath.isLocalFile(entry.path)) {
+            com.droid.wayfinder.data.MediaInspector.inspectFile(File(entry.path))
         } else {
             com.droid.wayfinder.data.MediaInspector.inspectStream(
-                context = app,
                 fileName = entry.name,
                 fileSizeBytes = entry.size,
                 openInput = { repo.fs(entry.path).openInput(entry.path) },
             )
         }
-    }
 
-    private suspend fun inspectImageEntry(entry: FileEntry): com.droid.wayfinder.data.ImageInfo? {
+    private suspend fun inspectImageEntry(entry: FileEntry): com.droid.wayfinder.data.ImageInfo? =
         if (FsPath.isLocalFile(entry.path)) {
-            return com.droid.wayfinder.data.ImageInspector.inspectFile(File(entry.path))
-        }
-        val contentUri = when {
-            FsPath.isSaf(entry.path) -> saf.documentUriOf(entry.path)
-            FsPath.isDoc(entry.path) -> com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(entry.path, tree = false)
-            else -> null
-        }
-        return if (contentUri != null && com.droid.wayfinder.data.ImageInspector.isLocalDocumentAuthority(contentUri.authority)) {
-            com.droid.wayfinder.data.ImageInspector.inspectUri(app, contentUri)
+            com.droid.wayfinder.data.ImageInspector.inspectFile(File(entry.path))
         } else {
-            com.droid.wayfinder.data.ImageInspector.inspectStream(
-                openInput = { repo.fs(entry.path).openInput(entry.path) },
-            )
+            com.droid.wayfinder.data.ImageInspector.inspectStream(openInput = { repo.fs(entry.path).openInput(entry.path) })
         }
-    }
-
-    private fun isLocalDocumentEntry(entry: FileEntry): Boolean {
-        val contentUri = when {
-            FsPath.isSaf(entry.path) -> saf.documentUriOf(entry.path)
-            FsPath.isDoc(entry.path) -> com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(entry.path, tree = false)
-            else -> null
-        }
-        return contentUri != null && com.droid.wayfinder.data.ImageInspector.isLocalDocumentAuthority(contentUri.authority)
-    }
-
-    private suspend fun inspectApkEntry(entry: FileEntry): com.droid.wayfinder.data.ApkInfo? {
-        if (entry.isLink) return null
-        if (FsPath.isLocalFile(entry.path)) {
-            if (isUnsafeToExpose(entry.path)) return null
-            return com.droid.wayfinder.data.ApkInspector.inspectFile(app, File(entry.path))
-        }
-        if (isLocalDocumentEntry(entry)) {
-            return com.droid.wayfinder.data.ApkInspector.inspectStagedStream(
-                context = app,
-                openInput = { repo.fs(entry.path).openInput(entry.path) },
-            )
-        }
-        return null
-    }
-
-    // ---------------------------------------------------------------- import (drop from other apps)
-
-    /** Copies content URIs dropped from other apps into [dest]; [onDone] releases the drag permissions. */
-    fun importUris(uris: List<Uri>, dest: String, onDone: () -> Unit = {}) {
-        if (uris.isEmpty()) { onDone(); return }
-        val destDir = if (dest == FsPath.PHONE_ROOT) {
-            quickShareDir().absolutePath
-        } else dest
-        if (FsPath.isReadOnly(destDir) || trash.isInTrash(destDir)) { toast(str(com.droid.wayfinder.R.string.toast_cannot_copy_here)); onDone(); return }
-        val cr = app.contentResolver
-        launchOp(str(com.droid.wayfinder.R.string.op_importing), { report ->
-            val out = ArrayList<String>()
-            try {
-                uris.forEachIndexed { i, uri ->
-                    // Only content:// URIs from other apps: file:// (or our own provider) would let the dragging app
-                    // make us copy our private files (e.g. saved server credentials) to shared storage.
-                    if (!isImportable(uri)) throw java.io.IOException("Can't import this item (unsupported source)")
-                    PhoneDetector.extractQuickAccessRootId(uri)?.let { settings.lastQuickAccessRootId = it }
-                    val raw = runCatching {
-                        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                            if (c.moveToFirst()) c.getString(0) else null
-                        }
-                    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
-                    val name = FileInfo.sanitizeFileName(raw, "Imported file ${i + 1}")
-                    report(Progress("Importing", doneItems = i, totalItems = uris.size, current = name))
-                    val target = FsPath.child(destDir, ops.uniqueName(destDir, name))
-                    val input = cr.openInputStream(uri) ?: throw java.io.IOException("Can't read $name")
-                    input.use { inp ->
-                        repo.fs(destDir).openOutput(target).apply {
-                            try {
-                                val buf = ByteArray(256 * 1024)
-                                while (true) {
-                                    currentCoroutineContext().ensureActive() // cancellable (endless / huge streams)
-                                    val n = inp.read(buf)
-                                    if (n < 0) break
-                                    write(buf, 0, n)
-                                }
-                            } catch (t: Throwable) {
-                                (this as? com.droid.wayfinder.data.AbortableOutputStream)?.abort()
-                                throw t
-                            } finally {
-                                close()
-                            }
-                        }
-                    }
-                    out += target
-                }
-            } finally { onDone() }
-            out
-        }) { out ->
-            if (out.isNotEmpty()) {
-                record(Undo.Created(out))
-                if (dest == FsPath.PHONE_ROOT) {
-                    navigate(destDir, select = out.first())
-                }
-                listOfNotNull(_state.value.active, _state.value.otherPane).firstOrNull { it.path == destDir || it.path == dest }?.let { t ->
-                    updateTab(t.id) { it.copy(selection = out.toSet()) }
-                }
-                toast(if (out.size == 1) "Copied \"${FsPath.name(out[0])}\" here" else "Copied ${out.size} items here")
-            }
-        }
-    }
-
-    /** content:// URIs of other apps only (never file://, never our own FileProvider). */
-    private fun isImportable(uri: Uri): Boolean =
-        uri.scheme.equals("content", ignoreCase = true) && uri.authority != null && uri.authority != app.packageName + ".fileprovider"
 
     // ---------------------------------------------------------------- undo / redo
 
@@ -4319,47 +2829,19 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
     /**
      * Address bar input for remote locations (`smb://`, `\\server\share`, `dav(s)://`, `http(s)://`, `ftp(s)://`,
-     * `saf://`). User info in the URL becomes session credentials. Returns false if [input] isn't an address.
+     * `onedrive://`, `dropbox://`). User info in the URL becomes session credentials. Returns false if [input] isn't an address.
      */
     fun openAddress(input: String): Boolean {
         val t = input.trim()
         if (t.isEmpty() || t.length > DirectoryIndex.MAX_PATH_CHARS) return false
         if (t.any { it == '\u0000' || it < ' ' || it == '\u007f' }) return false
-        val pickerMode = _state.value.picker?.mode
-        if (FsPath.isDoc(t) || FsPath.isPhone(t) || FsPath.isOneDrive(t) || FsPath.isDropbox(t)) {
+        if (FsPath.isOneDrive(t) || FsPath.isDropbox(t)) {
             val resolved = resolveAddress(t, _state.value, allowPrimaryRelativeFallback = false) ?: return false
-            if (!DirectoryIndex.isAllowedForPicker(resolved, pickerMode)) {
-                toast("Can't open this location")
-                setAddressEditing(false)
-                return false
-            }
             navigateValidatedFromAddress(resolved, allKnownRootPaths())
-            return true
-        }
-        if (FsPath.isSaf(t)) {
-            val rest = t.removePrefix("saf://").trim('/')
-            val segs = rest.split('/').filter { it.isNotEmpty() }
-            if (segs.isEmpty() || segs.size > FsPath.MAX_DEPTH ||
-                segs.any { !FsPath.isSafeName(it) || it.contains('\\') || it == ".Wayfinder-Trash" }
-            ) {
-                return false
-            }
-            val norm = "saf://${segs.joinToString("/")}"
-            if (!DirectoryIndex.isAllowedForPicker(norm, pickerMode)) {
-                toast("Can't open this location")
-                setAddressEditing(false)
-                return false
-            }
-            navigate(norm)
             return true
         }
         val a = RemoteUri.parse(t) ?: return false
         if (a.host == "." || a.host == "..") return false
-        if (!DirectoryIndex.isAllowedForPicker(a.rootPath, pickerMode)) {
-            toast("Can't open this location")
-            setAddressEditing(false)
-            return false
-        }
         if (a.user != null) {
             val stored = servers.get(a.credKey)
             if (a.password != null || stored == null || stored.user != a.user) servers.putSession(a.credKey, SmbCred(a.user, a.password.orEmpty()))
@@ -4375,41 +2857,22 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
     private fun allKnownRootPaths(s: AppState = _state.value): List<String> = buildList {
         s.roots.forEach { add(FsPath.normalize(it.path)) }
         s.mounts.forEach { add(FsPath.normalize(it.path)) }
-        s.driveAccounts.filter { it.isMounted }.mapNotNull { it.mountPath }.forEach { add(FsPath.normalize(it)) }
         s.oneDriveAccounts.forEach { add(FsPath.normalize(it.rootPath)) }
-        s.pairedPhone?.takeIf { it.isMounted && it.path != FsPath.PHONE_ROOT }?.let { add(FsPath.normalize(it.path)) }
-        if (s.phoneConnected) add(FsPath.PHONE_ROOT)
-        s.linuxRootPath?.let { add(FsPath.normalize(it)) }
     }
 
     private fun isWithinKnownRoots(path: String, knownRoots: Collection<String>): Boolean {
         val norm = FsPath.normalize(path)
         val checkPath = if (FsPath.isLocal(norm)) FsPath.normalize(FsPath.zipSplit(norm)?.first ?: norm) else norm
-        if (knownRoots.any { FsPath.isWithin(it, checkPath) }) return true
-        if (FsPath.isDoc(checkPath)) {
-            var cur = com.droid.wayfinder.data.SystemDocumentsBridge.parentOf(checkPath)
-            var steps = 0
-            while (cur != null && steps++ < FsPath.MAX_DEPTH) {
-                val c = cur
-                if (knownRoots.any { FsPath.isWithin(it, c) }) return true
-                cur = com.droid.wayfinder.data.SystemDocumentsBridge.parentOf(c)
-            }
-        }
-        return false
+        return knownRoots.any { FsPath.isWithin(it, checkPath) }
     }
 
     private fun seedKnownDirectories(s: AppState): List<IndexedDirectory> {
         val knownRoots = allKnownRootPaths(s)
-        val pickerMode = s.picker?.mode
         return buildList {
             add(IndexedDirectory(FsPath.RECENTS_ROOT, "Recents", depth = 0, source = DirectorySource.VIRTUAL))
             add(IndexedDirectory(FsPath.STARRED_ROOT, "Starred", depth = 0, source = DirectorySource.VIRTUAL))
             add(IndexedDirectory(FsPath.TRASH_ROOT, "Trash", depth = 0, source = DirectorySource.VIRTUAL))
             add(IndexedDirectory(FsPath.SMB_ROOT, "Network", depth = 0, source = DirectorySource.VIRTUAL))
-            if (s.phoneConnected || s.pairedPhone != null) {
-                val phonePath = s.pairedPhone?.takeIf { it.isMounted && it.path != FsPath.PHONE_ROOT }?.path ?: FsPath.PHONE_ROOT
-                add(IndexedDirectory(FsPath.normalize(phonePath), s.pairedPhone?.name ?: "Phone", depth = 0, source = DirectorySource.ROOT))
-            }
             ColorTag.entries.forEach { tag ->
                 add(IndexedDirectory(FsPath.tagPath(tag), tag.label, depth = 0, source = DirectorySource.VIRTUAL))
             }
@@ -4419,24 +2882,14 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             s.mounts.forEach { m ->
                 add(IndexedDirectory(FsPath.normalize(m.path), m.label, depth = 0, source = DirectorySource.ROOT))
             }
-            s.driveAccounts.filter { it.isMounted }.forEach { acc ->
-                acc.mountPath?.let { mp ->
-                    add(IndexedDirectory(FsPath.normalize(mp), "Drive (${acc.email})", depth = 0, source = DirectorySource.ROOT))
-                }
-            }
             s.oneDriveAccounts.forEach { acc ->
                 add(IndexedDirectory(FsPath.normalize(acc.rootPath), acc.sidebarTitle, depth = 0, source = DirectorySource.ROOT))
             }
-            s.linuxRootPath?.let { lp ->
-                add(IndexedDirectory(FsPath.normalize(lp), "Linux files", depth = 0, source = DirectorySource.ROOT))
-            }
             s.recentFolders.forEach { rf ->
                 val norm = FsPath.normalize(rf)
-                val localCheck = FsPath.zipSplit(norm)?.first ?: norm
                 if (!FsPath.isVirtual(norm) && !trash.isInTrash(norm) &&
                     DirectoryIndex.isIndexablePath(norm) &&
-                    isWithinKnownRoots(norm, knownRoots) &&
-                    (!FsPath.isLocal(localCheck) || !isLexicalPrivateLocalPath(localCheck))
+                    isWithinKnownRoots(norm, knownRoots)
                 ) {
                     add(
                         IndexedDirectory(
@@ -4449,7 +2902,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                     )
                 }
             }
-        }.filter { DirectoryIndex.isAllowedForPicker(it.path, pickerMode) }
+        }
     }
 
     /** Seeds known roots/recents immediately and launches a bounded background BFS across local storage roots. */
@@ -4472,11 +2925,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 directoryIndexing = true,
             )
         }
-        val localRoots = snapshotState.roots
-            .map { it.path }
-            .filter { FsPath.isLocalFile(it) && !isLexicalPrivateLocalPath(it) }
+        // Home and removable drives only: never walk the whole file system ("/").
+        val localRoots = (listOf(primary) + snapshotState.roots.filter { it.removable }.map { it.path })
+            .filter { FsPath.isLocalFile(it) }
         val pinCandidates = snapshotState.pins
-        val pickerMode = snapshotState.picker?.mode
         directoryIndexJob = viewModelScope.launch {
             try {
                 val (pinnedDirs, scanned) = withContext(Dispatchers.IO) {
@@ -4486,15 +2938,11 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                     val pinsResolved = pinCandidates.mapNotNull { rawPin ->
                         val normPin = FsPath.normalize(rawPin)
                         if (!DirectoryIndex.isIndexablePath(normPin) ||
-                            !DirectoryIndex.isAllowedForPicker(normPin, pickerMode) ||
                             FsPath.isVirtual(normPin) ||
                             FsPath.isZip(normPin) ||
                             trash.isInTrash(normPin) ||
                             !isWithinKnownRoots(normPin, rootPathsNow)
                         ) {
-                            return@mapNotNull null
-                        }
-                        if (FsPath.isLocalFile(normPin) && isUnsafeLocalAddressTarget(normPin, rootPathsNow)) {
                             return@mapNotNull null
                         }
                         val isDir = when {
@@ -4520,20 +2968,18 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                             source = DirectorySource.PINNED,
                         )
                     }
-                    val allowedWalkRoots = localRoots.filter { !isUnsafeLocalAddressTarget(it, rootPathsNow) }
                     val walked = DirectoryIndex.scanLocalRoots(
-                        roots = allowedWalkRoots,
+                        roots = localRoots,
                         includeHidden = true,
                         listSubdirectories = overrideFs?.let { fs -> { dirPath -> fs.list(dirPath) } },
                         onShallowPass = { shallow ->
                             if (directoryIndexGen.get() == gen) {
-                                val allowedShallow = shallow.filter { DirectoryIndex.isAllowedForPicker(it.path, pickerMode) }
-                                _state.update { s -> s.copy(directoryIndex = s.directoryIndex.withEntries(pinsResolved + allowedShallow)) }
+                                _state.update { s -> s.copy(directoryIndex = s.directoryIndex.withEntries(pinsResolved + shallow)) }
                             }
                         },
                         isActive = { ioCtx.isActive && directoryIndexGen.get() == gen },
                     )
-                    pinsResolved to walked.filter { DirectoryIndex.isAllowedForPicker(it.path, pickerMode) }
+                    pinsResolved to walked
                 }
                 if (directoryIndexGen.get() == gen) {
                     lastDirectoryScanCompletedMs.set(directoryScanClockMs())
@@ -4567,7 +3013,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 ?.takeIf { norm -> isWithinKnownRoots(norm, knownRoots) }
             ?: return
         if (!DirectoryIndex.isIndexablePath(parentPath) ||
-            !DirectoryIndex.isAllowedForPicker(parentPath, sNow.picker?.mode) ||
             FsPath.isVirtual(parentPath) ||
             FsPath.isZip(parentPath) ||
             trash.isInTrash(parentPath) ||
@@ -4575,7 +3020,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         ) {
             return
         }
-        if (FsPath.isLocal(parentPath) && isLexicalPrivateLocalPath(parentPath)) return
         if (parentPath in liveListedParents || parentPath == activeAddressSegmentParent) return
         val segGen = addressSegmentGen.incrementAndGet()
         addressSegmentJob?.cancel()
@@ -4593,8 +3037,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                         kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
                             runCatching { repo.list(parentPath) }.getOrNull()
                         }
-                    } else if (isUnsafeLocalAddressTarget(parentPath, knownRoots)) {
-                        null
                     } else {
                         runCatching { repo.list(parentPath) }.getOrNull()
                     }
@@ -4616,51 +3058,17 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         }
     }
 
-    private fun isLocalTargetAllowedForAddress(
-        target: String,
-        rootPathsSnap: Collection<String>,
-        pickerMode: PickerMode? = _state.value.picker?.mode,
-    ): Boolean {
-        if (!DirectoryIndex.isAllowedForPicker(target, pickerMode)) return false
+    private fun isLocalTargetAllowedForAddress(target: String, rootPathsSnap: Collection<String>): Boolean {
         val localPart = FsPath.normalize(FsPath.zipSplit(target)?.first ?: target)
-        if (!FsPath.isLocal(localPart)) return true
-        if (!isWithinKnownRoots(localPart, rootPathsSnap)) return false
-        if (isUnsafeLocalAddressTarget(target, rootPathsSnap)) return false
-        if ((pickerMode == PickerMode.OpenTree || pickerMode == PickerMode.CreateDocument) &&
-            archiveTarget(target) != null
-        ) {
-            return false
-        }
-        return true
+        return !FsPath.isLocal(localPart) || isWithinKnownRoots(localPart, rootPathsSnap)
     }
 
     private fun navigateValidatedFromAddress(target: String, rootPathsSnap: List<String>) {
-        val pickerMode = _state.value.picker?.mode
-        if (!DirectoryIndex.isAllowedForPicker(target, pickerMode)) {
-            toast("Can't open this location")
-            setAddressEditing(false)
-            return
-        }
-        if (!FsPath.isLocal(target)) {
+        if (isLocalTargetAllowedForAddress(target, rootPathsSnap)) {
             navigate(target)
-            return
-        }
-        val localPart = FsPath.normalize(FsPath.zipSplit(target)?.first ?: target)
-        if (isLexicalPrivateLocalPath(localPart) || !isWithinKnownRoots(localPart, rootPathsSnap)) {
+        } else {
             toast("Can't open this location")
             setAddressEditing(false)
-            return
-        }
-        viewModelScope.launch {
-            val allowed = withContext(Dispatchers.IO) {
-                isLocalTargetAllowedForAddress(target, rootPathsSnap, pickerMode)
-            }
-            if (allowed) {
-                navigate(target)
-            } else {
-                toast("Can't open this location")
-                setAddressEditing(false)
-            }
         }
     }
 
@@ -4680,9 +3088,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         if (trimmed.startsWith("/") || trimmed.startsWith("~") || trimmed.startsWith("\\")) return true
         val slashNorm = trimmed.replace('\\', '/')
         val rawSegs = slashNorm.split('/').filter { it.isNotEmpty() }
-        if (rawSegs.any { it == "." || it == ".." || it == ".Wayfinder-Trash" }) return true
-        if (DirectoryIndex.hasRestrictedAndroidAppSegment("/" + rawSegs.joinToString("/"))) return true
-        if (slashNorm.equals("phone", ignoreCase = true) || slashNorm.startsWith("phone/", ignoreCase = true)) return true
+        if (rawSegs.any { it == "." || it == ".." }) return true
         return s.rootLabels.values.any { label ->
             label.isNotBlank() && (
                 slashNorm.equals(label, ignoreCase = true) ||
@@ -4715,7 +3121,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             return true
         }
         if (s.mounts.any { m ->
-                !m.saf && RemoteUri.rootOf(m.path)?.substringAfter("://")?.let { auth ->
+                RemoteUri.rootOf(m.path)?.substringAfter("://")?.let { auth ->
                     auth.equals(firstSeg, ignoreCase = true) ||
                         RemoteUri.splitAuthority(auth, Protocol.SMB.defaultPort).first.equals(firstSeg, ignoreCase = true)
                 } == true
@@ -4745,7 +3151,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             return
         }
         val sNow = _state.value
-        val pickerMode = sNow.picker?.mode
         val rootPathsSnap = allKnownRootPaths(sNow)
         if (userPickedSuggestion && suggestionPath != null) {
             navigateValidatedFromAddress(suggestionPath, rootPathsSnap)
@@ -4763,10 +3168,10 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             }
             viewModelScope.launch {
                 val chosen = withContext(Dispatchers.IO) {
-                    val directOk = isLocalTargetAllowedForAddress(direct, rootPathsSnap, pickerMode) &&
+                    val directOk = isLocalTargetAllowedForAddress(direct, rootPathsSnap) &&
                         runCatching { repo.fs(direct).exists(direct) }.getOrDefault(false)
                     if (directOk) direct
-                    else if (isLocalTargetAllowedForAddress(suggestionPath, rootPathsSnap, pickerMode)) suggestionPath
+                    else if (isLocalTargetAllowedForAddress(suggestionPath, rootPathsSnap)) suggestionPath
                     else null
                 }
                 if (chosen != null) {
@@ -4790,11 +3195,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
         }
         val relCandidate = resolveAddress(trimmed, sNow, allowPrimaryRelativeFallback = true)
         if (relCandidate != null) {
-            val localPart = FsPath.normalize(FsPath.zipSplit(relCandidate)?.first ?: relCandidate)
-            if (!DirectoryIndex.isAllowedForPicker(relCandidate, pickerMode) ||
-                (FsPath.isLocal(localPart) &&
-                    (isLexicalPrivateLocalPath(localPart) || !isWithinKnownRoots(localPart, rootPathsSnap)))
-            ) {
+            if (!isLocalTargetAllowedForAddress(relCandidate, rootPathsSnap)) {
                 toast("Can't open this location")
                 setAddressEditing(false)
                 return
@@ -4803,9 +3204,7 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             val firstSeg = trimmed.replace('\\', '/').substringBefore('/').trim()
             viewModelScope.launch {
                 val (status, topLevelExists) = withContext(Dispatchers.IO) {
-                    if (!isLocalTargetAllowedForAddress(relCandidate, rootPathsSnap, pickerMode)) {
-                        -1 to false
-                    } else if (runCatching { repo.fs(relCandidate).exists(relCandidate) }.getOrDefault(false)) {
+                    if (runCatching { repo.fs(relCandidate).exists(relCandidate) }.getOrDefault(false)) {
                         1 to true
                     } else {
                         val topExists = primaryRoot != null && FsPath.isSafeName(firstSeg) &&
@@ -4815,10 +3214,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
                 }
                 when (status) {
                     1 -> navigate(relCandidate)
-                    -1 -> {
-                        toast("Can't open this location")
-                        setAddressEditing(false)
-                    }
                     else -> {
                         if (canBareInputFallbackToNetwork(trimmed, _state.value, topLevelExists)) {
                             if (!openAddress(trimmed)) {
@@ -4895,21 +3290,20 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
 
     /** Eject: disconnects and hides a mount (saved servers stay available in the Connect dialog). */
     fun eject(m: Mount) {
-        if (m.saf) unmountSaf(m.key) else { servers.setMounted(m.key, false); disconnectKey(m.key) }
+        servers.setMounted(m.key, false); disconnectKey(m.key)
         leave(m.path)
         refreshMounts()
-        toast(if (m.saf) str(com.droid.wayfinder.R.string.toast_unmounted_label, m.label) else str(com.droid.wayfinder.R.string.toast_disconnected_label, m.label))
+        toast(str(com.droid.wayfinder.R.string.toast_disconnected_label, m.label))
     }
 
     /** Forget: removes the mount and any remembered credentials. */
     fun forgetMount(m: Mount) {
-        if (m.saf) unmountSaf(m.key) else { servers.forget(m.key); disconnectKey(m.key); recentHosts.remove(m.key) }
-        val rootToLeave = if (!m.saf) (RemoteUri.rootOf(m.path) ?: m.path) else m.path
-        leave(rootToLeave)
+        servers.forget(m.key); disconnectKey(m.key); recentHosts.remove(m.key)
+        leave(RemoteUri.rootOf(m.path) ?: m.path)
         refreshMounts()
     }
 
-    // ---------------------------------------------------------------- cloud / SAF mounts, Google Drive & Microsoft OneDrive
+    // ---------------------------------------------------------------- cloud accounts (Microsoft OneDrive, Dropbox)
 
     fun openExternalUrl(url: String) {
         if (url.isNotBlank()) emit(UiEvent.OpenExternalUrl(url))
@@ -5333,546 +3727,6 @@ class BrowserViewModel(private val app: Application, private val handle: SavedSt
             }
         }
     }
-
-    fun requestGoogleAccountSignIn() {
-        setCompactSidebarOpen(false)
-        emit(UiEvent.PickGoogleAccount)
-    }
-
-    fun onGoogleAccountPicked(email: String?) {
-        refreshMounts()
-        if (!email.isNullOrBlank()) {
-            val existing = _state.value.driveAccounts.firstOrNull { it.email.equals(email, ignoreCase = true) }
-            if (existing != null && existing.isMounted && existing.mountPath != null) {
-                navigate(existing.mountPath)
-            } else {
-                requestMountSaf(email)
-            }
-        }
-    }
-
-    fun openDriveAccount(acc: com.droid.wayfinder.data.DriveAccount) {
-        if (acc.isMounted && acc.mountPath != null) {
-            navigate(acc.mountPath)
-        } else {
-            requestMountSaf(acc.email)
-        }
-    }
-
-    fun openPairedPhone(phone: com.droid.wayfinder.data.PairedPhone) {
-        if (phone.isMounted && phone.path != FsPath.PHONE_ROOT) {
-            navigate(phone.path)
-        } else {
-            navigate(FsPath.PHONE_ROOT)
-        }
-    }
-
-    fun requestMountPhoneStorage(phone: com.droid.wayfinder.data.PairedPhone? = _state.value.pairedPhone) {
-        setCompactSidebarOpen(false)
-        // QuickAccessDocumentsProvider omits FLAG_SUPPORTS_IS_CHILD on user builds, so folder-tree
-        // mounting via ACTION_OPEN_DOCUMENT_TREE targets MTP (or another tree-capable provider).
-        val targetAuth = phone?.authority?.takeIf { it != PhoneDetector.QUICK_ACCESS_AUTHORITY }
-            ?: PhoneDetector.MTP_AUTHORITY
-        // Only pass a valid 2-segment DocumentsContract.buildRootUri(authority, rootId) when a concrete
-        // rootId is discoverable; passing 1-segment buildRootsUri causes DocumentsUI to fall back to its
-        // last-accessed folder (e.g. Movies).
-        val initialUri = runCatching {
-            val root = com.droid.wayfinder.data.SystemDocumentsBridge.discoverRoots(app)
-                .firstOrNull { it.authority == targetAuth && it.rootId.isNotBlank() }
-            root?.let { android.provider.DocumentsContract.buildRootUri(targetAuth, it.rootId) }
-        }.getOrNull()
-        emit(UiEvent.PickDocumentTree(initialUri = initialUri))
-    }
-
-    fun openCrossDevicePhoneInSystemFiles() {
-        setCompactSidebarOpen(false)
-        emit(UiEvent.OpenSystemPhoneFiles)
-    }
-
-    fun requestImportFromPhone() {
-        setCompactSidebarOpen(false)
-        val initialUri = PhoneDetector.buildInitialQuickAccessRootUri(settings.lastQuickAccessRootId)
-        emit(UiEvent.ImportPhoneDocuments(initialUri = initialUri))
-    }
-
-    fun requestMountLinuxFiles() {
-        setCompactSidebarOpen(false)
-        val auth = _state.value.linuxProviderAuthority
-            ?: GooglebookEcosystem.findInstalledLinuxProviderAuthority(app)
-        val initialUri = auth?.let {
-            runCatching { GooglebookEcosystem.buildInitialLinuxRootUri(it) }.getOrNull()
-        }
-        emit(UiEvent.PickDocumentTree(initialUri = initialUri))
-    }
-
-    /**
-     * Streams documents selected via `ACTION_OPEN_DOCUMENT` (such as wireless Cross-Device
-     * `QuickAccessDocumentsProvider` items on `user` builds) into the active writable local
-     * directory, or `<primaryStorage>/Download` when viewing a virtual/read-only root.
-     */
-    fun importExternalUrisToDownloads(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        uris.forEach { uri ->
-            PhoneDetector.extractQuickAccessRootId(uri)?.let { settings.lastQuickAccessRootId = it }
-        }
-        val currentPath = tab.path
-        val destDir = if (
-            FsPath.isLocalFile(currentPath) &&
-            !FsPath.isReadOnly(currentPath) &&
-            !trash.isInTrash(currentPath) &&
-            File(currentPath).isDirectory
-        ) {
-            currentPath
-        } else {
-            File(primary, Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }.path
-        }
-        launchOp(
-            title = "Importing",
-            work = { report ->
-                val created = mutableListOf<String>()
-                for ((idx, uri) in uris.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    var displayName: String? = null
-                    var declaredSize = 0L
-                    runCatching {
-                        app.contentResolver.query(
-                            uri,
-                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                            null,
-                            null,
-                            null,
-                        )?.use { c ->
-                            if (c.moveToFirst()) {
-                                val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                if (nameIdx >= 0 && !c.isNull(nameIdx)) displayName = c.getString(nameIdx)
-                                val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
-                                if (sizeIdx >= 0 && !c.isNull(sizeIdx)) declaredSize = c.getLong(sizeIdx).coerceAtLeast(0L)
-                            }
-                        }
-                    }
-                    val baseName = sanitizeImportedFileName(
-                        displayName ?: uri.lastPathSegment?.substringAfterLast(':'),
-                    )
-                    val finalName = ops.uniqueName(destDir, baseName)
-                    val targetFile = File(destDir, finalName)
-                    report(Progress("Importing", 0L, declaredSize, idx, uris.size, finalName))
-                    try {
-                        val inp = app.contentResolver.openInputStream(uri)
-                            ?: throw java.io.IOException("Couldn't read \"$finalName\"")
-                        inp.use { src ->
-                            targetFile.outputStream().use { dst ->
-                                val buf = ByteArray(128 * 1024)
-                                var copied = 0L
-                                while (true) {
-                                    currentCoroutineContext().ensureActive()
-                                    val n = src.read(buf)
-                                    if (n < 0) break
-                                    dst.write(buf, 0, n)
-                                    copied += n
-                                    report(Progress("Importing", copied, declaredSize, idx, uris.size, finalName))
-                                }
-                            }
-                        }
-                    } catch (t: Throwable) {
-                        runCatching { targetFile.delete() }
-                        throw t
-                    }
-                    created += targetFile.path
-                }
-                created
-            },
-            after = { imported ->
-                if (imported.isNotEmpty()) {
-                    record(Undo.Created(imported))
-                    if (tab.path != destDir) {
-                        navigate(destDir, select = imported.first())
-                    }
-                    updateTab(tab.id) {
-                        it.copy(selection = imported.toSet(), focused = imported.first())
-                    }
-                    toast("Imported ${imported.size} file(s) to ${FsPath.name(destDir)}", undo = true)
-                }
-            },
-        )
-    }
-
-    fun requestMountSaf(accountEmail: String? = null) {
-        // Google Drive always explains why the top-level "My Drive" can't be mounted by a non-system app.
-        if (accountEmail != null || settings.showSafMountTip) {
-            showDialog(Dialog.SafMountTip(accountEmail))
-        } else {
-            confirmSafMountTip(dontShowAgain = false, accountEmail = accountEmail)
-        }
-    }
-
-    fun confirmSafMountTip(dontShowAgain: Boolean, accountEmail: String? = null) {
-        if (dontShowAgain) setShowSafMountTip(false)
-        if (_state.value.dialog is Dialog.SafMountTip) {
-            dismissDialog()
-        }
-        pendingMountAccount = accountEmail
-        val initialUri = if (accountEmail != null) {
-            runCatching {
-                GoogleDriveManager.buildInitialDriveRootUri(app, accountEmail, safMounts)
-            }.getOrNull()
-        } else {
-            null
-        }
-        emit(UiEvent.PickDocumentTree(initialUri = initialUri, accountEmail = accountEmail))
-    }
-
-    /** Keeps access to a tree picked with ACTION_OPEN_DOCUMENT_TREE and mounts it as `saf://<id>`. */
-    fun mountSaf(rawUri: Uri) {
-        val cr = app.contentResolver
-        val auth = rawUri.authority.orEmpty()
-        val uri = if (auth.contains('@')) rawUri.buildUpon().authority(auth.substringAfter('@')).build() else rawUri
-        val rw = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        val persisted = listOf(uri, rawUri).distinct().any { candidate ->
-            try {
-                cr.takePersistableUriPermission(candidate, rw)
-                true
-            } catch (_: SecurityException) {
-                try {
-                    cr.takePersistableUriPermission(candidate, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    true
-                } catch (_: SecurityException) {
-                    false
-                }
-            }
-        }
-        if (!persisted && cr.persistedUriPermissions.none { it.uri == uri }) {
-            toast("Couldn't keep access to this location"); return
-        }
-        safMounts.firstOrNull { it.uri == uri.toString() }?.let {
-            if (_state.value.dialog is Dialog.Settings) closeSettings()
-            refreshMounts()
-            navigate(it.path)
-            return
-        }
-        viewModelScope.launch {
-            val targetAcc = pendingMountAccount
-            pendingMountAccount = null
-            val label = withContext(Dispatchers.IO) {
-                val treeId = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrDefault("")
-                val provider = SafLabels.providerLabel(uri.authority.orEmpty(), treeId)
-                val name = GoogleDriveManager.queryTreeDisplayName(app, uri)
-                when {
-                    targetAcc != null -> if (!name.isNullOrBlank() && name != targetAcc) "Drive ($targetAcc) · $name" else "Drive ($targetAcc)"
-                    !name.isNullOrBlank() && name.contains("@") && uri.authority == GoogleDriveManager.DOCS_AUTHORITY -> "Drive ($name)"
-                    name.isNullOrBlank() || name == provider -> provider
-                    else -> "$provider · $name"
-                }
-            }
-            val m = SafMount(java.util.UUID.randomUUID().toString().replace("-", "").take(8), label, uri.toString())
-            safMounts = safMounts + m
-            settings.safMounts = safMounts
-            if (_state.value.dialog is Dialog.Settings) closeSettings()
-            refreshMounts()
-            navigate(m.path)
-            toast(str(com.droid.wayfinder.R.string.toast_mounted_label, label))
-        }
-    }
-
-    private fun unmountSaf(id: String) {
-        val m = safMounts.firstOrNull { it.id == id } ?: return
-        runCatching {
-            app.contentResolver.releasePersistableUriPermission(
-                Uri.parse(m.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
-        }
-        safMounts = safMounts - m
-        settings.safMounts = safMounts
-        saf.disconnect(id)
-    }
-
-    // ---------------------------------------------------------------- picker mode (GET_CONTENT / OPEN_DOCUMENT / OPEN_DOCUMENT_TREE / CREATE_DOCUMENT)
-
-    private fun mimeOf(name: String): String? =
-        android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
-
-    /** True if the requesting app accepts [e] (light MIME check on the file extension). */
-    fun acceptsForPick(e: FileEntry): Boolean = !e.isDir && MimeFilter.matches(mimeOf(e.name), picker?.mimeTypes.orEmpty())
-
-    /** Files of the current selection that can be returned ("Select File" is enabled when non-empty). */
-    fun pickableSelection(): List<FileEntry> =
-        tab.selectedEntries(hidden).filter { !it.isDir && !it.isServer && !it.isShare && acceptsForPick(it) }
-            .let { if (picker?.allowMultiple == true) it else it.take(1) }
-
-    fun pickSelection() = pick(tab.selectedEntries(hidden).filter { !it.isDir && !it.isServer && !it.isShare })
-
-    fun setCreateFileName(name: String) {
-        _state.update { it.copy(createFileName = name) }
-    }
-
-    /** True when the active folder (or single selected subfolder) can be granted via ACTION_OPEN_DOCUMENT_TREE. */
-    fun canPickFolder(folderPath: String = targetTreeFolder()): Boolean {
-        if (FsPath.isVirtual(folderPath) || FsPath.isZip(folderPath) || trash.isInTrash(folderPath)) return false
-        if (FsPath.isLocalFile(folderPath) && (FileInfo.isSymlink(folderPath) || isPrivatePath(folderPath))) return false
-        return FsPath.isLocalFile(folderPath) || folderPath.startsWith("doc://") || folderPath.startsWith("saf://")
-    }
-
-    fun targetTreeFolder(): String =
-        tab.selectedEntries(hidden).singleOrNull()?.takeIf { it.isDir && !it.isServer && !it.isShare }?.path ?: tab.path
-
-    /** Returns the selected (or active) folder tree URI to the calling app for ACTION_OPEN_DOCUMENT_TREE. */
-    fun pickCurrentFolder() {
-        val p = picker ?: return
-        if (p.mode != com.droid.wayfinder.data.PickerMode.OpenTree) return
-        val folder = targetTreeFolder()
-        if (!canPickFolder(folder)) {
-            toast(str(com.droid.wayfinder.R.string.toast_select_tree_folder)); return
-        }
-        val uri = com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(
-            path = folder,
-            tree = true,
-            safMounts = safMounts,
-            primaryStorageRoot = primary,
-        )
-        emit(UiEvent.PickTreeResult(folder, uri))
-    }
-
-    /** Creates the target document in the active folder and returns its URI for ACTION_CREATE_DOCUMENT. */
-    fun confirmCreateDocument() {
-        val p = picker ?: return
-        if (p.mode != com.droid.wayfinder.data.PickerMode.CreateDocument) return
-        val dir = tab.path
-        if (FsPath.isReadOnly(dir) || trash.isInTrash(dir)) {
-            toast("Cannot save files in this location"); return
-        }
-        if (FsPath.isLocalFile(dir) && (
-                FileInfo.isSymlink(dir) ||
-                    isPrivatePath(dir) ||
-                    (!isDirectlyServableByFileProvider(dir) &&
-                        com.droid.wayfinder.data.LocalUriResolver.findPersistedTreeDocumentUri(
-                            ctx = app,
-                            path = dir,
-                            primaryStorageRoot = primary,
-                            requireWrite = true,
-                        ) == null)
-                )
-        ) {
-            toast("Cannot save files in this location"); return
-        }
-        val name = _state.value.createFileName.trim()
-        val err = FsPath.nameError(name)
-        if (err != null) {
-            toast(err); return
-        }
-        val requestedMime = p.mimeTypes.firstOrNull { it.isNotBlank() && it != "*/*" }
-            ?: mimeOf(name)
-            ?: "application/octet-stream"
-        val candidatePath = FsPath.child(dir, name)
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val createdPath = if (dir.startsWith("doc://")) {
-                        docFs.createFileWithMime(candidatePath, requestedMime)
-                    } else {
-                        repo.fs(dir).createFile(candidatePath)
-                        candidatePath
-                    }
-                    val uri = if (FsPath.isLocalFile(createdPath)) {
-                        com.droid.wayfinder.data.LocalUriResolver.findPersistedTreeDocumentUri(
-                            ctx = app,
-                            path = createdPath,
-                            primaryStorageRoot = primary,
-                            requireWrite = true,
-                        ) ?: com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(
-                            path = createdPath,
-                            tree = false,
-                            safMounts = safMounts,
-                            primaryStorageRoot = primary,
-                        )
-                    } else {
-                        com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(
-                            path = createdPath,
-                            tree = false,
-                            safMounts = safMounts,
-                            primaryStorageRoot = primary,
-                        )
-                    }
-                    createdPath to uri
-                }
-            }
-            result.onSuccess { (createdPath, uri) ->
-                load(tab.id, select = createdPath)
-                emit(UiEvent.CreateDocumentResult(createdPath, uri, requestedMime))
-            }.onFailure { e ->
-                if (e is CancellationException) throw e
-                toast(e.message ?: "Couldn't create file")
-            }
-        }
-    }
-
-    /** Returns [entries] to the calling app; network / archive files are downloaded to the cache first. */
-    fun pick(entries: List<FileEntry>) {
-        val p = picker ?: return
-        val files = entries.filter { !it.isDir }
-        if (files.isEmpty()) { toast("Select a file"); return }
-        if (!p.allowMultiple && files.size > 1) { toast("The requesting app accepts a single file"); return }
-        if (files.any { !acceptsForPick(it) }) { toast("The requesting app expects ${p.description ?: "a different kind of file"}"); return }
-        // Never hand out symbolic links or the app's private files (settings, saved servers) to external apps.
-        if (files.any { FsPath.isLocalFile(it.path) && isUnsafeToExpose(it.path) }) { toast("This file can't be shared"); return }
-        val cachedPerms = runCatching { app.contentResolver.persistedUriPermissions }.getOrDefault(emptyList())
-        fun isServableForPick(path: String): Boolean =
-            FsPath.isLocalFile(path) && (
-                isDirectlyServableByFileProvider(path) ||
-                    com.droid.wayfinder.data.LocalUriResolver.findPersistedTreeDocumentUri(
-                        ctx = app,
-                        path = path,
-                        primaryStorageRoot = primary,
-                        requireWrite = false,
-                        cachedPerms = cachedPerms,
-                    ) != null
-                )
-        val directLocal = files.filter { isServableForPick(it.path) }.map { it.path }
-        val toStage = files.filter { !isServableForPick(it.path) }.map { it.path }
-        if (toStage.isEmpty()) { emit(UiEvent.PickResult(directLocal)); return }
-        val hasZip = toStage.any { FsPath.isZip(it) }
-        var usedEncryptedDir = false
-        launchOp(
-            title = "Downloading",
-            work = { report ->
-                if (hasZip) {
-                    for (src in toStage) {
-                        if (FsPath.isZip(src)) {
-                            if (repo.zip.hasEncryptedEntry(src)) usedEncryptedDir = true
-                            if (repo.zip.needsPassword(src)) {
-                                val split = FsPath.zipSplit(src)
-                                throw ZipPasswordRequiredException(
-                                    archivePath = split?.first ?: src,
-                                    wrongPassword = false,
-                                    targetInnerPath = repo.zip.firstLockedInnerPath(src) ?: split?.second?.ifEmpty { null },
-                                )
-                            }
-                        }
-                    }
-                }
-                val base = File(app.cacheDir, if (usedEncryptedDir) "picker/enc" else "picker")
-                val now = System.currentTimeMillis()
-                val ttl = if (usedEncryptedDir) {
-                    com.droid.wayfinder.data.CacheJanitor.PICKER_ENC_TTL_MS
-                } else {
-                    com.droid.wayfinder.data.CacheJanitor.DEFAULT_TTL_MS
-                }
-                base.listFiles()?.filter { it.name != "enc" && now - it.lastModified() > ttl }?.forEach { FileInfo.deleteTree(it) }
-                val dir = File(base, now.toString()).apply { mkdirs() }
-                ops.transfer(toStage, dir.path, move = false, conflict = Conflict.KeepBoth, onProgress = report).map { it.target }
-            },
-            onPasswordRequired = { e ->
-                promptZipPassword(
-                    archivePath = e.archivePath,
-                    targetInnerPath = e.targetInnerPath,
-                    error = zipPasswordErrorMessage(e),
-                ) { pick(entries) }
-            },
-        ) { got ->
-            emit(UiEvent.PickResult(directLocal + got))
-        }
-    }
-
-    fun cancelPick() = emit(UiEvent.PickCancel)
-
-    /** True when [path] is a safe local path covered by `res/xml/file_paths.xml` so [androidx.core.content.FileProvider] can serve it directly. */
-    internal fun isDirectlyServableByFileProvider(path: String): Boolean {
-        if (!FsPath.isLocalFile(path) || isUnsafeToExpose(path)) return false
-        val target = runCatching { File(path).canonicalPath }.getOrDefault(FsPath.normalize(path))
-        val configuredRoots = listOfNotNull(
-            runCatching { Environment.getExternalStorageDirectory().canonicalPath }.getOrNull() ?: primary,
-            runCatching { app.getExternalFilesDir(null)?.canonicalPath }.getOrNull(),
-        )
-        return configuredRoots.any { root -> FsPath.isWithin(root, target) }
-    }
-
-    /**
-     * Verifies off-main-thread that [entry] is a safe, non-symlink regular local file (`S_ISREG`)
-     * outside Wayfinder's private app storage — rejecting symlinks, named FIFOs, and internal app data.
-     */
-    internal fun isSafeLocalRegularFile(entry: FileEntry): Boolean {
-        if (entry.isDir || entry.isLink || !FsPath.isLocalFile(entry.path)) return false
-        if (entry.mode != 0 && FileInfo.typeChar(entry.mode) != '-') return false
-        if (!FileInfo.isRegularFileNoFollow(entry.path)) return false
-        return !isUnsafeToExpose(entry.path)
-    }
-
-    /**
-     * Verifies off-main-thread that [entry] is a real, non-symlink local directory (`S_ISDIR`)
-     * outside Wayfinder's private app storage — rejecting directory symlinks and internal app data.
-     */
-    internal fun isSafeLocalDirectory(entry: FileEntry): Boolean {
-        if (!entry.isDir || entry.isLink || !FsPath.isLocalFile(entry.path)) return false
-        if (entry.mode != 0 && FileInfo.typeChar(entry.mode) != 'd') return false
-        if (!FileInfo.isDirectoryNoFollow(entry.path)) return false
-        return !isUnsafeToExpose(entry.path)
-    }
-
-    /** True for symbolic links or files resolving inside the app's private storage, which must never leave the app. */
-    internal fun isUnsafeToExpose(path: String): Boolean {
-        if (FileInfo.isSymlink(path)) return true
-        return isPrivatePath(path)
-    }
-
-    private fun isStagedViewArchiveZip(path: String): Boolean {
-        val zipParts = FsPath.zipSplit(path) ?: return false
-        val stagedArchiveDir = FsPath.normalize(File(app.cacheDir, "view-archive").path)
-        val archiveFile = FsPath.normalize(zipParts.first)
-        return archiveFile != stagedArchiveDir && FsPath.isWithin(stagedArchiveDir, archiveFile)
-    }
-
-    /** Pure lexical check (no disk I/O) for app-private or protected system directories. */
-    private fun isLexicalPrivateLocalPath(path: String): Boolean {
-        val norm = FsPath.normalize(path)
-        return privateLocalDataDirs.any { FsPath.isWithin(it, norm) } ||
-            DirectoryIndex.hasRestrictedAndroidAppSegment(norm)
-    }
-
-    /** True for files in the app's internal/device-protected storage (resolving links) or system private roots. */
-    private fun isPrivatePath(path: String): Boolean {
-        if (isLexicalPrivateLocalPath(path)) return true
-        val canonical = FsPath.normalize(runCatching { File(path).canonicalPath }.getOrDefault(path))
-        if (DirectoryIndex.hasRestrictedAndroidAppSegment(canonical)) return true
-        return privateLocalDataDirs.any { root ->
-            val canonRoot = FsPath.normalize(runCatching { File(root).canonicalPath }.getOrDefault(root))
-            FsPath.isWithin(canonRoot, canonical) || FsPath.isWithin(root, canonical)
-        }
-    }
-
-    private fun isUnsafeLocalLoadTarget(path: String, stopRoots: Collection<String>): Boolean {
-        if (isStagedViewArchiveZip(path)) {
-            val stagedArchiveDir = FsPath.normalize(File(app.cacheDir, "view-archive").path)
-            val archiveFile = FsPath.normalize(FsPath.zipSplit(path)!!.first)
-            return FileInfo.isSymlink(stagedArchiveDir) || FileInfo.isSymlink(archiveFile)
-        }
-        return isUnsafeLocalAddressTarget(path, stopRoots)
-    }
-
-    /**
-     * Off-main-thread check for local address bar / directory index targets: rejects app-private or protected
-     * system paths (both lexical and canonical) and any path whose leaf or intermediate segment inside storage
-     * roots is a symbolic link.
-     */
-    private fun isUnsafeLocalAddressTarget(path: String, stopRoots: Collection<String>): Boolean {
-        val localPart = FsPath.normalize(FsPath.zipSplit(path)?.first ?: path)
-        if (!FsPath.isLocal(localPart)) return false
-        if (isPrivatePath(localPart)) return true
-        val overrideFs = FileRepository.localTestOverride
-        val stopSet = buildSet {
-            stopRoots.forEach { add(FsPath.normalize(it)) }
-            System.getProperty("java.io.tmpdir")?.takeIf { it.isNotBlank() }?.let { add(FsPath.normalize(it)) }
-        }
-        var cur: File? = File(localPart)
-        var steps = 0
-        while (cur != null && steps++ <= FsPath.MAX_DEPTH) {
-            val curNorm = FsPath.normalize(cur.path)
-            if (FileInfo.isSymlink(curNorm)) return true
-            if (overrideFs != null && runCatching { overrideFs.stat(curNorm)?.isLink == true }.getOrDefault(false)) {
-                return true
-            }
-            if (curNorm in stopSet) break
-            cur = cur.parentFile
-        }
-        return false
-    }
 }
 
 internal fun sanitizeImportedFileName(raw: String?, fallback: String = "imported-file"): String {
@@ -5898,4 +3752,45 @@ internal fun sanitizeImportedFileName(raw: String?, fallback: String = "imported
         }
     }.trim().ifEmpty { fallback }
     return (base + ext).takeIf { FsPath.nameError(it) == null } ?: fallback
+}
+
+// ── Search ──
+private const val MAX_SEARCHABLE_TEXT_BYTES = 64L * 1024L
+private const val MAX_SNIPPET_READ_BYTES = 8192
+
+/**
+ * True when [entry] matches the folded search query [foldedNeedle] by name (substring or all words),
+ * by its subtitle, or by the first bytes of a small local text or code file.
+ */
+private fun matchesSearchQuery(entry: FileEntry, foldedNeedle: String): Boolean {
+    if (foldedNeedle.isBlank()) return true
+    val foldedName = foldForSearch(entry.name)
+    if (foldedName.contains(foldedNeedle)) return true
+
+    val foldedSubtitle = entry.subtitle?.let { foldForSearch(it) }.orEmpty()
+    if (foldedSubtitle.isNotEmpty() && foldedSubtitle.contains(foldedNeedle)) return true
+
+    val tokens = foldedNeedle.split(' ').filter { it.isNotEmpty() }
+    val combinedMeta = if (foldedSubtitle.isEmpty()) foldedName else "$foldedName $foldedSubtitle"
+    if (tokens.size > 1 && tokens.all { combinedMeta.contains(it) }) return true
+
+    if (!entry.isDir && !entry.isLink && FsPath.isLocalFile(entry.path) &&
+        entry.size in 1..MAX_SEARCHABLE_TEXT_BYTES &&
+        (entry.kind == FileKind.Text || entry.kind == FileKind.Code)
+    ) {
+        val snippet = runCatching {
+            File(entry.path).inputStream().use { inp ->
+                val buf = ByteArray(MAX_SNIPPET_READ_BYTES)
+                val n = inp.read(buf).coerceAtLeast(0)
+                if (n <= 0) null else String(buf, 0, n, Charsets.UTF_8)
+            }
+        }.getOrNull()
+        if (!snippet.isNullOrBlank()) {
+            val foldedSnippet = foldForSearch(snippet)
+            if (foldedSnippet.contains(foldedNeedle)) return true
+            val fullHaystack = "$combinedMeta $foldedSnippet"
+            if (tokens.size > 1 && tokens.all { fullHaystack.contains(it) }) return true
+        }
+    }
+    return false
 }

@@ -3,21 +3,6 @@
 
 package com.droid.wayfinder.ui
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Point
-import android.graphics.RectF
-import android.graphics.Typeface
-import android.net.Uri
-import android.os.Process
-import android.provider.DocumentsContract
-import android.view.View
-import android.webkit.MimeTypeMap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -57,13 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draganddrop.DragAndDropEvent
-import androidx.compose.ui.draganddrop.DragAndDropTarget
-import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.draganddrop.dragAndDropTarget
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -83,12 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import androidx.core.content.FileProvider
-import com.droid.wayfinder.data.FileInfo
-import com.droid.wayfinder.data.FsPath
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 import kotlin.math.roundToInt
 
 internal const val TOOLTIP_TEST_TAG = "wayfinder_hover_tooltip"
@@ -98,90 +74,15 @@ internal const val SCROLLBAR_TRACK_TAG_PREFIX = "wayfinder_scrollbar_track_"
 /** Unique window identifier for distinguishing same-window drags from cross-window / external drags. */
 internal val LocalWindowDragId = staticCompositionLocalOf { 0 }
 
-/** Local state attached to [View.startDragAndDrop] so same-window drop targets continue to work seamlessly. */
-internal data class WayfinderDragLocalState(
-    val windowId: Int,
-    val paths: List<String>,
-    val initialCopyMode: Boolean = false,
-)
-
-/** Bridges Android [View.startDragAndDrop] sessions originating in the same window back into [DragController]. */
+/** Lets Ctrl/Meta toggle copy mode while an in-window drag is active. */
 @Composable
-internal fun Modifier.sameWindowDragBridge(drag: DragController, windowDragId: Int): Modifier {
-    val target = remember(drag, windowDragId) {
-        object : DragAndDropTarget {
-            private var sessionPaths: List<String> = emptyList()
-            private var lastCopyMode: Boolean = false
-
-            override fun onStarted(event: DragAndDropEvent) {
-                val de = event.toAndroidDragEvent()
-                val local = de.localState as? WayfinderDragLocalState ?: return
-                if (local.windowId == windowDragId) {
-                    sessionPaths = local.paths
-                    lastCopyMode = local.initialCopyMode
-                    drag.start(local.paths, Offset(de.x, de.y), local.initialCopyMode)
-                }
-            }
-
-            override fun onEntered(event: DragAndDropEvent) {
-                val de = event.toAndroidDragEvent()
-                if (!drag.active && sessionPaths.isNotEmpty()) {
-                    drag.start(sessionPaths, Offset(de.x, de.y), lastCopyMode)
-                }
-            }
-
-            override fun onMoved(event: DragAndDropEvent) {
-                val de = event.toAndroidDragEvent()
-                if (!drag.active && sessionPaths.isNotEmpty()) {
-                    drag.start(sessionPaths, Offset(de.x, de.y), lastCopyMode)
-                } else {
-                    lastCopyMode = drag.copyMode
-                    drag.move(Offset(de.x, de.y), drag.copyMode)
-                }
-            }
-
-            override fun onExited(event: DragAndDropEvent) {
-                if (drag.active) {
-                    lastCopyMode = drag.copyMode
-                    drag.cancel()
-                }
-            }
-
-            override fun onDrop(event: DragAndDropEvent): Boolean {
-                val de = event.toAndroidDragEvent()
-                if (!drag.active && sessionPaths.isNotEmpty()) {
-                    drag.start(sessionPaths, Offset(de.x, de.y), lastCopyMode)
-                } else {
-                    drag.move(Offset(de.x, de.y), drag.copyMode)
-                }
-                val hadHover = drag.hover != null
-                sessionPaths = emptyList()
-                drag.finish()
-                return hadHover
-            }
-
-            override fun onEnded(event: DragAndDropEvent) {
-                sessionPaths = emptyList()
-                lastCopyMode = false
-                drag.cancel()
-            }
+internal fun Modifier.sameWindowDragBridge(drag: DragController, windowDragId: Int): Modifier =
+    this.onPreviewKeyEvent { e ->
+        if (drag.active) {
+            drag.updateCopyMode(e.isCtrlPressed || e.isMetaPressed)
         }
+        false
     }
-    return this
-        .onPreviewKeyEvent { e ->
-            if (drag.active) {
-                drag.updateCopyMode(e.isCtrlPressed || e.isMetaPressed)
-            }
-            false
-        }
-        .dragAndDropTarget(
-            shouldStartDragAndDrop = { e ->
-                val local = runCatching { e.toAndroidDragEvent().localState as? WayfinderDragLocalState }.getOrNull()
-                local != null && local.windowId == windowDragId
-            },
-            target = target,
-        )
-}
 
 /**
  * Wraps an icon-only or compact control with a high-contrast desktop hover tooltip that clamps inside
@@ -640,202 +541,6 @@ private fun VerticalScrollbarTrack(
     }
 }
 
-// ------------------------------------------------------------------ Cross-App Outbound Drag & Drop
-
-private const val MAX_OUTBOUND_DRAG_URIS = 128
-
-/**
- * Builds outbound [ClipData] for single or multi-file cross-app drag-and-drop.
- * Returns `(clipData, hasGrantableContentUris)`.
- *
- * When one or more grantable `content://` URIs exist, non-URI items (such as directories or remote virtual paths)
- * are excluded from the cross-app [ClipData] so external drop targets never encounter null-URI items or
- * `text/plain` MIME degradation, while [WayfinderDragLocalState] retains the full in-window [paths] list.
- */
-internal fun buildOutboundDragClipData(ctx: Context, paths: List<String>): Pair<ClipData, Boolean>? {
-    if (paths.isEmpty()) return null
-    val uriItems = ArrayList<Pair<ClipData.Item, String>>(paths.size.coerceAtMost(MAX_OUTBOUND_DRAG_URIS))
-    val persistedReadPrefixes by lazy(LazyThreadSafetyMode.NONE) {
-        runCatching {
-            ctx.contentResolver.persistedUriPermissions
-                .filter { it.isReadPermission }
-                .map { perm -> perm.uri to (perm.uri.toString().trimEnd('/') + "/") }
-        }.getOrDefault(emptyList())
-    }
-
-    for (path in paths) {
-        if (uriItems.size >= MAX_OUTBOUND_DRAG_URIS) break
-        val uriAndMime = resolveDragUriAndMime(ctx, path) { docUri ->
-            hasSnapshotReadUriGrant(ctx, docUri, persistedReadPrefixes)
-        }
-        if (uriAndMime != null) {
-            uriItems += ClipData.Item(uriAndMime.first) to uriAndMime.second
-        }
-    }
-
-    val label = if (paths.size == 1) FsPath.name(paths[0]).ifEmpty { "File" } else "${paths.size} items"
-    if (uriItems.isEmpty()) {
-        return ClipData.newPlainText(label, label) to false
-    }
-
-    val mimeTypes = uriItems.map { it.second }.distinct().toTypedArray()
-    val clip = ClipData(ClipDescription(label, mimeTypes), uriItems[0].first)
-    for (i in 1 until uriItems.size) {
-        clip.addItem(uriItems[i].first)
-    }
-    return clip to true
-}
-
-private fun hasSnapshotReadUriGrant(
-    ctx: Context,
-    uri: Uri,
-    persistedReadPrefixes: List<Pair<Uri, String>>,
-): Boolean {
-    val uriStr = uri.toString()
-    if (persistedReadPrefixes.any { (permUri, prefix) -> uri == permUri || uriStr.startsWith(prefix) }) {
-        return true
-    }
-    if (uri.authority == com.droid.wayfinder.data.SystemDocumentsBridge.EXTERNAL_STORAGE_AUTHORITY &&
-        !DocumentsContract.isTreeUri(uri)
-    ) {
-        return false
-    }
-    return ctx.checkUriPermission(
-        uri,
-        Process.myPid(),
-        Process.myUid(),
-        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-    ) == PackageManager.PERMISSION_GRANTED
-}
-
-private inline fun resolveDragUriAndMime(
-    ctx: Context,
-    path: String,
-    hasReadGrant: (Uri) -> Boolean,
-): Pair<Uri, String>? {
-    if (FsPath.isSaf(path) || FsPath.isDoc(path)) {
-        val docUri = com.droid.wayfinder.data.SystemDocumentsBridge.toDocumentsContractUri(path, tree = false)
-            ?.takeIf(hasReadGrant)
-            ?: return null
-        val ext = FsPath.name(path).substringAfterLast('.', "").lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-        return docUri to mime
-    }
-    if (!FsPath.isLocalFile(path) || FileInfo.isSymlink(path)) return null
-    val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
-    if (!file.isFile) return null
-    val uri = runCatching {
-        FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-    }.getOrNull() ?: return null
-    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
-    return uri to mime
-}
-
-/** Custom [View.DragShadowBuilder] rendering a crisp pill card plus a count badge when dragging multiple items. */
-internal class WayfinderDragShadowBuilder(
-    context: Context,
-    private val paths: List<String>,
-) : View.DragShadowBuilder() {
-    private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-    private val title: String = when {
-        paths.isEmpty() -> "File"
-        paths.size == 1 -> FsPath.name(paths[0]).ifEmpty { paths[0] }.let { if (it.length > 28) it.take(25) + "…" else it }
-        else -> "${FsPath.name(paths[0]).take(20)} + ${paths.size - 1} more"
-    }
-    private val countBadge: String? = paths.size.takeIf { it > 1 }?.toString()
-
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF2F2F7.toInt()
-        textSize = 13f * density
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-    private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        textSize = 11f * density
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
-    private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xE622252A.toInt()
-        style = Paint.Style.FILL
-    }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFFFFF
-        style = Paint.Style.STROKE
-        strokeWidth = 1f * density
-    }
-    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF1A73E8.toInt()
-        style = Paint.Style.FILL
-    }
-
-    val shadowWidthPx: Int
-    val shadowHeightPx: Int
-
-    init {
-        val textW = textPaint.measureText(title)
-        val badgeExtra = if (countBadge != null) 28f * density else 0f
-        shadowWidthPx = (textW + 28f * density + badgeExtra).roundToInt().coerceIn((96f * density).roundToInt(), (320f * density).roundToInt())
-        shadowHeightPx = (40f * density).roundToInt()
-    }
-
-    override fun onProvideShadowMetrics(outShadowSize: Point, outShadowTouchPoint: Point) {
-        outShadowSize.set(shadowWidthPx, shadowHeightPx)
-        outShadowTouchPoint.set((20f * density).roundToInt().coerceAtMost(shadowWidthPx / 2), shadowHeightPx / 2)
-    }
-
-    override fun onDrawShadow(canvas: Canvas) {
-        val pad = 2f * density
-        val radius = 18f * density
-        val rect = RectF(pad, pad, shadowWidthPx - pad, shadowHeightPx - pad)
-        canvas.drawRoundRect(rect, radius, radius, cardPaint)
-        canvas.drawRoundRect(rect, radius, radius, borderPaint)
-
-        val baseline = shadowHeightPx / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-        canvas.drawText(title, 14f * density, baseline, textPaint)
-
-        if (countBadge != null) {
-            val badgeR = 10f * density
-            val cx = shadowWidthPx - pad - 14f * density
-            val cy = shadowHeightPx / 2f
-            canvas.drawCircle(cx, cy, badgeR, badgePaint)
-            val badgeBaseline = cy - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
-            canvas.drawText(countBadge, cx, badgeBaseline, badgeTextPaint)
-        }
-    }
-}
-
-/**
- * Starts a system-level [View.startDragAndDrop] session carrying `content://` URIs for cross-app drops
- * and [WayfinderDragLocalState] for same-window drops. Returns `true` if Android accepted the drag.
- */
-internal fun startSystemFileDrag(
-    view: View,
-    windowId: Int,
-    paths: List<String>,
-    initialCopyMode: Boolean = false,
-): Boolean {
-    // Robolectric's ShadowView.startDragAndDrop returns true without dispatching DragEvents;
-    // fall back to in-process DragController during JVM Robolectric UI tests.
-    if (android.os.Build.FINGERPRINT == "robolectric") return false
-    val built = buildOutboundDragClipData(view.context, paths) ?: return false
-    val (clip, hasContentUris) = built
-    val shadow = WayfinderDragShadowBuilder(view.context, paths)
-    val flags = if (hasContentUris) {
-        View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ
-    } else {
-        0
-    }
-    return runCatching {
-        view.startDragAndDrop(
-            clip,
-            shadow,
-            WayfinderDragLocalState(windowId = windowId, paths = paths, initialCopyMode = initialCopyMode),
-            flags,
-        )
-    }.getOrDefault(false)
-}
-
 /** Convenience wrapper around [VerticalScrollbar] for [LazyListState] containers. */
 @Composable
 fun LazyListScrollbar(state: LazyListState, modifier: Modifier = Modifier) {
@@ -859,7 +564,3 @@ fun LazyGridScrollbar(state: LazyGridState, modifier: Modifier = Modifier) {
 fun ColumnScrollbar(state: ScrollState, modifier: Modifier = Modifier) {
     VerticalScrollbar(state = state, modifier = modifier, tag = "scroll")
 }
-
-/** Builds a cross-app [ClipData] with grantable `content://` URIs, or `null` when no path is externally shareable. */
-fun buildCrossAppClipData(context: Context, paths: List<String>): ClipData? =
-    buildOutboundDragClipData(context, paths)?.takeIf { it.second }?.first

@@ -9,7 +9,10 @@ import com.droid.wayfinder.data.FileOperations
 import com.droid.wayfinder.data.FileRepository
 import com.droid.wayfinder.data.LocalFileSystem
 import com.droid.wayfinder.data.TrashManager
+import com.droid.wayfinder.data.Trashed
 import com.droid.wayfinder.ui.TabState
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
 
 class TabStateTest {
     private fun entries(vararg n: String) = n.map { FileEntry("/d/$it", it, false) }
@@ -103,10 +105,21 @@ class FileOperationsTest {
         assertEquals("zip me", File(out, "in/inner/x.txt").readText())
     }
 
+    /** Moves [original] into the bin in the freedesktop layout (what `gio trash` does; tests never call `gio`). */
+    private fun seedTrash(bin: File, original: String): Trashed {
+        val source = File(original)
+        val target = File(bin, "files/${source.name}").apply { parentFile!!.mkdirs() }
+        Files.move(source.toPath(), target.toPath())
+        File(bin, "info/${source.name}.trashinfo").apply { parentFile!!.mkdirs() }
+            .writeText("[Trash Info]\nPath=${source.toURI().rawPath}\nDeletionDate=2026-12-07T12:00:00\n")
+        return Trashed(original, target.path)
+    }
+
     @Test fun trashAndRestore() {
-        val trash = TrashManager(tmp.newFolder("trash"))
+        val bin = tmp.newFolder("trash")
+        val trash = TrashManager(bin)
         val f = tmp.newFile("doc.txt").apply { writeText("keep") }
-        val moved = trash.moveToTrash(listOf(f.path))
+        val moved = listOf(seedTrash(bin, f.path))
         assertFalse(f.exists())
         assertEquals(1, trash.list().size)
         assertEquals(f.path, trash.originalOf(moved[0].trashed))

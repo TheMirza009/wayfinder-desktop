@@ -21,8 +21,15 @@ import com.droid.wayfinder.data.SearchFilter
 import com.droid.wayfinder.data.SearchScope
 import com.droid.wayfinder.data.SortKey
 import com.droid.wayfinder.data.TrashManager
+import com.droid.wayfinder.data.Trashed
 import com.droid.wayfinder.data.planBatchRename
 import com.droid.wayfinder.data.sortEntries
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,11 +41,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.io.IOException
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 
 /** Integration tests of FileRepository / FileOperations / TrashManager / ZipFileSystem on real temp folders. */
 class FileOperationsIntegrationTest {
@@ -187,9 +189,21 @@ class FileOperationsIntegrationTest {
 
     // ------------------------------------------------------------- trash
 
+    /** Moves [original] into the bin in the freedesktop layout (what `gio trash` does; tests never call `gio`). */
+    private fun seedTrash(bin: File, original: String): Trashed {
+        val source = File(original)
+        val target = File(bin, "files/${source.name}").apply { parentFile!!.mkdirs() }
+        Files.move(source.toPath(), target.toPath())
+        File(bin, "info/${source.name}.trashinfo").apply { parentFile!!.mkdirs() }
+            .writeText("[Trash Info]\nPath=${source.toURI().rawPath}\nDeletionDate=2026-12-07T12:00:00\n")
+        return Trashed(original, target.path)
+    }
+
+    private fun trashed(path: String) = seedTrash(File(root, ".Trash"), path)
+
     @Test fun trashMoveListRestoreAndEmpty() {
         f("docs/a.txt", "A"); d("docs/folder")
-        val t = trash.moveToTrash(listOf(p("docs/a.txt"), p("docs/folder")))
+        val t = listOf(trashed(p("docs/a.txt")), trashed(p("docs/folder")))
         assertEquals(2, t.size)
         assertFalse(File(root, "docs/a.txt").exists())
         val listed = trash.list()
@@ -210,10 +224,10 @@ class FileOperationsIntegrationTest {
 
     @Test fun trashRestoreRecreatesMissingParentAndAvoidsOverwriting() {
         f("gone/a.txt", "trashed")
-        val t = trash.moveToTrash(listOf(p("gone/a.txt"))).single()
+        val t = trashed(p("gone/a.txt"))
         File(root, "gone").deleteRecursively()
         assertEquals(p("gone/a.txt"), trash.restore(t.trashed))
-        val t2 = trash.moveToTrash(listOf(p("gone/a.txt"))).single()
+        val t2 = trashed(p("gone/a.txt"))
         f("gone/a.txt", "newer")
         val r2 = trash.restore(t2.trashed)
         assertEquals(p("gone/a (restored 1).txt"), r2)
@@ -221,20 +235,9 @@ class FileOperationsIntegrationTest {
         assertEquals("trashed", File(r2).readText())
     }
 
-    /** Regression: two quick deletes (same millisecond, same index) must not share a trash slot. */
-    @Test fun rapidSuccessiveTrashCallsKeepEveryItemAndOrigin() {
-        val names = (1..20).map { "f$it.txt" }
-        names.forEach { f("q/$it", it) }
-        val trashed = names.map { trash.moveToTrash(listOf(p("q/$it"))).single() }
-        assertEquals(20, trash.list().size)
-        trashed.forEach { assertEquals(it.original, trash.originalOf(it.trashed)) }
-        trashed.forEach { trash.restore(it.trashed) }
-        names.forEach { assertEquals(it, File(root, "q/$it").readText()) }
-    }
-
     @Test fun trashDeletePermanentlyRemovesSlot() {
         f("a.txt")
-        val t = trash.moveToTrash(listOf(p("a.txt"))).single()
+        val t = trashed(p("a.txt"))
         trash.deletePermanently(t.trashed)
         assertTrue(trash.list().isEmpty())
         assertNull(trash.originalOf(t.trashed))
@@ -242,7 +245,7 @@ class FileOperationsIntegrationTest {
 
     @Test fun repositoryListsTrashRoot() {
         f("a.txt")
-        trash.moveToTrash(listOf(p("a.txt")))
+        trashed(p("a.txt"))
         assertEquals(listOf("a.txt"), repo.list(FsPath.TRASH_ROOT).map { it.name })
     }
 

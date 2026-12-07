@@ -3,8 +3,7 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import android.content.SharedPreferences
+import com.droid.wayfinder.platform.Prefs
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -51,7 +50,7 @@ data class OneDriveTokens(
     val expiresAtMillis: Long,
 )
 
-/** Pluggable token encryption so AndroidKeyStore AES-256-GCM is used on device while unit tests can inject a deterministic cipher. */
+/** Pluggable token encryption so the keyring-backed AES-256-GCM [SecretBox] is used by the app while unit tests can inject a deterministic cipher. */
 interface TokenCipher {
     fun encrypt(plain: String): String?
     fun decrypt(encoded: String): String?
@@ -65,15 +64,12 @@ class KeystoreTokenCipher(private val alias: String = "wayfinder_onedrive") : To
 /**
  * Persists connected [OneDriveAccount] profiles and hardware-encrypted OAuth 2.0 refresh tokens.
  *
- * `onedrive_accounts.xml` is explicitly excluded from Android cloud backup and device-to-device
- * transfer in `res/xml/backup_rules.xml` and `res/xml/data_extraction_rules.xml`.
+ * Stored in `onedrive_accounts.json` in the app config folder; refresh tokens are only written encrypted.
  */
 class OneDriveAccountStore(
-    context: Context,
     private val cipher: TokenCipher = KeystoreTokenCipher(),
+    private val prefs: Prefs = Prefs.open(PREFS_NAME),
 ) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val sessionTokens = ConcurrentHashMap<String, OneDriveTokens>()
 
     companion object {

@@ -3,9 +3,7 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.droid.wayfinder.platform.Prefs
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
@@ -21,21 +19,20 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.annotation.Config
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.util.UUID
 import java.net.URLDecoder
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
 class OneDriveIntegrationTest {
 
     private data class FakeNode(
@@ -49,7 +46,9 @@ class OneDriveIntegrationTest {
         val fullRelPath: String get() = if (parentPath.isEmpty()) name else "$parentPath/$name"
     }
 
-    private lateinit var ctx: Context
+    @get:Rule val tmp = TemporaryFolder()
+    private val prefs by lazy { Prefs.open("t-${UUID.randomUUID()}", tmp.newFolder()) }
+    private val cacheDir by lazy { tmp.newFolder() }
     private lateinit var server: HttpServer
     private lateinit var baseUrl: String
     private lateinit var store: OneDriveAccountStore
@@ -71,9 +70,6 @@ class OneDriveIntegrationTest {
 
     @Before
     fun setUp() {
-        ctx = ApplicationProvider.getApplicationContext()
-        ctx.getSharedPreferences(OneDriveAccountStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
-
         // Pre-populate 3 items at root (to test @odata.nextLink pagination across pages of size 2)
         nodes["Projects"] = FakeNode("ID_PROJECTS", "", "Projects", isDir = true)
         nodes["Notes.txt"] = FakeNode("ID_NOTES", "", "Notes.txt", isDir = false, bytes = "Hello OneDrive!".toByteArray())
@@ -141,7 +137,7 @@ class OneDriveIntegrationTest {
         }
         server.start()
 
-        store = OneDriveAccountStore(ctx, cipher = PlainTestCipher())
+        store = OneDriveAccountStore(prefs = prefs, cipher = PlainTestCipher())
         store.save(
             OneDriveAccount(
                 accountId = "alex@outlook.com",
@@ -163,7 +159,7 @@ class OneDriveIntegrationTest {
         )
         // Set simpleUploadLimitBytes = 400 KiB so multi-chunk 320 KiB resumable uploads run fast in tests!
         fs = OneDriveRestFileSystem(
-            context = ctx,
+            tempDir = cacheDir,
             auth = auth,
             graphBaseUrl = "$baseUrl/v1.0",
             simpleUploadLimitBytes = 400L * 1024L,
@@ -173,6 +169,7 @@ class OneDriveIntegrationTest {
 
     @After
     fun tearDown() {
+        Prefs.flush()
         server.stop(0)
     }
 
@@ -404,7 +401,7 @@ class OneDriveIntegrationTest {
         assertEquals(listOf("Notes.txt", "Photo.jpg", "Projects"), rootItems.map { it.name })
 
         // Verify Graph thumbnail download strips Authorization header when hitting CDN
-        val thumbDest = File(ctx.cacheDir, "test-od-thumb.jpg")
+        val thumbDest = File(cacheDir, "test-od-thumb.jpg")
         try {
             assertTrue(fs.downloadThumbnailToFile("onedrive://alex@outlook.com/Photo.jpg", thumbDest))
             assertEquals("JPEG_THUMB_PREVIEW_BYTES", thumbDest.readText())
@@ -467,7 +464,7 @@ class OneDriveIntegrationTest {
 
     @Test
     fun fileOperationsCrossProviderCopyAndCacheJanitorPartCleanup() = runBlocking {
-        val localRoot = File(ctx.cacheDir, "wf-od-local-test").apply {
+        val localRoot = File(cacheDir, "wf-od-local-test").apply {
             deleteRecursively()
             mkdirs()
         }
@@ -509,11 +506,11 @@ class OneDriveIntegrationTest {
             )
 
             // Verify CacheJanitor prunes stale wf-onedrive*.part files
-            val stalePart = File(ctx.cacheDir, "wf-onedrive-stale123.part").apply {
+            val stalePart = File(cacheDir, "wf-onedrive-stale123.part").apply {
                 writeText("orphaned upload buffer")
                 setLastModified(1_000L)
             }
-            CacheJanitor.pruneStaleCaches(ctx.cacheDir, nowMillis = System.currentTimeMillis())
+            CacheJanitor.pruneStaleCaches(cacheDir, nowMillis = System.currentTimeMillis())
             assertFalse("CacheJanitor should delete stale wf-onedrive*.part", stalePart.exists())
         } finally {
             localRoot.deleteRecursively()

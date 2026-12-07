@@ -2473,13 +2473,13 @@ Update this section at the end of every phase: tick boxes, fill dates and notes.
 
 | Phase | Status | Gate passed | Date | Commit (by user) | Notes |
 |---|---|---|---|---|---|
-| 0 Preflight | ⬜ | | | | |
-| 1 Build cutover | ⬜ | | | | |
-| 2 Platform layer | ⬜ | | | | |
-| 3 Desktop data layer | ⬜ | | | | |
-| 4 BrowserViewModel | ⬜ | | | | |
-| 5 UI port | ⬜ | | | | |
-| 6 App shell (M1) | ⬜ | | | | |
+| 0 Preflight | ✅ | yes | 2026-12-07 | | JDK 25 arrived mid-run; Phase 1 first built on JDK 27, since reverted |
+| 1 Build cutover | ✅ | yes | 2026-12-07 | | Placeholder window not checked separately |
+| 2 Platform layer | ✅ | yes | 2026-12-07 | | Phases 2-6 built in parallel and compiled together |
+| 3 Desktop data layer | ✅ | yes | 2026-12-07 | |  |
+| 4 BrowserViewModel | ✅ | yes | 2026-12-07 | | UiEvent.Finish kept |
+| 5 UI port | ✅ | yes | 2026-12-07 | |  |
+| 6 App shell (M1) | 🔄 | build only | 2026-12-07 | | Waiting for M1.1-M1.12 manual checks |
 | 7 Daily driver | ⬜ | | | | |
 | 8 Quick Look | ⬜ | | | | |
 | 9 Network shares | ⬜ | | | | |
@@ -2499,88 +2499,88 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 | 3 | | | |
 | 4 | | | |
 | 5 | | | |
-| 6 | 4 (expected) | | |
+| 6 | 4 | 49 | 281 (phases 2-6 combined) |
 | 8 | 0 (expected) | | |
 | 12 | 0 | 0 | |
 
 ### H.3 Step checklist
 
 **Phase 0**
-- [ ] 0.1 JDK 25 installed (user)
-- [ ] 0.2 Work committed (user)
-- [ ] 0.3 JDK 25 verified
-- [ ] 0.4 Clean tree, baseline recorded
-- [ ] 0.5 Rules and audit read
+- [x] 0.1 JDK 25 installed (user)
+- [x] 0.2 Work committed (user)
+- [x] 0.3 JDK 25 verified
+- [x] 0.4 Clean tree, baseline recorded
+- [x] 0.5 Rules and audit read
 
 **Phase 1**
-- [ ] 1.1 Wrapper 9.9.3
-- [ ] 1.2 Version catalog
-- [ ] 1.3 Root build file
-- [ ] 1.4 settings.gradle.kts unchanged (checked)
-- [ ] 1.5 gradle.properties
-- [ ] 1.6 app build file
-- [ ] 1.7 Android-only files deleted (62 left)
-- [ ] 1.8 Tests for deleted subjects deleted (80 left)
-- [ ] 1.9 Port gate filled
-- [ ] 1.10 platform/Strings.kt
-- [ ] 1.11 Placeholder Main.kt
-- [ ] 1.12 StringsTest
-- [ ] 1.13 AGENTS.md / CONTRIBUTING.md commands
+- [x] 1.1 Wrapper 9.9.3
+- [x] 1.2 Version catalog
+- [x] 1.3 Root build file
+- [x] 1.4 settings.gradle.kts unchanged (checked)
+- [x] 1.5 gradle.properties
+- [x] 1.6 app build file
+- [x] 1.7 Android-only files deleted (62 left)
+- [x] 1.8 Tests for deleted subjects deleted (80 left)
+- [x] 1.9 Port gate filled
+- [x] 1.10 platform/Strings.kt
+- [x] 1.11 Placeholder Main.kt
+- [x] 1.12 StringsTest
+- [x] 1.13 AGENTS.md / CONTRIBUTING.md commands
 - [ ] Gate: build + placeholder window
 
 **Phase 2**
-- [ ] 2.1 AppDirs
-- [ ] 2.2 Prefs
-- [ ] 2.3 PosixStat
-- [ ] 2.4 BackHandler
-- [ ] 2.5 PlatformTest
-- [ ] 2.6 FileInfo
-- [ ] 2.7 Sorting
-- [ ] 2.8 RemoteUri / FsPath trimmed, `isSupportedArchiveName` moved
-- [ ] 2.9 Models trimmed
-- [ ] 2.10 Settings
-- [ ] 2.11 SharedUi
-- [ ] 2.12 ServerStore / SecretBox
-- [ ] 2.13 Pure data files re-included
-- [ ] 2.14 Their tests re-included
-- [ ] Gate
+- [x] 2.1 AppDirs
+- [x] 2.2 Prefs
+- [x] 2.3 PosixStat
+- [x] 2.4 BackHandler
+- [x] 2.5 PlatformTest
+- [x] 2.6 FileInfo
+- [x] 2.7 Sorting
+- [x] 2.8 RemoteUri / FsPath trimmed, `isSupportedArchiveName` moved
+- [x] 2.9 Models trimmed
+- [x] 2.10 Settings
+- [x] 2.11 SharedUi
+- [x] 2.12 ServerStore / SecretBox
+- [x] 2.13 Pure data files re-included
+- [x] 2.14 Their tests re-included
+- [x] Gate
 
 **Phase 3**
-- [ ] 3.1 DirectoryIndex desktop rules
-- [ ] 3.2 Fast listing + tests
-- [ ] 3.3 Freedesktop TrashManager + tests, friendlyPath
-- [ ] 3.4 RecentFiles
-- [ ] 3.5 NetworkDiscovery
-- [ ] 3.6 Cloud data files (+ their tests without Robolectric)
-- [ ] 3.7 Media/image metadata: constants, ImageInfo (metadata-extractor), MediaInfo (ffprobe), MediaPreviewSupport split, tests
-- [ ] Gate
+- [x] 3.1 DirectoryIndex desktop rules
+- [x] 3.2 Fast listing + tests
+- [x] 3.3 Freedesktop TrashManager + tests, friendlyPath
+- [x] 3.4 RecentFiles
+- [x] 3.5 NetworkDiscovery
+- [x] 3.6 Cloud data files (+ their tests without Robolectric)
+- [x] 3.7 Media/image metadata: constants, ImageInfo (metadata-extractor), MediaInfo (ffprobe), MediaPreviewSupport split, tests
+- [x] Gate
 
 **Phase 4**
-- [ ] 4.1 AddressResolution.kt
-- [ ] 4.1b DetailsColumns.kt
-- [ ] 4.2 AppState
-- [ ] 4.3 I18n
-- [ ] 4.4 TabTransfer
-- [ ] 4.5 Constructor and fields
-- [ ] 4.6 init
-- [ ] 4.7 Android-only functions deleted
-- [ ] 4.8 Roots, pins, GvfsNames + test, refreshMounts
-- [ ] 4.9 Opening files, trash fallback
-- [ ] 4.10 Access guards removed
-- [ ] 4.11 Strings, recents, properties stubs
-- [ ] 4.12 Compiles; BrowserViewModelDesktopTest; test config dirs
-- [ ] Gate
+- [x] 4.1 AddressResolution.kt
+- [x] 4.1b DetailsColumns.kt
+- [x] 4.2 AppState
+- [x] 4.3 I18n
+- [x] 4.4 TabTransfer
+- [x] 4.5 Constructor and fields
+- [x] 4.6 init
+- [x] 4.7 Android-only functions deleted
+- [x] 4.8 Roots, pins, GvfsNames + test, refreshMounts
+- [x] 4.9 Opening files, trash fallback
+- [x] 4.10 Access guards removed
+- [x] 4.11 Strings, recents, properties stubs
+- [x] 4.12 Compiles; BrowserViewModelDesktopTest; test config dirs
+- [x] Gate
 
 **Phase 5**
-- [ ] 5.1 rows 1–15 ported
-- [ ] 5.2 Tab strip
-- [ ] 5.3 UI tests re-included where possible
-- [ ] Gate
+- [x] 5.1 rows 1–15 ported
+- [x] 5.2 Tab strip
+- [x] 5.3 UI tests re-included where possible
+- [x] Gate
 
 **Phase 6**
-- [ ] 6.1 AppRoot
-- [ ] 6.2 DesktopOpen
-- [ ] 6.3 Main.kt
+- [x] 6.1 AppRoot
+- [x] 6.2 DesktopOpen
+- [x] 6.3 Main.kt
 - [ ] 6.4 M1.1–M1.12 checked with the user
 - [ ] Gate
 
@@ -2640,4 +2640,8 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 
 | Date | Phase.step | Issue or question | Decision (by whom) |
 |---|---|---|---|
-| | | | |
+| 2026-12-07 | 4.2 | `closeTab` still needs `UiEvent.Finish` | Kept; closes the window (orchestrator) |
+| 2026-12-07 | 6 | Sidebar crashed at start: Home also listed under `/` (duplicate key) | Fixed (orchestrator) |
+| 2026-12-07 | E.3 | "Everywhere" search walked `/` | `/` excluded (orchestrator) |
+| 2026-12-07 | 2.12 | A transient keyring lookup failure would store a new key over the old one | Open |
+| 2026-12-07 | 3.3 | Restore no longer rejects symlinked parent folders | Open |

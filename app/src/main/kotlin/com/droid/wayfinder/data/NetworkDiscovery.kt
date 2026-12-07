@@ -3,10 +3,6 @@
 
 package com.droid.wayfinder.data
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,9 +23,8 @@ import kotlin.coroutines.coroutineContext
 
 data class DiscoveredHost(val label: String, val address: String)
 
-/** Finds SMB servers on the LAN via passive mDNS (`_smb._tcp`), with throttled on-demand port-445 scan. */
+/** Finds SMB servers on the LAN with a throttled on-demand port-445 scan. */
 class NetworkDiscovery @JvmOverloads constructor(
-    context: Context,
     private val scope: CoroutineScope,
     private val maxConcurrentProbes: Int = DEFAULT_MAX_CONCURRENT_PROBES,
     private val probeDelayMs: Long = DEFAULT_PROBE_DELAY_MS,
@@ -45,22 +39,16 @@ class NetworkDiscovery @JvmOverloads constructor(
         internal const val DEFAULT_PROBE_DELAY_MS = 15L
         internal const val DEFAULT_CONNECT_TIMEOUT_MS = 250
         internal const val DEFAULT_MIN_SCAN_INTERVAL_MS = 10_000L
-        internal const val MAX_PENDING_RESOLVES = 64
     }
 
-    private val app = context.applicationContext
-    private val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val _hosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
     val hosts: StateFlow<List<DiscoveredHost>> = _hosts
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning
 
-    private var listener: NsdManager.DiscoveryListener? = null
+    @Volatile private var started = false
     val isStarted: Boolean
-        @Synchronized get() = listener != null
-    private val pending = ArrayDeque<NsdServiceInfo>()
-    private var resolving = false
-    private var sessionGen = 0
+        get() = started
     private var scanJob: Job? = null
     @Volatile private var hasCompletedScan = false
     @Volatile private var lastScanFinishedAtMs = 0L
@@ -81,95 +69,21 @@ class NetworkDiscovery @JvmOverloads constructor(
 
     fun start() {
         synchronized(this) {
-            if (listener != null) return
-            val gen = sessionGen
-            val l = object : NsdManager.DiscoveryListener {
-                override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
-                override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
-                override fun onDiscoveryStarted(serviceType: String?) {}
-                override fun onDiscoveryStopped(serviceType: String?) {}
-                override fun onServiceFound(info: NsdServiceInfo) = enqueue(info, gen)
-                override fun onServiceLost(info: NsdServiceInfo) {
-                    val active = synchronized(this@NetworkDiscovery) { listener != null && gen == sessionGen }
-                    if (active) {
-                        _hosts.update { cur -> cur.filterNot { it.label == info.serviceName } }
-                    }
-                }
-            }
-            runCatching {
-                nsd.discoverServices("_smb._tcp", NsdManager.PROTOCOL_DNS_SD, l)
-                listener = l
-            }
+            if (started) return
+            started = true
         }
+        scan()
     }
 
     fun stop() {
-        val oldListener: NsdManager.DiscoveryListener?
         val oldScan: Job?
         synchronized(this) {
-            sessionGen++
-            oldListener = listener
-            listener = null
-            pending.clear()
-            resolving = false
+            started = false
             oldScan = scanJob
             scanJob = null
             _scanning.value = false
         }
-        oldListener?.let { runCatching { nsd.stopServiceDiscovery(it) } }
         oldScan?.cancel()
-    }
-
-    @Suppress("unused")
-    @Synchronized
-    private fun enqueue(info: NsdServiceInfo) {
-        enqueue(info, sessionGen, requireActiveListener = false)
-    }
-
-    @Synchronized
-    private fun enqueue(info: NsdServiceInfo, gen: Int, requireActiveListener: Boolean = true) {
-        if ((requireActiveListener && listener == null) || gen != sessionGen) return
-        if (pending.size >= MAX_PENDING_RESOLVES) return
-        if (pending.any { it.serviceName == info.serviceName }) return
-        pending.addLast(info)
-        resolveNext(gen, requireActiveListener)
-    }
-
-    @Synchronized
-    private fun resolveNext(gen: Int, requireActiveListener: Boolean = true) {
-        if ((requireActiveListener && listener == null) || gen != sessionGen || resolving) return
-        val next = pending.removeFirstOrNull() ?: return
-        resolving = true
-        @Suppress("DEPRECATION")
-        runCatching {
-            nsd.resolveService(next, object : NsdManager.ResolveListener {
-                override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) = done()
-                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                    val active = synchronized(this@NetworkDiscovery) {
-                        (!requireActiveListener || listener != null) && gen == sessionGen
-                    }
-                    if (active) {
-                        val host = serviceInfo.host
-                        if (host is Inet4Address) {
-                            host.hostAddress?.let { add(DiscoveredHost(serviceInfo.serviceName, it)) }
-                        }
-                    }
-                    done()
-                }
-
-                fun done() = synchronized(this@NetworkDiscovery) {
-                    if (gen == sessionGen) {
-                        resolving = false
-                        resolveNext(gen, requireActiveListener)
-                    }
-                }
-            })
-        }.onFailure {
-            if (gen == sessionGen) {
-                resolving = false
-                resolveNext(gen, requireActiveListener)
-            }
-        }
     }
 
     /**
@@ -228,19 +142,14 @@ class NetworkDiscovery @JvmOverloads constructor(
         }
     }
 
-    @Suppress("unused")
-    private fun localPrefix(): String? = detectLocalIpv4()?.substringBeforeLast('.')
-
-    private fun detectLocalIpv4(): String? {
-        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val props = cm.getLinkProperties(cm.activeNetwork) ?: return null
-        val addr = props.linkAddresses
-            .map { it.address }
-            .filterIsInstance<Inet4Address>()
-            .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-            ?: return null
-        return addr.hostAddress
-    }
+    // First site-local IPv4 address of an interface that is up and not loopback.
+    private fun detectLocalIpv4(): String? = runCatching {
+        java.net.NetworkInterface.networkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback && !it.isVirtual }
+            .flatMap { it.inetAddresses().toList() }
+            .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
+            ?.hostAddress
+    }.getOrNull()
 
     private suspend fun open445(ip: String): Boolean {
         val custom = port445Probe

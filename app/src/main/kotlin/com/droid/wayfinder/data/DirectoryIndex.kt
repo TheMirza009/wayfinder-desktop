@@ -249,9 +249,9 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
     /**
      * Returns up to [limit] ranked directory suggestions matching [query].
      *
-     * When [compactRootPath] is provided (the primary internal storage root), paths inside it omit the
-     * redundant `Internal storage/` prefix in [AddressSuggestion.displayPath] and [AddressSuggestion.completionText]
-     * so deeper folder segments fit in narrow address bars, while still matching `Internal storage/...` if typed.
+     * When [compactRootPath] is provided (the user's home folder), paths inside it omit the
+     * redundant root-label prefix in [AddressSuggestion.displayPath] and [AddressSuggestion.completionText]
+     * so deeper folder segments fit in narrow address bars, while still matching `<root label>/...` if typed.
      */
     fun suggest(
         query: String,
@@ -259,7 +259,6 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
         currentPath: String? = null,
         showHidden: Boolean = false,
         compactRootPath: String? = null,
-        pickerMode: PickerMode? = null,
         limit: Int = DEFAULT_SUGGESTION_LIMIT,
     ): List<AddressSuggestion> {
         if (limit <= 0 || entriesByPath.isEmpty() || query.length > MAX_PATH_CHARS) return emptyList()
@@ -300,7 +299,6 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
         val matches = ArrayList<Scored>()
 
         for (entry in entriesByPath.values) {
-            if (!isAllowedForPicker(entry.path, pickerMode)) continue
             if (entry.isHidden && !showHidden && !explicitDot) continue
             if (isRawPosix && !FsPath.isLocalFile(entry.path)) continue
             if (normCompactRoot != null && entry.path == normCompactRoot && !isRawPosix && !typedExplicitCompactRoot) {
@@ -441,40 +439,20 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
 
         private val SCHEME_PREFIX_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
-        internal val FORBIDDEN_LOCAL_PREFIXES = listOf(
-            "/data/data",
-            "/data/user",
-            "/data/user_de",
-            "/data/system",
-            "/data/misc",
-            "/proc",
-            "/sys",
-            "/dev",
-            "/system",
-            "/vendor",
-            "/apex",
-            "/etc",
-        )
-
         internal val STANDARD_FOLDER_NAMES = listOf(
-            "Ringtones",
-            "Download",
-            "Downloads",
+            "Desktop",
             "Documents",
-            "Pictures",
-            "DCIM",
+            "Downloads",
             "Music",
-            "Movies",
-            "Podcasts",
-            "Notifications",
-            "Alarms",
-            "Audiobooks",
-            "Recordings",
+            "Pictures",
+            "Public",
+            "Templates",
+            "Videos",
         )
         private val STANDARD_FOLDER_NAMES_LOWER = STANDARD_FOLDER_NAMES.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
 
         private val SKIPPED_DIR_NAMES = setOf(
-            ".Wayfinder-Trash",
+            ".local",
             ".thumbnails",
             ".git",
             ".gradle",
@@ -486,36 +464,9 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
             ".venv",
         )
 
-        /** True when [normPath] lies inside `Android/data` or `Android/obb` (case-insensitive) on shared storage. */
-        internal fun hasRestrictedAndroidAppSegment(normPath: String): Boolean {
-            if (!normPath.startsWith("/")) return false
-            val segs = normPath.split('/').filter { it.isNotEmpty() }
-            for (i in 0 until segs.lastIndex) {
-                if (segs[i].equals("Android", ignoreCase = true) &&
-                    (segs[i + 1].equals("data", ignoreCase = true) || segs[i + 1].equals("obb", ignoreCase = true))
-                ) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        /** True when [path] is valid as a destination/source under the active [pickerMode] (or non-picker browsing). */
-        internal fun isAllowedForPicker(path: String, pickerMode: PickerMode?): Boolean {
-            if (pickerMode == null) return true
-            val norm = FsPath.normalize(path)
-            return when (pickerMode) {
-                PickerMode.OpenFile -> norm != FsPath.TRASH_ROOT && norm != FsPath.SMB_ROOT
-                PickerMode.OpenTree, PickerMode.CreateDocument ->
-                    !FsPath.isVirtual(norm) && !FsPath.isZip(norm) &&
-                        (FsPath.isLocalFile(norm) || FsPath.isDoc(norm) || FsPath.isSaf(norm))
-            }
-        }
-
         /**
          * Validates that [normPath] is safe to store in [DirectoryIndex]: bounded length, free of NUL/control
-         * characters, `.` or `..` traversal segments, `.Wayfinder-Trash`, private/system prefixes, `Android/data`
-         * or `Android/obb`, and embedded remote URI credentials (`user:pass@host`).
+         * characters, `.` or `..` traversal segments, and embedded remote URI credentials (`user:pass@host`).
          */
         internal fun isIndexablePath(normPath: String): Boolean {
             if (normPath.isBlank() || normPath.length > MAX_PATH_CHARS) return false
@@ -526,20 +477,9 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                 }
                 FsPath.isLocal(normPath) -> {
                     if (FsPath.isZip(normPath) || normPath == "/") return false
-                    if (FORBIDDEN_LOCAL_PREFIXES.any { FsPath.isWithin(it, normPath) }) return false
-                    if (hasRestrictedAndroidAppSegment(normPath)) return false
                     val segs = normPath.split('/').filter { it.isNotEmpty() }
                     segs.isNotEmpty() && segs.size <= FsPath.MAX_DEPTH &&
-                        segs.none { it == "." || it == ".." || it == ".Wayfinder-Trash" }
-                }
-                FsPath.isPhone(normPath) -> {
-                    val sub = normPath.removePrefix(FsPath.PHONE_ROOT)
-                    if (sub.isEmpty()) true
-                    else {
-                        val segs = sub.split('/')
-                        segs.size <= FsPath.MAX_DEPTH &&
-                            segs.all { FsPath.isSafeName(it) && !it.contains('\\') && it != ".Wayfinder-Trash" }
-                    }
+                        segs.none { it == "." || it == ".." }
                 }
                 FsPath.isRemote(normPath) -> {
                     val afterScheme = normPath.substringAfter("://", "")
@@ -554,7 +494,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                     else {
                         val segs = rel.split('/')
                         segs.size <= FsPath.MAX_DEPTH &&
-                            segs.none { it == "." || it == ".." || it == ".Wayfinder-Trash" }
+                            segs.none { it == "." || it == ".." }
                     }
                 }
                 else -> false
@@ -575,9 +515,8 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
         /**
          * Bounded breadth-first directory scan across local storage [roots].
          *
-         * Skips `Android/data`, `Android/obb`, `.Wayfinder-Trash`, symlinks (via `NOFOLLOW_LINKS`), and heavy
-         * package/VCS caches. Invokes [onShallowPass] once all depth-1 folders across [roots] have been
-         * discovered so top-level folders (like `Ringtones` or `Download`) become available immediately.
+         * Skips symlinks (via `NOFOLLOW_LINKS`), `.local` (app data and Trash), and heavy package/VCS caches. Invokes [onShallowPass] once all depth-1 folders across [roots] have been
+         * discovered so top-level folders (like `Documents` or `Downloads`) become available immediately.
          */
         fun scanLocalRoots(
             roots: List<String>,
@@ -589,7 +528,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
             onShallowPass: ((List<IndexedDirectory>) -> Unit)? = null,
             isActive: () -> Boolean = { true },
         ): List<IndexedDirectory> {
-            data class Node(val path: String, val root: String, val depth: Int, val hiddenAncestor: Boolean)
+            data class Node(val path: String, val depth: Int, val hiddenAncestor: Boolean)
 
             val out = ArrayList<IndexedDirectory>()
             val queue = ArrayDeque<Node>()
@@ -612,7 +551,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                     source = DirectorySource.ROOT,
                 )
                 if (maxDepth >= 1) {
-                    queue.addLast(Node(normRoot, normRoot, 0, false))
+                    queue.addLast(Node(normRoot, 0, false))
                 }
             }
 
@@ -627,9 +566,6 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                 }
                 visited++
 
-                val isAndroidAtRoot = node.depth == 1 && FsPath.parent(node.path) == node.root &&
-                    FsPath.name(node.path).equals("Android", ignoreCase = true)
-
                 if (listSubdirectories != null) {
                     val entries = runCatching { listSubdirectories(node.path) }.getOrNull() ?: continue
                     var addedInDir = 0
@@ -637,7 +573,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                         if (!isActive()) break
                         if (!e.isDir || e.isLink || e.isServer) continue
                         val name = e.name
-                        if (shouldSkipDir(name, isAndroidAtRoot, includeHidden)) continue
+                        if (shouldSkipDir(name, includeHidden)) continue
                         val childPath = FsPath.normalize(e.path)
                         if (!isIndexablePath(childPath) || !seen.add(childPath)) continue
                         val childDepth = node.depth + 1
@@ -650,7 +586,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                         out += IndexedDirectory(childPath, name, childHidden, childDepth, source)
                         if (out.size >= maxIndexedDirs) break
                         if (childDepth < maxDepth) {
-                            queue.addLast(Node(childPath, node.root, childDepth, childHidden))
+                            queue.addLast(Node(childPath, childDepth, childHidden))
                         }
                         if (++addedInDir >= MAX_CHILDREN_PER_DIR) break
                     }
@@ -664,7 +600,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                                 if (!isActive()) break
                                 if (++scannedInDir > MAX_DIR_STREAM_ENTRIES) break
                                 val name = p.fileName?.toString().orEmpty()
-                                if (shouldSkipDir(name, isAndroidAtRoot, includeHidden)) continue
+                                if (shouldSkipDir(name, includeHidden)) continue
                                 if (!runCatching { Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS) }.getOrDefault(false)) {
                                     continue
                                 }
@@ -680,7 +616,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
                                 out += IndexedDirectory(childPath, name, childHidden, childDepth, source)
                                 if (out.size >= maxIndexedDirs) break
                                 if (childDepth < maxDepth) {
-                                    queue.addLast(Node(childPath, node.root, childDepth, childHidden))
+                                    queue.addLast(Node(childPath, childDepth, childHidden))
                                 }
                                 if (++addedInDir >= MAX_CHILDREN_PER_DIR) break
                             }
@@ -694,12 +630,9 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
             return out
         }
 
-        private fun shouldSkipDir(name: String, parentIsAndroidAtRoot: Boolean, includeHidden: Boolean): Boolean {
+        private fun shouldSkipDir(name: String, includeHidden: Boolean): Boolean {
             if (!FsPath.isSafeName(name) || name.any { it < ' ' || it == '\u007f' }) return true
             if (name in SKIPPED_DIR_NAMES) return true
-            if (parentIsAndroidAtRoot && (name.equals("data", ignoreCase = true) || name.equals("obb", ignoreCase = true))) {
-                return true
-            }
             if (!includeHidden && name.startsWith(".")) return true
             return false
         }
@@ -721,7 +654,7 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
 
         internal fun hasHiddenSegment(path: String, rootPaths: Collection<String>): Boolean {
             val norm = FsPath.normalize(path)
-            if (FsPath.isVirtual(norm) || FsPath.isDoc(norm)) return false
+            if (FsPath.isVirtual(norm)) return false
             val matchingRoot = rootPaths
                 .map(FsPath::normalize)
                 .filter { FsPath.isWithin(it, norm) }
@@ -729,7 +662,6 @@ class DirectoryIndex(val entriesByPath: Map<String, IndexedDirectory> = emptyMap
             val rel = when {
                 matchingRoot != null -> norm.removePrefix(matchingRoot)
                 FsPath.isRemote(norm) -> norm.substringAfter("://").substringAfter('/', "")
-                FsPath.isPhone(norm) -> norm.removePrefix(FsPath.PHONE_ROOT)
                 else -> norm
             }
             return rel.split('/').any { it.length > 1 && it.startsWith('.') && it != ".." }
