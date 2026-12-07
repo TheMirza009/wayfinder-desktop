@@ -810,7 +810,7 @@ fun backgroundMenu(vm: BrowserViewModel, s: AppState): List<MenuEntry> {
         item(vm.str(R.string.action_new_folder), Icons.Outlined.CreateNewFolder, "Ctrl+Shift+N", enabled = !virtual) { vm.requestNewItem(true) },
         item(vm.str(R.string.action_new_text_file), Icons.AutoMirrored.Outlined.NoteAdd, "Ctrl+Shift+M", enabled = !virtual) { vm.requestNewItem(false) },
         MenuEntry.Divider,
-        item(vm.str(R.string.action_paste), Icons.Outlined.ContentPaste, "Ctrl+V", enabled = s.clipboard != null && !virtual) { vm.paste() },
+        item(vm.str(R.string.action_paste), Icons.Outlined.ContentPaste, "Ctrl+V", enabled = !virtual) { vm.paste() },
         item(vm.str(R.string.action_undo), Icons.AutoMirrored.Outlined.Undo, "Ctrl+Z", enabled = s.canUndo) { vm.undo() },
         item(vm.str(R.string.action_redo), Icons.AutoMirrored.Outlined.Redo, "Ctrl+Y", enabled = s.canRedo) { vm.redo() },
         item(vm.str(R.string.action_select_all), Icons.Outlined.SelectAll, "Ctrl+A") { vm.selectAll() },

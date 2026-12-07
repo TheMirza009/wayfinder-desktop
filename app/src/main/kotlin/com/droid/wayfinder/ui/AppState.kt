@@ -75,6 +75,7 @@ sealed interface Dialog {
     data class ConnectDropbox(val reauthAccountId: String? = null) : Dialog
     data class SmbAuth(val host: String, val user: String = "", val domain: String = "") : Dialog
     data object Shortcuts : Dialog
+    data class OpenWith(val path: String, val apps: List<com.droid.wayfinder.platform.AppChoice>) : Dialog
     /** [existing] = every name in [dir], used for conflict detection. */
     data class BatchRename(val dir: String, val items: List<FileEntry>, val existing: List<String>) : Dialog
     /** App version, Apache-2.0 license summary, and bundled open-source third-party notices. */

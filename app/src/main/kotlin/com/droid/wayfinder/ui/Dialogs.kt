@@ -132,6 +132,19 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
             askDomain = !d.host.contains("://"),
         ) { _, u, p, dom, r -> vm.submitAuth(d.host, u, p, dom, r) }
         Dialog.Shortcuts -> ShortcutsDialog(vm::dismissDialog)
+        is Dialog.OpenWith -> AlertDialog(
+            onDismissRequest = vm::dismissDialog,
+            title = { Text(stringResource(R.string.action_open_with)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    d.apps.forEach { app ->
+                        TextButton({ vm.openWithApp(app, d.path) }, Modifier.fillMaxWidth()) { Text(app.name) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(vm::dismissDialog) { Text(stringResource(R.string.action_cancel)) } },
+        )
         is Dialog.BatchRename -> BatchRenameDialog(d, vm::dismissDialog) { plan -> vm.batchRename(d.dir, plan) }
         Dialog.About -> AboutDialog(vm::dismissDialog)
         is Dialog.Settings -> SettingsDialog(vm, s, d.initialSection)

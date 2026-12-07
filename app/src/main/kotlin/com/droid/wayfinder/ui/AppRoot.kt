@@ -3,6 +3,14 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.awtTransferable
+import java.awt.datatransfer.DataFlavor
+import java.awt.dnd.DropTargetDragEvent
+import java.awt.dnd.DropTargetDropEvent
+import java.io.File
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -247,6 +255,7 @@ private fun moveFocusWithWrap(
     return if (shift) focusCoord.focusFileList() else focusCoord.requestTitleBarFirst()
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AppRoot(vm: BrowserViewModel) {
     val s by vm.state.collectAsStateWithLifecycle()
@@ -340,7 +349,7 @@ fun AppRoot(vm: BrowserViewModel) {
 
         vm.events.collect { e ->
             when (e) {
-                is UiEvent.OpenFile -> DesktopOpen.open(e.path, chooser = e.chooser) { msg -> toasts.show(msg) }
+                is UiEvent.OpenFile -> if (e.chooser) vm.showOpenWith(e.path) else DesktopOpen.open(e.path) { msg -> toasts.show(msg) }
                 is UiEvent.CopyText -> {
                     java.awt.Toolkit.getDefaultToolkit().systemClipboard
                         .setContents(java.awt.datatransfer.StringSelection(e.text), null)
@@ -351,7 +360,7 @@ fun AppRoot(vm: BrowserViewModel) {
                 is UiEvent.OpenExternalUrl -> {
                     val scheme = e.url.substringBefore("://", "").lowercase()
                     if (scheme == "https" || scheme == "http") {
-                        DesktopOpen.open(e.url, chooser = false) { toasts.show("No browser available to open ${e.url}") }
+                        DesktopOpen.open(e.url) { toasts.show("No browser available to open ${e.url}") }
                     }
                 }
                 is UiEvent.Toast -> {
@@ -773,10 +782,41 @@ fun AppRoot(vm: BrowserViewModel) {
     // Interface zoom (Ctrl+= / Ctrl+- / Ctrl+0) scales everything by overriding the density.
     val baseDensity = LocalDensity.current
     val zoomed = remember(baseDensity, s.zoom) { Density(baseDensity.density * s.zoom, baseDensity.fontScale) }
+    // Files dragged in from other apps land on the same targets as in-app drags. AWT reports the
+    // position in unscaled window units.
+    val externalDrop = remember(drag, baseDensity) {
+        object : DragAndDropTarget {
+            private fun position(event: DragAndDropEvent): Offset? {
+                val at = when (val native = event.nativeEvent) {
+                    is DropTargetDragEvent -> native.location
+                    is DropTargetDropEvent -> native.location
+                    else -> return null
+                }
+                return Offset(at.x * baseDensity.density, at.y * baseDensity.density)
+            }
+
+            override fun onMoved(event: DragAndDropEvent) = drag.hoverExternal(position(event))
+            override fun onExited(event: DragAndDropEvent) = drag.hoverExternal(null)
+            override fun onEnded(event: DragAndDropEvent) = drag.hoverExternal(null)
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                val at = position(event) ?: return false
+                val files = runCatching {
+                    (event.awtTransferable.getTransferData(DataFlavor.javaFileListFlavor) as List<*>).map { (it as File).path }
+                }.getOrDefault(emptyList())
+                drag.dropExternal(at, files)
+                return files.isNotEmpty()
+            }
+        }
+    }
     CompositionLocalProvider(LocalMenu provides menu, LocalDrag provides drag, LocalFocusCoordinator provides focusCoord, LocalDensity provides zoomed) {
         Box(
             Modifier.fillMaxSize().background(cs.surfaceContainerLow)
                 .onPreviewKeyEvent(::onKey)
+                .dragAndDropTarget(
+                    shouldStartDragAndDrop = { it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) },
+                    target = externalDrop,
+                )
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -845,7 +885,7 @@ fun AppRoot(vm: BrowserViewModel) {
                         if (showPreview) {
                             Box(Modifier.width(8.dp))
                             Box(Modifier.onFocusChanged { previewZoneFocused = it.hasFocus }) {
-                                // Phase 8: restore PreviewPane(vm, s, Modifier.width(300.dp).fillMaxSize())
+                                PreviewPane(vm, s, Modifier.width(300.dp).fillMaxSize())
                             }
                         }
                     }
@@ -860,7 +900,7 @@ fun AppRoot(vm: BrowserViewModel) {
                 SideEffect { drawerZoneFocused = false }
             }
             Box(Modifier.onFocusChanged { quickLookZoneFocused = it.hasFocus }) {
-                // Phase 8: restore QuickLook(vm, s)
+                QuickLook(vm, s)
             }
             if (s.paletteOpen) {
                 CommandPalette(vm = vm, s = s)

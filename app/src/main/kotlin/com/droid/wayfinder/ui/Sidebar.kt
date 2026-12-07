@@ -485,6 +485,9 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
                 val ejectDesc = stringResource(R.string.action_disconnect_item, mount.label)
                 HeaderAction(Icons.Outlined.Eject, ejectDesc) { vm.eject(mount) }
             })
+            s.roots.any { it.removable && it.path == r.path } && r.depth == 0 -> ({
+                HeaderAction(Icons.Outlined.Eject, stringResource(R.string.action_disconnect_item, r.label)) { vm.unmount(r.path, r.label) }
+            })
             r.path in s.pins -> ({ HeaderAction(Icons.Filled.PushPin, stringResource(R.string.action_unpin_item, r.label)) { vm.unpin(r.path) } })
             else -> null
         },

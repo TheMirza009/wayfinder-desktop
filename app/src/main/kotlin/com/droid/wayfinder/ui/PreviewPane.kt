@@ -3,8 +3,6 @@
 
 package com.droid.wayfinder.ui
 
-import android.net.Uri
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +38,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -61,9 +58,9 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.res.stringResource
+import com.droid.wayfinder.platform.stringResource
+import com.droid.wayfinder.data.MediaThumbnails
+import coil3.compose.LocalPlatformContext
 import androidx.compose.ui.text.font.FontFamily
 import com.droid.wayfinder.R
 import com.droid.wayfinder.data.ColorTag
@@ -71,7 +68,6 @@ import com.droid.wayfinder.data.FileEntry
 import com.droid.wayfinder.data.FileInfo
 import com.droid.wayfinder.data.FileKind
 import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.MediaPreviewLoader
 import com.droid.wayfinder.data.formatSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -145,7 +141,6 @@ fun PreviewPane(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                                 Text(stringResource(R.string.dropbox_action_open_web), maxLines = 1, softWrap = false)
                             }
                         }
-                        if (FsPath.isLocalFile(e.path) && !e.isDir && !inTrash) FilledTonalButton({ vm.share() }, modifier = btnMod, contentPadding = btnPadding) { Text("Share", maxLines = 1, softWrap = false) }
                         if (!e.isServer && !e.isShare && !FsPath.isZip(e.path) && !FsPath.isVirtual(e.path) && !inTrash) {
                             val pinned = e.path in s.pins
                             FilledTonalButton({ vm.togglePin(e.path) }, modifier = btnMod, contentPadding = btnPadding) {
@@ -178,22 +173,14 @@ private fun Preview(
     vm: BrowserViewModel? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val ctx = LocalContext.current
+    val ctx = LocalPlatformContext.current
     val canQuickLook = entry != null && vm != null && !entry.isServer && !entry.isShare
     val quickLookLabel = stringResource(R.string.action_quick_look)
-    val audioArt by produceState<ImageBitmap?>(null, entry?.path, entry?.modified, entry?.isLink, entry?.mode) {
-        value = if (
-            entry != null &&
-            vm != null &&
-            !entry.isDir &&
-            !entry.isLink &&
-            entry.kind == FileKind.Audio &&
-            FsPath.isLocalFile(entry.path)
-        ) {
+    val audioArt by produceState<File?>(null, entry?.path, entry?.modified) {
+        value = if (entry != null && !entry.isDir && !entry.isLink && entry.kind == FileKind.Audio && FsPath.isLocalFile(entry.path)) {
             withContext(Dispatchers.IO) {
-                if (!vm.isSafeLocalRegularFile(entry)) return@withContext null
-                val meta = MediaPreviewLoader.extractFallbackAudioMetadata(ctx, Uri.fromFile(File(entry.path)))
-                MediaPreviewLoader.decodeArtworkBitmap(meta.artworkBytes, maxEdgePx = 480)?.asImageBitmap()
+                if (!FileInfo.isRegularFileNoFollow(entry.path)) null
+                else MediaThumbnails.audioCover(File(entry.path), MediaThumbnails.cacheFile(entry.path, entry.size, entry.modified))
             }
         } else {
             null
@@ -213,11 +200,11 @@ private fun Preview(
         contentAlignment = Alignment.Center,
     ) {
         if (entry != null && vm != null && vm.canThumbnail(entry)) {
-            // Local and network/cloud (SMB, NAS, WebDAV, FTP, SAF) images and videos.
+            // Local and network/cloud (SMB, NAS, WebDAV, FTP, cloud) images and videos.
             EntryThumbnail(vm, entry, sizePx = 720, iconSize = 64.dp, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else if (audioArt != null) {
-            Image(
-                bitmap = audioArt!!,
+            AsyncImage(
+                model = audioArt,
                 contentDescription = stringResource(R.string.quicklook_album_art),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -345,7 +332,7 @@ private fun TextSnippet(vm: BrowserViewModel, e: FileEntry) {
     val cs = MaterialTheme.colorScheme
     val text by produceState<String?>(null, e.path, e.modified, e.isLink, e.mode) {
         value = withContext(Dispatchers.IO) {
-            if (!vm.isSafeLocalRegularFile(e)) return@withContext null
+            if (!FileInfo.isRegularFileNoFollow(e.path)) return@withContext null
             runCatching {
                 File(e.path).inputStream().use { inp ->
                     val buf = ByteArray(1200)

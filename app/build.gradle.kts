@@ -28,6 +28,8 @@ dependencies {
   implementation(libs.androidx.annotation)
   // EXIF / image header metadata for Properties (replaces androidx.exifinterface).
   implementation("com.drewnoakes:metadata-extractor:2.22.0")
+  // PDF pages for Quick Look.
+  implementation("org.apache.pdfbox:pdfbox:3.0.8")
 
   implementation("com.hierynomus:smbj:0.14.0")
   implementation("com.rapid7.client:dcerpc:0.12.0")
@@ -59,6 +61,8 @@ configurations.all {
 
 tasks.test {
   maxHeapSize = "1536m"
+  // No display in tests: view model tests must not touch the real system clipboard.
+  systemProperty("java.awt.headless", "true")
   // Tests must never read or write the user's real ~/.config/wayfinder or ~/.cache/wayfinder (see AppDirs).
   val testDirs = layout.buildDirectory.dir("test-xdg").get().asFile
   systemProperty("wayfinder.configDir", testDirs.resolve("config").path)
@@ -80,12 +84,7 @@ compose.desktop.application {
 // ── Port gate ─────────────────────────────────────────────────────────────
 // Files not yet ported to desktop, relative to src/main/kotlin and src/test/kotlin.
 // Remove a line when its file compiles. Both lists must be empty at the end of Phase 12.
-val notYetPorted = listOf(
-  "com/droid/wayfinder/data/MediaPreview.kt",
-  "com/droid/wayfinder/ui/PreviewPane.kt",
-  "com/droid/wayfinder/ui/QuickLook.kt",
-  "com/droid/wayfinder/ui/QuickLookMedia.kt",
-)
+val notYetPorted = emptyList<String>()
 val testsNotYetPorted = listOf(
   "com/droid/wayfinder/data/CloudAndSmbCoverageTest.kt",
   "com/droid/wayfinder/data/RecentFilesAndFilterTest.kt",

@@ -3,6 +3,14 @@
 
 package com.droid.wayfinder.ui
 
+import com.droid.wayfinder.data.FolderWatcher
+import com.droid.wayfinder.data.RecentlyUsedXbel
+import com.droid.wayfinder.data.MediaThumbnails
+import com.droid.wayfinder.platform.AppChoice
+import com.droid.wayfinder.platform.DesktopOpen
+import com.droid.wayfinder.platform.FileClipboard
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.droid.wayfinder.data.ColorTag
@@ -107,6 +115,8 @@ data class LaunchOptions(
 class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : ViewModel() {
     companion object {
         private const val RECENT_DAYS = 30
+        private const val FOLDER_DEBOUNCE_MS = 150L
+        private const val DRIVE_DEBOUNCE_MS = 500L
         internal const val RECENTS_CACHE_TTL_MS = 60_000L
         internal const val THUMBS_DIR = "thumbs"
         internal const val REMOTE_THUMB_MAX_IMAGE_BYTES = 40L * 1024 * 1024
@@ -139,6 +149,11 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             RemoteUri.DROPBOX_SCHEME to dropbox,
         ),
     )
+    private val folderWatcher = FolderWatcher(viewModelScope, FOLDER_DEBOUNCE_MS, ::onFolderChanged)
+    private val driveWatcher = FolderWatcher(viewModelScope, DRIVE_DEBOUNCE_MS) {
+        watchDriveFolders()
+        refreshMounts()
+    }
     internal val vmSessionId: String = java.util.UUID.randomUUID().toString()
     private val ops = FileOperations(repo, stagingRoot = File(AppDirs.cache, "zip-stage/$vmSessionId"))
 
@@ -272,6 +287,62 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         }
         viewModelScope.launch { SharedUi.theme.collect { t -> _state.update { it.copy(theme = t) } } }
         viewModelScope.launch { SharedUi.sidebarVisibility.collect { vis -> onSidebarVisibilityUpdated(vis) } }
+        watchShownFolders()
+        watchDriveFolders()
+    }
+
+    /** Reloads the shown folder(s) when another program changes them. */
+    private fun watchShownFolders() {
+        viewModelScope.launch {
+            var watched = emptySet<String>()
+            _state.map { s ->
+                listOfNotNull(s.mainTab, s.secondary.takeIf { s.dualPane }).map { it.path }
+                    .filterTo(HashSet()) { FsPath.isLocalFile(it) }
+            }.distinctUntilChanged().collect { folders ->
+                // Hidden tabs are no longer watched, so they reload when shown again.
+                val left = watched - folders
+                _state.value.tabs.filter { it.path in left }.forEach { stale += it.id }
+                watched = folders
+                withContext(Dispatchers.IO) { folderWatcher.watch(folders) }
+            }
+        }
+    }
+
+    private fun onFolderChanged(folder: String) {
+        val s = _state.value
+        listOfNotNull(s.mainTab, s.secondary.takeIf { s.dualPane })
+            .filter { it.path == folder }
+            .forEach { load(it.id, keepSelection = true) }
+    }
+
+    /** Folders under which drives and GVfs mounts appear; /run/media/<user> may not exist yet. */
+    private fun driveFolders(): Set<String> = buildSet {
+        add("/run/media")
+        add("/run/media/${System.getProperty("user.name")}")
+        System.getenv("XDG_RUNTIME_DIR")?.let { add("$it/gvfs") }
+    }
+
+    private fun watchDriveFolders() {
+        viewModelScope.launch(Dispatchers.IO) { driveWatcher.watch(driveFolders()) }
+    }
+
+    /** Unmounts a removable drive or GVfs mount. */
+    fun unmount(path: String, label: String) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    ProcessBuilder("gio", "mount", "-u", path).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                leave(path)
+                refreshMounts()
+                toast(str(com.droid.wayfinder.R.string.toast_disconnected_label, label))
+            } else {
+                toast("Couldn't eject $label. It may be in use.")
+            }
+        }
     }
 
     /** Removes cached downloads (opened files) older than TTL, and sweeps orphaned encrypted staging. */
@@ -302,6 +373,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     }
 
     override fun onCleared() {
+        folderWatcher.close()
+        driveWatcher.close()
         discovery.stop()
         zipVerifyJob?.cancel()
         zipVerifyJob = null
@@ -576,7 +649,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                         skip = skipFn,
                         isActive = { ctx.isActive },
                     )
-                    RecentFiles.merge(emptyList(), scanned, limitPerCategory = 200)
+                    RecentFiles.merge(desktopRecents(since), scanned, limitPerCategory = 200)
                 }
                 val endNow = System.currentTimeMillis()
                 if (recentsGeneration.get() == gen) {
@@ -612,6 +685,15 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     private fun statAll(paths: Collection<String>): List<FileEntry> =
         paths.mapNotNull { p -> try { repo.fs(p).stat(p) } catch (_: Exception) { null } }
 
+    /** Files other applications recorded as recently used. */
+    private fun desktopRecents(since: Long): List<FileEntry> {
+        val list = File(AppDirs.home, ".local/share/recently-used.xbel")
+        if (!list.isFile) return emptyList()
+        return list.inputStream().use { RecentlyUsedXbel.parse(it) }
+            .filter { it.modified >= since && RecentFiles.isValidRegularFileNoFollow(it.path) && !trash.isInTrash(it.path) }
+            .mapNotNull { runCatching { repo.fs(it.path).stat(it.path) }.getOrNull() }
+    }
+
     /** Recently modified files in the standard home folders (pruned scan, cached for a short while). */
     private suspend fun recents(fresh: Boolean): List<FileEntry> {
         val now = System.currentTimeMillis()
@@ -632,7 +714,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             skip = { trash.isInTrash(it.path) },
             isActive = { ctx.isActive },
         )
-        val list = RecentFiles.merge(emptyList(), scanned, limitPerCategory = 200)
+        val list = RecentFiles.merge(desktopRecents(since), scanned, limitPerCategory = 200)
         if (recentsGeneration.get() == gen) {
             recentsCache = System.currentTimeMillis() to list
         }
@@ -1135,6 +1217,19 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         navigate(parent, select = path)
     }
 
+    fun showOpenWith(path: String) {
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) { DesktopOpen.appsFor(path) }
+            if (apps.isEmpty()) toast("No application is registered for this file type")
+            else showDialog(Dialog.OpenWith(path, apps))
+        }
+    }
+
+    fun openWithApp(app: AppChoice, path: String) {
+        dismissDialog()
+        DesktopOpen.openWith(app, path) { toast(it) }
+    }
+
     /** "Open with…": always offers the app chooser. */
     fun openWith() {
         val e = tab.selectedEntries(hidden).singleOrNull()?.takeIf { !it.isDir && !it.isServer && !it.isShare } ?: return
@@ -1248,15 +1343,20 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     suspend fun thumbnailSource(e: FileEntry): File? {
         if (!canThumbnail(e)) return null
         return withContext(Dispatchers.IO) {
+            val frame = MediaThumbnails.cacheFile(e.path, e.size, e.modified)
+            if (e.kind == FileKind.Video && frame.length() > 0) return@withContext frame
             if (FsPath.isLocalFile(e.path)) {
-                return@withContext File(e.path).takeIf { FileInfo.isRegularFileNoFollow(e.path) }
+                val local = File(e.path).takeIf { FileInfo.isRegularFileNoFollow(e.path) } ?: return@withContext null
+                return@withContext if (e.kind == FileKind.Video) MediaThumbnails.videoFrame(local, frame) else local
             }
             val ext = e.extension.lowercase().filter { it.isLetterOrDigit() }.take(8).ifEmpty { "bin" }
             val dir = File(AppDirs.cache, THUMBS_DIR)
             val target = File(dir, "${cacheKeyFor("${e.path}|${e.size}|${e.modified}")}.$ext")
-            if (target.length() > 0) return@withContext target
+            suspend fun decodable(fetched: File?) =
+                if (fetched != null && e.kind == FileKind.Video) MediaThumbnails.videoFrame(fetched, frame) else fetched
+            if (target.length() > 0) return@withContext decodable(target)
             val lock = thumbLocks.getOrPut(target.name) { kotlinx.coroutines.sync.Mutex() }
-            lock.withLock {
+            val fetched = lock.withLock {
                 if (target.length() > 0) return@withLock target
                 thumbSlots.withPermit {
                     runCatching {
@@ -1292,6 +1392,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                     }.getOrNull()
                 }
             }
+            decodable(fetched)
         }
     }
 
@@ -2211,11 +2312,16 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         if (cut && p.any { FsPath.isZip(it) }) { toast(str(com.droid.wayfinder.R.string.toast_archive_copy_only)); return }
         if (cut && p.any { trash.isInTrash(it) }) return
         _state.update { it.copy(clipboard = Clipboard(p, cut)) }
+        FileClipboard.write(p.filter { FsPath.isLocalFile(it) }, cut)
         toast(if (cut) icuStr(com.droid.wayfinder.R.string.toast_clipboard_cut_plural, p.size) else icuStr(com.droid.wayfinder.R.string.toast_clipboard_copy_plural, p.size))
     }
 
     fun paste() {
-        val c = _state.value.clipboard ?: return
+        // Files copied in another app since our last copy/cut win over the in-app clipboard.
+        val own = _state.value.clipboard
+        val external = FileClipboard.read()
+            ?.takeIf { it.paths != own?.paths?.filter { p -> FsPath.isLocalFile(p) } }
+        val c = external?.let { Clipboard(it.paths, it.cut) } ?: own ?: return
         val dest = tab.path
         if (FsPath.isReadOnly(dest) || trash.isInTrash(dest)) { toast(if (FsPath.isZip(dest)) str(com.droid.wayfinder.R.string.toast_archives_read_only) else str(com.droid.wayfinder.R.string.toast_cannot_paste_here)); return }
         transferWithPrompt(c.paths, dest, move = c.cut)

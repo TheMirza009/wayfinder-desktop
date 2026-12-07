@@ -3,11 +3,7 @@
 
 package com.droid.wayfinder.ui
 
-import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
-import android.net.Uri
-import android.os.ParcelFileDescriptor
-import androidx.activity.compose.BackHandler
+import com.droid.wayfinder.platform.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,15 +62,22 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import com.droid.wayfinder.platform.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.compose.LocalPlatformContext
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.foundation.layout.aspectRatio
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.rendering.PDFRenderer
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import kotlin.concurrent.thread
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -84,7 +87,6 @@ import com.droid.wayfinder.data.FileEntry
 import com.droid.wayfinder.data.FileInfo
 import com.droid.wayfinder.data.FileKind
 import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.MediaPreviewSupport
 import com.droid.wayfinder.data.formatSize
 import com.droid.wayfinder.data.sortEntries
 import com.droid.wayfinder.data.SortKey
@@ -93,7 +95,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val TEXT_PREVIEW_BYTES = 256 * 1024
-private const val PDF_PREVIEW_PAGES = 8
+private const val PDF_RENDER_DPI = 110f
 private val TEXT_EXTS = setOf("csv", "tsv", "srt", "properties", "toml", "env", "gitignore", "bat", "ps1", "sql", "ts", "tsx", "jsx", "swift", "rb", "php", "cs")
 
 /** macOS-style Quick Look overlay: Space opens/closes, arrows step through items, Enter opens. */
@@ -263,12 +265,6 @@ private fun Body(vm: BrowserViewModel, e: FileEntry) {
         return
     }
     if (!FsPath.isLocalFile(e.path)) {
-        if ((FsPath.isSaf(e.path) || FsPath.isDoc(e.path)) &&
-            (e.kind == FileKind.Image || e.kind == FileKind.Video || e.kind == FileKind.Audio)
-        ) {
-            LocalDocumentMediaPreview(vm, e)
-            return
-        }
         if (vm.canThumbnail(e)) { RemoteMediaPreview(vm, e); return }
         Placeholder(e, if (FsPath.isZip(e.path)) "Preview isn't available inside archives. Press Enter to open." else "Preview isn't available for network and cloud files yet. Press Enter to open.")
         return
@@ -279,7 +275,7 @@ private fun Body(vm: BrowserViewModel, e: FileEntry) {
     }
     val safety by produceState(LocalPreviewSafety.Checking, e.path, e.modified, e.isLink, e.mode) {
         value = withContext(Dispatchers.IO) {
-            if (vm.isSafeLocalRegularFile(e)) LocalPreviewSafety.Safe else LocalPreviewSafety.Blocked
+            if (FileInfo.isRegularFileNoFollow(e.path)) LocalPreviewSafety.Safe else LocalPreviewSafety.Blocked
         }
     }
     when (safety) {
@@ -287,45 +283,14 @@ private fun Body(vm: BrowserViewModel, e: FileEntry) {
         LocalPreviewSafety.Blocked -> Placeholder(e, stringResource(R.string.quicklook_unsafe_local_file))
         LocalPreviewSafety.Safe -> {
             val ext = e.extension.lowercase()
-            val localUri = remember(e.path) { Uri.fromFile(File(e.path)) }
             when {
-                e.kind == FileKind.Image -> ImagePreview(vm, e, localUri)
-                e.kind == FileKind.Video -> VideoPlayerPreview(vm, e, localUri)
+                e.kind == FileKind.Image -> ImagePreview(e)
+                e.kind == FileKind.Video -> MediaFilePreview(vm, e)
                 e.kind == FileKind.Pdf -> PdfPreview(e)
-                e.kind == FileKind.Audio -> AudioPlayerPreview(vm, e, localUri)
+                e.kind == FileKind.Audio -> MediaFilePreview(vm, e)
                 e.kind == FileKind.Text || e.kind == FileKind.Code || ext in TEXT_EXTS -> TextPreview(e)
                 ext == "zip" || ext == "tar" || ext == "tgz" || e.name.endsWith(".tar.gz", true) -> ZipPreview(e)
                 else -> BinaryPreview(e)
-            }
-        }
-    }
-}
-
-private sealed interface PreviewUriState {
-    data object Resolving : PreviewUriState
-    data class Resolved(val uri: Uri?) : PreviewUriState
-}
-
-@Composable
-private fun LocalDocumentMediaPreview(vm: BrowserViewModel, e: FileEntry) {
-    val state by produceState<PreviewUriState>(PreviewUriState.Resolving, e.path) {
-        value = PreviewUriState.Resolved(vm.resolvePreviewUri(e))
-    }
-    when (val s = state) {
-        PreviewUriState.Resolving -> CircularProgressIndicator()
-        is PreviewUriState.Resolved -> {
-            val uri = s.uri
-            if (uri != null) {
-                when (e.kind) {
-                    FileKind.Image -> ImagePreview(vm, e, uri)
-                    FileKind.Video -> VideoPlayerPreview(vm, e, uri)
-                    FileKind.Audio -> AudioPlayerPreview(vm, e, uri)
-                    else -> Placeholder(e, "Preview isn't available for network and cloud files yet. Press Enter to open.")
-                }
-            } else if (vm.canThumbnail(e)) {
-                RemoteMediaPreview(vm, e)
-            } else {
-                Placeholder(e, "Preview isn't available for network and cloud files yet. Press Enter to open.")
             }
         }
     }
@@ -343,7 +308,7 @@ private fun FolderPreview(vm: BrowserViewModel, e: FileEntry) {
     val cs = MaterialTheme.colorScheme
     val state by produceState<FolderPreviewState>(FolderPreviewState.Loading, e.path, e.modified, e.isLink, e.mode) {
         value = withContext(Dispatchers.IO) {
-            if (FsPath.isLocalFile(e.path) && !vm.isSafeLocalDirectory(e)) {
+            if (FsPath.isLocalFile(e.path) && !Files.isDirectory(File(e.path).toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 FolderPreviewState.Blocked
             } else {
                 val entries = sortEntries(
@@ -405,7 +370,7 @@ private fun ZipPreview(e: FileEntry) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                androidx.compose.ui.res.stringResource(
+                com.droid.wayfinder.platform.stringResource(
                     R.string.quicklook_archive_summary,
                     icuStringResource(R.string.archive_entry_count_plural, l.total),
                     formatSize(l.bytes),
@@ -415,7 +380,7 @@ private fun ZipPreview(e: FileEntry) {
             if (l.encrypted) {
                 Icon(Icons.Outlined.Lock, null, Modifier.size(15.dp), tint = cs.primary)
                 Text(
-                    androidx.compose.ui.res.stringResource(R.string.archive_password_protected),
+                    com.droid.wayfinder.platform.stringResource(R.string.archive_password_protected),
                     style = MaterialTheme.typography.labelLarge, color = cs.primary,
                 )
             }
@@ -490,22 +455,9 @@ internal fun rememberQuickLookBodyLastRequester(): FocusRequester {
     return req
 }
 
-/** Images and videos on network/cloud storage (SMB, NAS, WebDAV, FTP, SAF), fetched into the thumbnail cache. */
+/** Images and videos on network/cloud storage (SMB, NAS, WebDAV, FTP, cloud), fetched into the thumbnail cache. */
 @Composable
 private fun RemoteMediaPreview(vm: BrowserViewModel, e: FileEntry) {
-    if (e.kind == FileKind.Image && MediaPreviewSupport.isAnimatedImageExtension(e.extension)) {
-        val cachedFile = rememberThumbnailFile(vm, e)
-        if (cachedFile != null) {
-            val cachedUri = remember(cachedFile) { Uri.fromFile(cachedFile) }
-            AnimatedImagePreview(
-                e = e,
-                uri = cachedUri,
-                fallbackModel = cachedFile,
-                onOpenExternal = { vm.closeQuickLook(); vm.openSelection() },
-            )
-            return
-        }
-    }
     Box(contentAlignment = Alignment.Center) {
         EntryThumbnail(
             vm, e,
@@ -531,67 +483,51 @@ private fun RemoteMediaPreview(vm: BrowserViewModel, e: FileEntry) {
 }
 
 @Composable
-private fun ImagePreview(vm: BrowserViewModel, e: FileEntry, uri: Uri) {
-    if (MediaPreviewSupport.isAnimatedImageExtension(e.extension)) {
-        val fallback: Any = if (FsPath.isLocalFile(e.path)) File(e.path) else uri
-        AnimatedImagePreview(
-            e = e,
-            uri = uri,
-            fallbackModel = fallback,
-            onOpenExternal = { vm.closeQuickLook(); vm.openSelection() },
-        )
-        return
-    }
-    val ctx = LocalContext.current
-    val model: Any = remember(e.path, uri) { if (FsPath.isLocalFile(e.path)) File(e.path) else uri }
+private fun ImagePreview(e: FileEntry) {
+    val ctx = LocalPlatformContext.current
     AsyncImage(
-        remember(model, e.modified) { ImageRequest.Builder(ctx).data(model).size(2048).build() },
+        remember(e.path, e.modified) { ImageRequest.Builder(ctx).data(File(e.path)).size(2048).build() },
         e.name, Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit,
     )
 }
 
+/** Pages are rendered as they scroll into view. PDDocument is not thread safe, so renders take turns. */
 @Composable
 private fun PdfPreview(e: FileEntry) {
-    val pages by produceState<List<ImageBitmap>?>(null, e.path) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                ParcelFileDescriptor.open(File(e.path), ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                    PdfRenderer(fd).use { r ->
-                        (0 until minOf(r.pageCount, PDF_PREVIEW_PAGES)).mapNotNull { i ->
-                            r.openPage(i).use { p ->
-                                if (p.width <= 0 || p.height <= 0) return@use null
-                                val scale = minOf(1400f / p.width, 2048f / p.height)
-                                val bmpWidth = (p.width * scale).toInt().coerceAtLeast(1)
-                                val bmpHeight = (p.height * scale).toInt().coerceAtLeast(1)
-                                val bmp = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
-                                bmp.eraseColor(android.graphics.Color.WHITE)
-                                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                bmp.asImageBitmap()
-                            }
-                        }
+    val opened by produceState<Result<PDDocument>?>(null, e.path) {
+        value = withContext(Dispatchers.IO) { runCatching { Loader.loadPDF(File(e.path)) } }
+    }
+    val result = opened ?: run { CircularProgressIndicator(); return }
+    val doc = result.getOrNull() ?: run { Placeholder(e, "Couldn't render this PDF."); return }
+    // Closed off the UI thread: a page may still be rendering.
+    DisposableEffect(doc) { onDispose { thread { synchronized(doc) { doc.close() } } } }
+    val renderer = remember(doc) { PDFRenderer(doc) }
+    val listState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = listState,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        ) {
+            items((0 until doc.numberOfPages).toList()) { page ->
+                val image by produceState<ImageBitmap?>(null, doc, page) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching {
+                            synchronized(doc) { renderer.renderImageWithDPI(page, PDF_RENDER_DPI).toComposeImageBitmap() }
+                        }.getOrNull()
                     }
                 }
-            }.getOrDefault(emptyList())
-        }
-    }
-    val listState = rememberLazyListState()
-    when {
-        pages == null -> CircularProgressIndicator()
-        pages!!.isEmpty() -> Placeholder(e, "Couldn't render this PDF.")
-        else -> Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = listState,
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            ) {
-                items(pages!!) { img ->
-                    Image(img, null, Modifier.fillMaxWidth(0.8f).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.FillWidth)
+                val shown = image
+                if (shown != null) {
+                    Image(shown, null, Modifier.fillMaxWidth(0.8f).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.FillWidth)
+                } else {
+                    Box(Modifier.fillMaxWidth(0.8f).aspectRatio(0.75f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
             }
-            LazyListScrollbar(listState, Modifier.align(Alignment.CenterEnd))
         }
+        LazyListScrollbar(listState, Modifier.align(Alignment.CenterEnd))
     }
 }
 

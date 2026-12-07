@@ -328,6 +328,16 @@ class DragController {
         copyMode = copy
     }
 
+    /** Highlights the target under a drag that comes from another application. */
+    fun hoverExternal(at: Offset?) { hover = at?.let(::hit) }
+
+    /** Drops files dragged in from another application; always a copy. */
+    fun dropExternal(at: Offset, files: List<String>) {
+        val target = hit(at)
+        hover = null
+        if (target != null && files.isNotEmpty()) onDrop(target, files, true)
+    }
+
     fun move(at: Offset, copy: Boolean) { pointer = at; copyMode = copy; hover = hit(at) }
     fun cancel() { paths = emptyList(); hover = null; copyMode = false }
 

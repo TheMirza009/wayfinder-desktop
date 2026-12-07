@@ -2479,9 +2479,9 @@ Update this section at the end of every phase: tick boxes, fill dates and notes.
 | 3 Desktop data layer | ✅ | yes | 2026-12-07 | |  |
 | 4 BrowserViewModel | ✅ | yes | 2026-12-07 | | UiEvent.Finish kept |
 | 5 UI port | ✅ | yes | 2026-12-07 | |  |
-| 6 App shell (M1) | 🔄 | build only | 2026-12-07 | | Waiting for M1.1-M1.12 manual checks |
-| 7 Daily driver | ⬜ | | | | |
-| 8 Quick Look | ⬜ | | | | |
+| 6 App shell (M1) | ✅ | yes | 2026-12-07 | db74e2c | User: "seemed to be working fine" (items not reported one by one) |
+| 7 Daily driver | 🔄 | build only | 2026-12-07 | | Drag-out not done; manual checks pending |
+| 8 Quick Look | 🔄 | build only | 2026-12-07 | | Manual checks pending |
 | 9 Network shares | ⬜ | | | | |
 | 10 Cloud accounts | ⬜ | | | | |
 | 11 Packaging | ⬜ | | | | |
@@ -2500,7 +2500,8 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 | 4 | | | |
 | 5 | | | |
 | 6 | 4 | 49 | 281 (phases 2-6 combined) |
-| 8 | 0 (expected) | | |
+| 7 | 4 | 49 | 285 |
+| 8 | 0 | 49 | 286 |
 | 12 | 0 | 0 | |
 
 ### H.3 Step checklist
@@ -2581,26 +2582,26 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 - [x] 6.1 AppRoot
 - [x] 6.2 DesktopOpen
 - [x] 6.3 Main.kt
-- [ ] 6.4 M1.1–M1.12 checked with the user
-- [ ] Gate
+- [x] 6.4 M1.1–M1.12 checked with the user
+- [x] Gate
 
 **Phase 7**
-- [ ] 7.1 Folder watcher
-- [ ] 7.2 Open with
-- [ ] 7.3 File clipboard
+- [x] 7.1 Folder watcher
+- [x] 7.2 Open with
+- [x] 7.3 File clipboard
 - [ ] 7.4 Drag and drop
-- [ ] 7.5 Recents (xbel)
-- [ ] 7.6 Drive hot-plug and eject
-- [ ] 7.7 Video thumbnails
+- [x] 7.5 Recents (xbel)
+- [x] 7.6 Drive hot-plug and eject
+- [x] 7.7 Video thumbnails
 - [ ] Gate
 
 **Phase 8**
-- [ ] 8.1 pdfbox dependency
-- [ ] 8.2 MediaPreview (loader on Coil/ffmpeg)
-- [ ] 8.3 QuickLook (images, text, PDF)
-- [ ] 8.4 QuickLookMedia (no embedded player)
-- [ ] 8.5 PreviewPane
-- [ ] 8.6 All `// Phase 8` call sites restored
+- [x] 8.1 pdfbox dependency
+- [x] 8.2 MediaPreview (loader on Coil/ffmpeg)
+- [x] 8.3 QuickLook (images, text, PDF)
+- [x] 8.4 QuickLookMedia (no embedded player)
+- [x] 8.5 PreviewPane
+- [x] 8.6 All `// Phase 8` call sites restored
 - [ ] Gate (port gate for main files empty)
 
 **Phase 9**
@@ -2645,3 +2646,9 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 | 2026-12-07 | E.3 | "Everywhere" search walked `/` | `/` excluded (orchestrator) |
 | 2026-12-07 | 2.12 | A transient keyring lookup failure would store a new key over the old one | Open |
 | 2026-12-07 | 3.3 | Restore no longer rejects symlinked parent folders | Open |
+| 2026-12-07 | 6.4 | User saw few animations; may be how the original app is built | Noted only, no change for now (user) |
+| 2026-12-07 | 7.3 | "System clipboard only when the in-app one is empty" would paste stale files after any in-app copy | Files copied elsewhere win (agent) |
+| 2026-12-07 | 7.4 | Drag-out needs the custom in-app drag replaced or bridged to AWT | Not done; ask user |
+| 2026-12-07 | 8.2 | Coil on desktop shows only the first frame of GIF/WebP | Static for now; ask user |
+| 2026-12-07 | 8.4 | Playback keyboard hooks in FocusCoordinator/AppRoot now have no caller | Left in place until the player question is settled |
+| 2026-12-07 | F.5 | Tests now run with java.awt.headless=true so they never touch the real clipboard | Done (agent) |
