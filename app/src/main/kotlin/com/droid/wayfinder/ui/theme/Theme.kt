@@ -68,6 +68,9 @@ private val DarkScheme = darkColorScheme(
 /** Returns the static Material 3 [ColorScheme] for light or dark mode. */
 fun wayfinderColorScheme(dark: Boolean): ColorScheme = if (dark) DarkScheme else LightScheme
 
+/** The colour a window shows before its content: the native background and the startup fade share it. */
+fun windowBackground(dark: Boolean): Color = wayfinderColorScheme(dark).surfaceContainerLowest
+
 private val AppTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = FontFamily.Default,

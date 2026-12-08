@@ -62,6 +62,12 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -349,6 +355,39 @@ fun VerticalScrollbar(
             scope.launch { state.scrollTo(targetPx) }
         },
     )
+}
+
+private val DialogScrollbarGutter = 12.dp
+
+/** A dialog's scrolling body: the scrollbar is as tall as the body and never makes the dialog taller. */
+@Composable
+internal fun ScrollableDialogBody(
+    scroll: ScrollState,
+    tag: String,
+    modifier: Modifier = Modifier,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Layout(
+        content = {
+            // The gutter is always reserved: reserving it only on overflow rewraps text and can loop.
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(scroll).padding(end = DialogScrollbarGutter),
+                verticalArrangement = verticalArrangement,
+                content = content,
+            )
+            VerticalScrollbar(scroll, tag = tag)
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val body = measurables[0].measure(constraints)
+        // The scrollbar emits nothing while the content fits.
+        val bar = measurables.getOrNull(1)?.measure(Constraints.fixed(DialogScrollbarGutter.roundToPx(), body.height))
+        layout(body.width, body.height) {
+            body.placeRelative(0, 0)
+            bar?.placeRelative(body.width - bar.width, 0)
+        }
+    }
 }
 
 @Composable

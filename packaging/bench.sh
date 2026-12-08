@@ -68,7 +68,7 @@ echo "== $app, $folder, median of $runs"
 echo "M1 window shown: $(median <"$work/m1") ms"
 echo "M6 idle CPU:     $(median <"$work/m6") ms per 10 s"
 echo "M7 RSS:          $(median <"$work/m7") MB"
-for name in "main" "window created" "view model ready" "first composition" "first listing shown" "first frame after listing" "thumbnails settled"; do
+for name in "main" "window created" "view model ready" "first composition" "window shown" "first content frame" "first listing shown" "first frame after listing" "thumbnails settled"; do
   value=$(sed -n "s/^trace: $name \([0-9]*\)$/\1/p" "$work/trace" | median)
   [ "$value" != - ] && echo "trace $name: $value ms after JVM start"
 done

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -95,6 +96,9 @@ import com.droid.wayfinder.platform.stringResource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** The strip left visible above a tab. */
+private val TabTopGap = 6.dp
 
 @Composable
 fun TitleBar(
@@ -213,7 +217,7 @@ fun TitleBar(
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            Modifier.size(32.dp).clip(CircleShape)
+                            Modifier.offset(y = TabTopGap / 2).size(32.dp).clip(CircleShape)
                                 .background(if (addHovered) cs.onSurface.copy(alpha = 0.12f) else Color.Transparent),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -573,12 +577,18 @@ private fun TabItem(
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(top = 6.dp, end = if (selected || isBeingDraggedInStrip) 0.dp else 2.dp, bottom = if (selected || isBeingDraggedInStrip) 0.dp else 4.dp)
+                .padding(
+                    top = if (selected || isBeingDraggedInStrip) TabTopGap else TabTopGap + 2.dp,
+                    end = if (selected || isBeingDraggedInStrip) 0.dp else 2.dp,
+                    bottom = if (selected || isBeingDraggedInStrip) 0.dp else 2.dp,
+                )
                 .clip(shape)
                 .background(bg),
         )
         Row(
-            Modifier.fillMaxSize().padding(start = if (width >= 96.dp) 12.dp else 8.dp, end = if (showClose) 0.dp else 8.dp),
+            // Same top gap as the tab shape, so the contents are centred in the tab and not in the strip.
+            Modifier.fillMaxSize()
+                .padding(top = TabTopGap, start = if (width >= 96.dp) 12.dp else 8.dp, end = if (showClose) 0.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showIcon) {

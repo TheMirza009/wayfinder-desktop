@@ -25,6 +25,15 @@ object Trace {
         System.out.flush()
     }
 
+    private val counts = HashMap<String, Int>()
+
+    /** Like [mark], but every call prints, numbered: `open requested #1`, `#2`. */
+    fun count(name: String) {
+        if (!enabled) return
+        val n = synchronized(counts) { counts.merge(name, 1, Int::plus) }
+        mark("$name #$n")
+    }
+
     fun thumbnailLoaded() {
         if (enabled) lastThumbnailMs = uptime()
     }

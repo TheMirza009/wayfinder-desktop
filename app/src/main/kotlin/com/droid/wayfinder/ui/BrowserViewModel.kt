@@ -9,6 +9,8 @@ import com.droid.wayfinder.data.MediaThumbnails
 import com.droid.wayfinder.platform.AppChoice
 import com.droid.wayfinder.platform.DesktopOpen
 import com.droid.wayfinder.platform.FileClipboard
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.lifecycle.ViewModel
@@ -88,6 +90,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.droid.wayfinder.platform.Trace
+import com.droid.wayfinder.platform.MimeDefaults
 import kotlin.math.roundToInt
 
 /**
@@ -101,6 +105,8 @@ private sealed interface Undo {
     data class TrashOp(val items: List<Trashed>) : Undo
     data class Created(val paths: List<String>) : Undo
     data class SidebarModuleToggle(val module: SidebarModule, val previousVisible: Boolean) : Undo
+    /** The default for [type] is [otherId]; undoing makes it [restoreId] again. */
+    data class DefaultApp(val type: String, val restoreId: String, val otherId: String) : Undo
 }
 
 /** Launch options for one window. */
@@ -1245,15 +1251,52 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
 
     fun showOpenWith(path: String) {
         viewModelScope.launch {
-            val apps = withContext(Dispatchers.IO) { DesktopOpen.appsFor(path) }
-            if (apps.isEmpty()) toast("No application is registered for this file type")
-            else showDialog(Dialog.OpenWith(path, apps))
+            val found = withContext(Dispatchers.IO) { DesktopOpen.appsFor(path) }
+            if (found.all.isEmpty() && found.apps.isEmpty()) toast("No application is registered for this file type")
+            else showDialog(Dialog.OpenWith(path, found.apps, found.type, found.description, found.all))
         }
     }
 
-    fun openWithApp(app: AppChoice, path: String) {
+    /** Replaced in tests, so they never write the user's real defaults. */
+    internal var mimeDefaults = MimeDefaults()
+
+    /** Opens [path] with [app]; with [setDefault], first makes it the default for [type]. */
+    fun openWithApp(app: AppChoice, path: String, setDefault: Boolean = false, type: String = "", description: String = type) {
         dismissDialog()
-        DesktopOpen.openWith(app, path) { toast(it) }
+        val launchApp = { DesktopOpen.openWith(app, path) { toast(it) } }
+        if (!setDefault) {
+            launchApp()
+            return
+        }
+        viewModelScope.launch {
+            val defaults = mimeDefaults
+            val (previous, saved) = withContext(Dispatchers.IO) { defaults.current(type) to defaults.set(type, app.id) }
+            if (saved) {
+                val undoable = previous != null && previous != app.id
+                if (undoable) record(Undo.DefaultApp(type, restoreId = previous!!, otherId = app.id))
+                toast(str(com.droid.wayfinder.R.string.open_with_default_set, app.name, description), undo = undoable)
+            } else {
+                val file = withContext(Dispatchers.IO) { defaults.overridingFile(type) }
+                toast(
+                    if (file != null) str(com.droid.wayfinder.R.string.open_with_default_overridden, file)
+                    else str(com.droid.wayfinder.R.string.open_with_default_failed),
+                )
+            }
+            launchApp()
+        }
+    }
+
+    /** No app could open [path]: show it in Quick Look when that can preview it, otherwise report [message]. */
+    fun onOpenFailed(path: String, message: String) {
+        val t = tab
+        val entry = t.visible(hidden).firstOrNull { it.path == path }
+        if (entry == null || !hasQuickLookPreview(entry)) {
+            toast(message)
+            return
+        }
+        updateTab(t.id) { it.copy(selection = setOf(path), anchor = path, focused = path) }
+        _state.update { it.copy(quickLook = path) }
+        toast(str(com.droid.wayfinder.R.string.open_failed_previewing))
     }
 
     /** "Open with…": always offers the app chooser. */
@@ -1275,6 +1318,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
 
     private fun openFile(path: String, chooser: Boolean = false, displayName: String = FsPath.name(path)) {
         setCompactSidebarOpen(false)
+        if (!chooser) Trace.count("open requested")
         if (FsPath.isLocalFile(path)) {
             emit(UiEvent.OpenFile(path, chooser))
             return
@@ -2737,62 +2781,65 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 listOfNotNull(withContext(Dispatchers.IO) { try { repo.fs(tab.path).stat(tab.path) } catch (_: Exception) { null } })
             }
             if (entries.isEmpty()) return@launch
-            showDialog(Dialog.Properties(entries))
             fun patch(f: (Dialog.Properties) -> Dialog.Properties) =
                 _state.update { s -> (s.dialog as? Dialog.Properties)?.takeIf { it.entries == entries }?.let { s.copy(dialog = f(it)) } ?: s }
             val single = entries.singleOrNull()
-            if (single != null && FsPath.isLocalFile(single.path)) {
-                val (posix, space) = withContext(Dispatchers.IO) { FileInfo.lstat(single.path) to FileInfo.space(single.path) }
-                patch { it.copy(posix = posix, space = space) }
-            } else if (entries.all { FsPath.isLocalFile(it.path) }) {
-                val space = withContext(Dispatchers.IO) { FileInfo.space(entries.first().path) }
-                patch { it.copy(space = space) }
+            val regularFile = single != null && !single.isDir && !single.isServer && !single.isShare
+            val media = regularFile && (single!!.kind == FileKind.Video || single.kind == FileKind.Audio)
+            val image = regularFile && !media && com.droid.wayfinder.data.ImageInspector.isInspectableImage(single!!)
+
+            val quick = viewModelScope.async(Dispatchers.IO) {
+                runCatching {
+                    when {
+                        single != null && FsPath.isLocalFile(single.path) -> FileInfo.lstat(single.path) to FileInfo.space(single.path)
+                        entries.all { FsPath.isLocalFile(it.path) } -> null to FileInfo.space(entries.first().path)
+                        else -> null to null
+                    }
+                }.getOrDefault(null to null)
             }
-            if (single != null && !single.isDir && !single.isServer && !single.isShare) {
-                if (single.kind == FileKind.Video || single.kind == FileKind.Audio) {
-                    patch { it.copy(mediaLoading = true, mediaError = null) }
-                    mediaJob?.cancel()
-                    mediaJob = viewModelScope.launch {
-                        try {
-                            val info = withContext(Dispatchers.IO) { inspectMediaEntry(single) }
-                            if (info != null) {
-                                patch { it.copy(mediaInfo = info, mediaLoading = false, mediaError = null) }
-                            } else {
-                                patch { it.copy(mediaLoading = false, mediaError = str(com.droid.wayfinder.R.string.properties_media_unavailable)) }
-                            }
-                        } catch (e: CancellationException) {
-                            currentCoroutineContext().ensureActive()
-                            patch { it.copy(mediaLoading = false, mediaError = str(com.droid.wayfinder.R.string.properties_media_unavailable)) }
-                        } catch (_: Exception) {
-                            patch { it.copy(mediaLoading = false, mediaError = str(com.droid.wayfinder.R.string.properties_media_unavailable)) }
-                        }
-                    }
-                } else if (com.droid.wayfinder.data.ImageInspector.isInspectableImage(single)) {
-                    patch { it.copy(imageLoading = true, imageError = null) }
-                    imageJob?.cancel()
-                    imageJob = viewModelScope.launch {
-                        try {
-                            val info = withContext(Dispatchers.IO) { inspectImageEntry(single) }
-                            if (info != null) {
-                                patch { it.copy(imageInfo = info, imageLoading = false, imageError = null) }
-                            } else {
-                                patch { it.copy(imageLoading = false, imageError = str(com.droid.wayfinder.R.string.properties_image_unavailable)) }
-                            }
-                        } catch (e: CancellationException) {
-                            currentCoroutineContext().ensureActive()
-                            patch { it.copy(imageLoading = false, imageError = str(com.droid.wayfinder.R.string.properties_image_unavailable)) }
-                        } catch (_: Exception) {
-                            patch { it.copy(imageLoading = false, imageError = str(com.droid.wayfinder.R.string.properties_image_unavailable)) }
-                        }
-                    }
-                }
+            mediaJob?.cancel()
+            imageJob?.cancel()
+            val mediaResult = if (media) viewModelScope.async(Dispatchers.IO) { inspectOrNull { inspectMediaEntry(single!!) } } else null
+            val imageResult = if (image) viewModelScope.async(Dispatchers.IO) { inspectOrNull { inspectImageEntry(single!!) } } else null
+            mediaJob = mediaResult
+            imageJob = imageResult
+
+            fun Dialog.Properties.withMedia(info: com.droid.wayfinder.data.MediaInfo?) = copy(
+                mediaInfo = info, mediaLoading = false,
+                mediaError = if (info == null) str(com.droid.wayfinder.R.string.properties_media_unavailable) else null,
+            )
+            fun Dialog.Properties.withImage(info: com.droid.wayfinder.data.ImageInfo?) = copy(
+                imageInfo = info, imageLoading = false,
+                imageError = if (info == null) str(com.droid.wayfinder.R.string.properties_image_unavailable) else null,
+            )
+
+            // Wait briefly so a local file's dialog opens at its final size.
+            withTimeoutOrNull(150) {
+                quick.await()
+                mediaResult?.await()
+                imageResult?.await()
+            }
+            // patch() only changes an open dialog, so results that are already in go into the first one.
+            var first = Dialog.Properties(entries, mediaLoading = media, imageLoading = image)
+            if (quick.isCompleted) quick.await().let { first = first.copy(posix = it.first, space = it.second) }
+            if (mediaResult?.isCompleted == true) first = first.withMedia(mediaResult.await())
+            if (imageResult?.isCompleted == true) first = first.withImage(imageResult.await())
+            showDialog(first)
+            if (first.posix == null && first.space == null) launch {
+                val (posix, space) = quick.await()
+                patch { it.copy(posix = posix, space = space) }
+            }
+            if (first.mediaLoading) launch { val info = mediaResult!!.await(); patch { it.withMedia(info) } }
+            if (first.imageLoading) launch { val info = imageResult!!.await(); patch { it.withImage(info) } }
+
+            if (regularFile) {
                 patch { it.copy(hashProgress = "Computing SHA-256 & CRC32…") }
                 hashJob?.cancel()
                 hashJob = viewModelScope.launch {
                     try {
                         val sums = withContext(Dispatchers.IO) {
-                            FileInfo.checksums(repo.fs(single.path).openInput(single.path)) { done ->
-                                val pct = if (single.size > 0) " ${(done * 100 / single.size).coerceIn(0, 100)}%" else ""
+                            FileInfo.checksums(repo.fs(single!!.path).openInput(single.path)) { done ->
+                                val pct = if (single!!.size > 0) " ${(done * 100 / single!!.size).coerceIn(0, 100)}%" else ""
                                 patch { it.copy(hashProgress = "Computing SHA-256 & CRC32…$pct") }
                             }
                         }
@@ -2812,6 +2859,15 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     }
 
     fun copyValue(text: String, what: String) = emit(UiEvent.CopyText(text, what))
+
+    private suspend fun <T> inspectOrNull(inspect: suspend () -> T?): T? = try {
+        inspect()
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    } catch (_: Exception) {
+        null
+    }
 
     private suspend fun inspectMediaEntry(entry: FileEntry): com.droid.wayfinder.data.MediaInfo? =
         if (FsPath.isLocalFile(entry.path)) {
@@ -2854,6 +2910,15 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             syncUndo()
             return
         }
+        if (u is Undo.DefaultApp) {
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) { mimeDefaults.set(u.type, u.restoreId) }
+                to.addLast(Undo.DefaultApp(u.type, restoreId = u.otherId, otherId = u.restoreId))
+                syncUndo()
+            }
+            syncUndo()
+            return
+        }
         syncUndo()
         launchOp(title, { report -> reverse(u, report) }) { inverse ->
             if (inverse != null) to.addLast(inverse)
@@ -2867,6 +2932,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             setSidebarModuleVisible(u.module, u.previousVisible, withUndoToast = false)
             Undo.SidebarModuleToggle(u.module, !u.previousVisible)
         }
+        is Undo.DefaultApp -> null // replay() handles it without an operation
         is Undo.Renames -> Undo.Renames(applyRenames(u.pairs.map { (from, to) -> to to from }))
         is Undo.Moves -> Undo.Moves(
             u.items.groupBy { FsPath.parent(it.source)!! }.flatMap { (dir, list) ->

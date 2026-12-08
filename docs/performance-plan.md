@@ -6,7 +6,7 @@ Status: P0–P4 implemented 2026-12-07 (see the tracker and "Implementation note
 
 **Stability first:** every step is measured before and after, and reverted if it doesn't help. Look and behaviour stay as they are, except where Material 3 Expressive says otherwise (section 3, M3 rules).
 
-**Never** make Wayfinder the default file manager, and never run `xdg-mime default …`. That is the user's decision alone. The installer and bench script must not touch MIME associations.
+**Never** make Wayfinder the default file manager, and never run `xdg-mime default …`. That is the user's decision alone. The installer and bench scripts must not touch MIME associations. The only exception is the user's own choice in the running app: "Always use" in Open With, for file types only (`docs/startup-open-properties-plan.md`, D3).
 
 Rules for the implementer: follow `AGENTS.md` and `docs/workflows/`. Run `./gradlew :app:build` after every step. Never run git commands that write. Add no new dependencies: Coil, Skia, ffmpeg and the JDK are already here. One step at a time, with numbers recorded in the tracker (section 5).
 

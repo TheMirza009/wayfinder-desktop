@@ -32,4 +32,12 @@ internal suspend fun runAotTraining(vm: BrowserViewModel) {
     step { vm.toggleDualPane() }
     step { vm.toggleDualPane() }
     step { vm.selectAll() }
+    // Properties and Open With only read (`gio info`, `gio mime`): no app is launched, no default written.
+    val file = vm.state.value.active.entries.firstOrNull { !it.isDir } ?: return
+    step { vm.clearSelection() }
+    step { vm.moveFocus(1) }
+    step { vm.showProperties() }
+    step { vm.dismissDialog() }
+    step { vm.showOpenWith(file.path) }
+    step { vm.dismissDialog() }
 }

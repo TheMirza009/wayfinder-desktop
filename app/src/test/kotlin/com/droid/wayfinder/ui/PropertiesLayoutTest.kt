@@ -3,16 +3,90 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import com.droid.wayfinder.data.Checksums
+import com.droid.wayfinder.data.ImageInfo
+import com.droid.wayfinder.data.LocalFileSystem
+import com.droid.wayfinder.ui.theme.WayfinderTheme
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 class PropertiesLayoutTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val scrollbar = SCROLLBAR_TRACK_TAG_PREFIX + "propertiesDialog"
+    private val sums = Checksums(sha256 = "a".repeat(64), crc32 = "deadbeef")
+
+    private fun dialog(): Dialog.Properties {
+        val file = Files.createTempFile("wayfinder-props", ".png").toFile().apply { deleteOnExit() }
+        return Dialog.Properties(
+            listOf(LocalFileSystem().stat(file.path)!!), bytes = 10, items = 1,
+            imageInfo = ImageInfo(width = 640, height = 480), checksums = sums,
+        )
+    }
+
+    // The body is weighted inside a height-bounded column, as in AlertDialog's text slot.
+    private fun show(maxHeight: Dp, d: () -> Dialog.Properties) = compose.setContent {
+        WayfinderTheme(false) {
+            Column(Modifier.width(512.dp).heightIn(max = maxHeight).testTag("host")) {
+                Box(Modifier.weight(1f, fill = false)) { PropertiesBody(d()) { _, _ -> } }
+            }
+        }
+    }
+
+    @Test
+    fun fitsWithoutScrollbarWhenThereIsRoom() {
+        val d = dialog()
+        show(2000.dp) { d }
+        assertTrue(compose.onNodeWithTag("host").getUnclippedBoundsInRoot().height < 700.dp)
+        compose.onNodeWithText("CRC32").assertIsDisplayed()
+        compose.onNodeWithTag(scrollbar).assertDoesNotExist()
+    }
+
+    @Test
+    fun scrollbarDoesNotCoverContent() {
+        val d = dialog()
+        show(300.dp) { d }
+        val bar = compose.onNodeWithTag(scrollbar).getUnclippedBoundsInRoot()
+        assertTrue(compose.onNodeWithText(sums.sha256).getUnclippedBoundsInRoot().right <= bar.left)
+        compose.onNodeWithText(sums.crc32).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun rowsDoNotMoveWhenChecksumsArrive() {
+        val done = dialog()
+        var d by mutableStateOf(done.copy(checksums = null, hashProgress = "Computing SHA-256 & CRC32… 10%"))
+        show(2000.dp) { d }
+        val before = compose.onNodeWithText("CRC32").getUnclippedBoundsInRoot()
+        d = done
+        compose.waitForIdle()
+        assertEquals(before, compose.onNodeWithText("CRC32").getUnclippedBoundsInRoot())
+    }
 
     @Test
     fun shouldStackPropertiesRowsRespondsToNarrowWidthsAndLargeFontScales() {

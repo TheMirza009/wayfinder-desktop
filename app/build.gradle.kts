@@ -149,6 +149,9 @@ sourceSets {
   test { kotlin.exclude(testsNotYetPorted) }
 }
 
+// The window icon is the same picture the desktop entry uses.
+tasks.processResources { from(rootProject.file("packaging/wayfinder.png")) }
+
 // ── String resources ──────────────────────────────────────────────────────
 abstract class GenerateStringsTask : DefaultTask() {
   @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: RegularFileProperty

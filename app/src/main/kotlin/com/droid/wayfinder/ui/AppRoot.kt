@@ -356,7 +356,7 @@ fun AppRoot(vm: BrowserViewModel) {
 
         vm.events.collect { e ->
             when (e) {
-                is UiEvent.OpenFile -> if (e.chooser) vm.showOpenWith(e.path) else DesktopOpen.open(e.path) { msg -> toasts.show(msg) }
+                is UiEvent.OpenFile -> if (e.chooser) vm.showOpenWith(e.path) else DesktopOpen.open(e.path) { msg -> vm.onOpenFailed(e.path, msg) }
                 is UiEvent.CopyText -> {
                     java.awt.Toolkit.getDefaultToolkit().systemClipboard
                         .setContents(java.awt.datatransfer.StringSelection(e.text), null)

@@ -67,6 +67,8 @@ Name=Wayfinder
 Comment=File manager
 Exec="$launcher" %U
 Icon=wayfinder
+# The window's class, so docks and task switchers find this entry and its icon.
+StartupWMClass=com-droid-wayfinder-MainKt
 Terminal=false
 Categories=System;FileTools;FileManager;
 MimeType=inode/directory;

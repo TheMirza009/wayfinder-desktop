@@ -2376,7 +2376,7 @@ The metadata layer (`ImageInfo`, `MediaInfo`, `MediaPreviewSupport`) was ported 
 
 Apply these everywhere; each was chosen because it removes measurable cost, not speculatively.
 
-1. **No I/O on the main thread.** File system, process launches (`xdg-open`, `gio`, `gsettings`, `secret-tool`, `ffprobe`), and JSON writes run on `Dispatchers.IO` or the `Prefs` writer thread. Two accepted exceptions: `readSystemDarkMode()` once at start, before the first window; and the first `secret-tool` lookup per key alias in `SecretBox` (cached afterwards).
+1. **No I/O on the main thread.** File system, process launches (`xdg-open`, `gio`, `gsettings`, `secret-tool`, `ffprobe`), and JSON writes run on `Dispatchers.IO` or the `Prefs` writer thread. Two accepted exceptions: `DesktopPrefs.read()` once at start, before the first window; and the first `secret-tool` lookup per key alias in `SecretBox` (cached afterwards).
 2. **One stat per directory entry** (3.2). Never call `File.isDirectory`, `length`, `lastModified` separately in listing loops.
 3. **Never walk `/`.** The directory index walks Home and removable drives only, with the existing limits (`DEFAULT_MAX_DEPTH = 5`, `DEFAULT_MAX_DIRS_VISITED = 1_500`) and `SKIPPED_DIR_NAMES` (now including `.local`).
 4. **Debounce file-system events** (150 ms folders, 500 ms drives) and coalesce per folder.
@@ -2658,3 +2658,4 @@ Status: ⬜ not started · 🔄 in progress · ✅ done · ⛔ blocked (say why 
 | 2026-12-07 | 5 | Right and middle click did nothing: desktop `awaitFirstDown` reports the left button only | Fixed with `awaitAnyDown` (agent), reported by user |
 | 2026-12-07 | 6.4 | Few animations | Never there: the Android code had the same 5 animation calls; none lost in the port (agent) |
 | 2026-12-07 | 11.4–11.5 | Slow start, grey frames, late thumbnails, idle repaints (user recording) | Plan in `docs/performance-plan.md`; user approved D1–D4 (network scan on demand, shared thumbnail cache, trimmed runtime, row restructuring). Goal: beat Dolphin; the user alone decides the default file manager |
+| 2026-12-08 | 11.4–11.5, 7.2 | Abrupt reveal at launch, slow image opening, broken Properties dialog, no way to set a default app (user) | Plan in `docs/startup-open-properties-plan.md`. User decided Q1–Q4: the fast M3 fade spec; Quick Look only as a fallback; "Always use" unchecked by default; no Undo when there was no previous default. Implemented the same day; the opening-speed measurements and manual checks are still open |

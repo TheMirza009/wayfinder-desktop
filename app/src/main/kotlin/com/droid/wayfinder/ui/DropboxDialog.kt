@@ -119,11 +119,7 @@ fun ConnectDropboxDialog(
         },
         text = {
             val scrollState = rememberScrollState()
-            Box(Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            ScrollableDialogBody(scrollState, "dropboxDialog", verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -385,8 +381,6 @@ fun ConnectDropboxDialog(
                         }
                     }
                 }
-            }
-            VerticalScrollbar(scrollState, Modifier.align(Alignment.CenterEnd), tag = "dropboxDialog")
             }
         },
         confirmButton = {

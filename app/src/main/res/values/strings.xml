@@ -34,6 +34,15 @@
     <string name="action_open_in_new_tab" description="Context menu item (verb action) to open a folder in a new browser tab. [CHAR_LIMIT=35]">Open in new tab</string>
     <string name="action_open_in_new_window" description="Context menu and command palette action to open a folder in a separate desktop window. [CHAR_LIMIT=35]">Open in new window</string>
     <string name="action_open_with" description="Context menu and command palette action to choose an external app to open the selected file. [CHAR_LIMIT=25]">Open with…</string>
+    <string name="open_with_always" description="Checkbox in the Open With dialog: makes the app picked next the default. %1$s is the readable file type, e.g. PNG image. [CHAR_LIMIT=60]">Always use for %1$s files</string>
+    <string name="open_with_other" description="Last row of the Open With dialog: shows every installed application. [CHAR_LIMIT=30]">Other applications…</string>
+    <string name="open_with_search" description="Label of the field filtering the list of installed applications. [CHAR_LIMIT=30]">Search applications</string>
+    <string name="open_with_no_match" description="Shown when no installed application matches the search. [CHAR_LIMIT=40]">No matching applications</string>
+    <string name="open_with_default_label" description="Label beside the app that is currently the default in the Open With dialog. [CHAR_LIMIT=15]">Default</string>
+    <string name="open_with_default_set" description="Toast after changing a default app. %1$s is the app name, %2$s the readable file type. [CHAR_LIMIT=80]">%1$s is now the default for %2$s</string>
+    <string name="open_with_default_overridden" description="Toast when another settings file wins over the new default app. %1$s is that file name. [CHAR_LIMIT=80]">Saved, but %1$s overrides it</string>
+    <string name="open_with_default_failed" description="Toast when the default app could not be changed. [CHAR_LIMIT=50]">Couldn’t set the default app</string>
+    <string name="open_failed_previewing" description="Toast when no app can open a file and the built-in preview is shown instead. [CHAR_LIMIT=60]">No app can open this file. Showing a preview.</string>
     <string name="action_show_in_enclosing_folder" description="Context menu and command palette action to reveal the selected item inside its parent folder. [CHAR_LIMIT=40]">Show in enclosing folder</string>
     <string name="action_browse_archive" description="Context menu and command palette action to open a ZIP or TAR archive as a virtual folder. [CHAR_LIMIT=30]">Browse archive</string>
     <string name="action_extract_archive_here" description="Context menu and command palette action to unpack the selected archive into the current folder. [CHAR_LIMIT=35]">Extract archive here</string>

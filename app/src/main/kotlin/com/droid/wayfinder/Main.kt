@@ -54,8 +54,20 @@ import com.droid.wayfinder.ui.BrowserViewModel
 import com.droid.wayfinder.ui.LaunchOptions
 import com.droid.wayfinder.ui.SharedUi
 import com.droid.wayfinder.ui.theme.WayfinderTheme
-import com.droid.wayfinder.ui.theme.wayfinderColorScheme
+import com.droid.wayfinder.ui.theme.windowBackground
+import com.droid.wayfinder.platform.DesktopPrefs
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import kotlinx.coroutines.CompletableDeferred
 import javax.swing.UIManager
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import org.jetbrains.skia.Image as SkiaImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -77,8 +89,8 @@ fun main(args: Array<String>) {
     Runtime.getRuntime().addShutdownHook(Thread { Prefs.flush() })
     val startPath = args.firstOrNull()?.let(FileUris::startPath)
     // Slow first-time work runs beside window creation.
-    val systemDarkTask = FutureTask(::readSystemDarkMode)
-    thread(isDaemon = true) { systemDarkTask.run() }
+    val prefsTask = FutureTask(DesktopPrefs::read)
+    thread(isDaemon = true) { prefsTask.run() }
     StartupListing.prefetch {
         val settings = Settings()
         FsPath.normalize(startPath ?: settings.tabs.getOrNull(settings.activeTab) ?: AppDirs.home.path)
@@ -87,9 +99,9 @@ fun main(args: Array<String>) {
     thread(isDaemon = true) { icuString(R.string.item_count_plural, 2) }
     installImageLoader()
     Trace.timeUiThread()
-    val systemDark = systemDarkTask.get()
+    val prefs = prefsTask.get()
     SharedUi.init()
-    setNativeBackground(isDark(SharedUi.theme.value, systemDark))
+    setNativeBackground(isDark(SharedUi.theme.value, prefs.dark))
     application {
         val windows = remember { mutableStateListOf(WindowSpec(0, LaunchOptions(startPath = startPath, deferBackgroundWork = true))) }
         val openWindow: (String?) -> Unit = { path ->
@@ -100,7 +112,7 @@ fun main(args: Array<String>) {
         }
         for (spec in windows) {
             key(spec.id) {
-                WayfinderWindow(spec.options, systemDark, openWindow, onClose = {
+                WayfinderWindow(spec.options, prefs, openWindow, onClose = {
                     windows.remove(spec)
                     if (windows.isEmpty()) exitApplication()
                 })
@@ -109,8 +121,12 @@ fun main(args: Array<String>) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private fun windowIcon(): BitmapPainter? = object {}.javaClass.getResourceAsStream("/wayfinder.png")
+    ?.use { BitmapPainter(SkiaImage.makeFromEncoded(it.readBytes()).toComposeImageBitmap()) }
+
 @Composable
-private fun WayfinderWindow(options: LaunchOptions, systemDark: Boolean, openWindow: (String?) -> Unit, onClose: () -> Unit) {
+private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWindow: (String?) -> Unit, onClose: () -> Unit) {
     val back = remember { BackDispatcher() }
     // The window stays hidden until the first folder is composed, so no empty frame is shown.
     var visible by remember { mutableStateOf(false) }
@@ -118,6 +134,7 @@ private fun WayfinderWindow(options: LaunchOptions, systemDark: Boolean, openWin
         delay(1_500)
         visible = true
     }
+    LaunchedEffect(visible) { if (visible) Trace.mark("window shown") }
     // Hyprland sizes the window itself. Whatever size is asked for first shows black until Compose draws,
     // so ask for almost nothing there: the rest of the window already has the theme colour.
     val tiling = System.getenv("HYPRLAND_INSTANCE_SIGNATURE") != null
@@ -127,6 +144,7 @@ private fun WayfinderWindow(options: LaunchOptions, systemDark: Boolean, openWin
         visible = visible,
         state = windowState,
         title = "Wayfinder",
+        icon = remember { windowIcon() },
         // onKeyEvent (not onPreviewKeyEvent): runs only when nothing inside the window used the key (D17).
         onKeyEvent = { e -> e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch() },
     ) {
@@ -155,7 +173,7 @@ private fun WayfinderWindow(options: LaunchOptions, systemDark: Boolean, openWin
             onClose()
         }
         val mode by SharedUi.theme.collectAsState()
-        val dark = isDark(mode, systemDark)
+        val dark = isDark(mode, prefs.dark)
         CompositionLocalProvider(
             LocalBackDispatcher provides back,
             LocalWindowOpener provides openWindow,
@@ -164,7 +182,26 @@ private fun WayfinderWindow(options: LaunchOptions, systemDark: Boolean, openWin
         ) {
             WayfinderTheme(dark) {
                 SideEffect { setNativeBackground(dark) }
-                AppRoot(vm)
+                // The UI fades in from the window colour, starting with the first frame that is on screen:
+                // the window appears well before that, so a fade started with the window would be over.
+                val reveal = remember { Animatable(if (prefs.animations) 1f else 0f) }
+                val firstDraw = remember { CompletableDeferred<Unit>() }
+                val spec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                LaunchedEffect(Unit) {
+                    firstDraw.await()
+                    Trace.mark("first content frame")
+                    reveal.animateTo(0f, spec)
+                }
+                val overlay = windowBackground(dark)
+                Box(
+                    Modifier.fillMaxSize().drawWithContent {
+                        drawContent()
+                        if (!firstDraw.isCompleted && window.isShowing) firstDraw.complete(Unit)
+                        // Read in the draw phase only: animating redraws and never recomposes.
+                        val alpha = reveal.value
+                        if (alpha > 0f) drawRect(overlay, alpha = alpha)
+                    },
+                ) { AppRoot(vm) }
             }
             SideEffect { Trace.mark("first composition") }
         }
@@ -180,7 +217,7 @@ private fun isDark(mode: ThemeMode, systemDark: Boolean) =
  * and later changes to the component's background don't reach it.
  */
 private fun setNativeBackground(dark: Boolean) {
-    UIManager.put("control", java.awt.Color(wayfinderColorScheme(dark).surfaceContainerLowest.toArgb()))
+    UIManager.put("control", java.awt.Color(windowBackground(dark).toArgb()))
 }
 
 /** One ViewModelStore per window, cleared (so the view model's onCleared runs) when the window closes. */
@@ -190,9 +227,3 @@ private inline fun <reified T : ViewModel> rememberWindowViewModel(crossinline c
     DisposableEffect(store) { onDispose { store.clear() } }
     return remember(store) { ViewModelProvider.create(store, viewModelFactory { initializer { create() } })[T::class] }
 }
-
-// GNOME/GTK colour-scheme setting ('prefer-dark'); false when gsettings is missing.
-private fun readSystemDarkMode(): Boolean = runCatching {
-    val process = ProcessBuilder("gsettings", "get", "org.gnome.desktop.interface", "color-scheme").start()
-    process.inputStream.bufferedReader().readText().contains("dark").also { process.waitFor() }
-}.getOrDefault(false)

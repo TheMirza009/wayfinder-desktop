@@ -99,6 +99,12 @@ private const val TEXT_PREVIEW_BYTES = 256 * 1024
 private const val PDF_RENDER_DPI = 110f
 private val TEXT_EXTS = setOf("csv", "tsv", "srt", "properties", "toml", "env", "gitignore", "bat", "ps1", "sql", "ts", "tsx", "jsx", "swift", "rb", "php", "cs")
 
+/** Whether Quick Look shows [e]'s content, not just its file details. */
+internal fun hasQuickLookPreview(e: FileEntry): Boolean = !e.isDir && (
+    e.kind in setOf(FileKind.Image, FileKind.Video, FileKind.Audio, FileKind.Pdf, FileKind.Text, FileKind.Code) ||
+        e.name.substringAfterLast('.', "").lowercase() in TEXT_EXTS
+    )
+
 /** macOS-style Quick Look overlay: Space opens/closes, arrows step through items, Enter opens. */
 @Composable
 fun QuickLook(vm: BrowserViewModel, s: AppState) {

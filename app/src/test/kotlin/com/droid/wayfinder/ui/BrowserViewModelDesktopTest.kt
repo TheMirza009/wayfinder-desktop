@@ -15,6 +15,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import com.droid.wayfinder.platform.AppChoice
+import com.droid.wayfinder.platform.MimeDefaults
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -130,5 +133,41 @@ class BrowserViewModelDesktopTest {
         vm.confirmDelete(listOf(File(tmp.root, "renamed").path))
         await { "renamed" !in names() }
         assertTrue(!File(tmp.root, "renamed").exists())
+    }
+
+    @Test
+    fun failedOpenShowsQuickLookOnlyForPreviewableFiles() {
+        val folder = tmp.newFolder("open")
+        File(folder, "note.txt").writeText("x")
+        File(folder, "blob.bin").writeText("x")
+        open(folder.path)
+        vm.onOpenFailed(File(folder, "blob.bin").path, "no app")
+        assertNull(vm.state.value.quickLook)
+        vm.onOpenFailed("/elsewhere/note.txt", "no app")
+        assertNull(vm.state.value.quickLook)
+        vm.onOpenFailed(File(folder, "note.txt").path, "no app")
+        assertEquals(File(folder, "note.txt").path, vm.state.value.quickLook)
+    }
+
+    @Test
+    fun alwaysUseSetsTheDefaultAndCanBeUndone() {
+        assumeTrue(File("/usr/bin/gio").exists() && File("/usr/bin/xdg-mime").exists())
+        val data = tmp.newFolder("data", "applications")
+        val config = tmp.newFolder("config")
+        for (name in listOf("old", "new")) {
+            File(data, "$name.desktop").writeText("[Desktop Entry]\nType=Application\nName=$name\nExec=/usr/bin/true %f\nMimeType=image/png;\n")
+        }
+        val defaults = MimeDefaults(
+            System.getenv() + mapOf("XDG_DATA_HOME" to data.parent, "XDG_CONFIG_HOME" to config.path),
+        )
+        vm.mimeDefaults = defaults
+        assertTrue(defaults.set("image/png", "old.desktop"))
+        val app = AppChoice("new.desktop", "new", File(data, "new.desktop").path)
+        vm.openWithApp(app, File(tmp.root, "a.png").path, setDefault = true, type = "image/png")
+        await { vm.state.value.canUndo }
+        assertEquals("new.desktop", defaults.current("image/png"))
+        vm.undo()
+        await { vm.state.value.canRedo }
+        assertEquals("old.desktop", defaults.current("image/png"))
     }
 }
