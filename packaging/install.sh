@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs Wayfinder for the current user. From a source checkout it builds first (run again after
 # changing the code); from a release archive it installs the app that ships next to this script.
+# --release builds the optimised app that releases ship (takes several minutes).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -9,11 +10,17 @@ launcher="$HOME/.local/bin/wayfinder"
 entry="$HOME/.local/share/applications/wayfinder.desktop"
 icon="$HOME/.local/share/icons/hicolor/256x256/apps/wayfinder.png"
 
+case "${1:-}" in
+  "") task=createDistributable variant=main ;;
+  --release) task=createReleaseDistributable variant=main-release ;;
+  *) echo "Usage: $0 [--release]" >&2; exit 2 ;;
+esac
+
 if [ -d "$here/wayfinder" ]; then
   built="$here/wayfinder"
 else
-  (cd "$here/.." && ./gradlew :app:createDistributable)
-  built="$here/../app/build/compose/binaries/main/app/wayfinder"
+  (cd "$here/.." && ./gradlew ":app:$task")
+  built="$here/../app/build/compose/binaries/$variant/app/wayfinder"
 fi
 
 mkdir -p "$(dirname "$app")" "$(dirname "$launcher")" "$(dirname "$entry")"

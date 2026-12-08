@@ -1,3 +1,5 @@
+import java.nio.file.FileSystems
+import java.nio.file.Files
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -72,6 +74,11 @@ tasks.test {
 
 compose.desktop.application {
   mainClass = "com.droid.wayfinder.MainKt"
+  // Package and run with JDK 25, whatever Gradle itself runs on: ProGuard cannot read newer class files.
+  javaHome = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    .get().metadata.installationPath.asFile.absolutePath
+  // Releases (createReleaseDistributable) are shrunk and optimised by ProGuard.
+  buildTypes.release.proguard.configurationFiles.from(project.file("proguard-rules.pro"))
   jvmArgs += listOf(
     "-Dfile.encoding=UTF-8",
     // Skiko loads its native library; without this Java warns on every launch.
@@ -92,6 +99,23 @@ compose.desktop.application {
       "jdk.charsets", "jdk.localedata", "jdk.zipfs",
       "jdk.jfr", // packaging/bench.sh --jfr
     )
+  }
+}
+
+// ProGuard rewrites classes, so a signed jar (BouncyCastle, used by SMB) no longer matches its signature and
+// Java refuses to load it. Dropping the signature files makes it an ordinary jar.
+tasks.matching { it.name == "proguardReleaseJars" }.configureEach {
+  doLast {
+    outputs.files.asFileTree.filter { it.extension == "jar" }.forEach { jar ->
+      FileSystems.newFileSystem(jar.toPath()).use { zip ->
+        val metaInf = zip.getPath("META-INF")
+        if (Files.isDirectory(metaInf)) {
+          Files.newDirectoryStream(metaInf, "*.{SF,RSA,DSA,EC}").use { signatures ->
+            signatures.toList().forEach(Files::delete)
+          }
+        }
+      }
+    }
   }
 }
 

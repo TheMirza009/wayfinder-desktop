@@ -52,8 +52,9 @@ jobs:
       - name: Install test tools
         run: sudo apt-get update && sudo apt-get install -y ffmpeg libglib2.0-bin xdg-utils
 
+      # createReleaseDistributable shrinks and optimises with ProGuard (app/proguard-rules.pro).
       - name: Test and build
-        run: ./gradlew :app:build :app:createDistributable --stacktrace
+        run: ./gradlew :app:build :app:createReleaseDistributable --stacktrace
 
       - name: Package
         env:
@@ -61,7 +62,7 @@ jobs:
         run: |
           name="wayfinder-$VERSION-linux-x86_64"
           mkdir -p "dist/$name"
-          cp -r app/build/compose/binaries/main/app/wayfinder "dist/$name/"
+          cp -r app/build/compose/binaries/main-release/app/wayfinder "dist/$name/"
           cp packaging/install.sh packaging/wayfinder.png LICENSE NOTICE THIRD_PARTY_NOTICES.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
