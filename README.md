@@ -1,4 +1,23 @@
-> **Wayfinder Desktop** is an unofficial Linux/Windows fork of [Wayfinder](https://github.com/parijat-star/wayfinder) by parijat-star, modified to run on desktop. **Work in progress, not usable yet.** The original README follows.
+> **Wayfinder Desktop** is an unofficial Linux/Windows fork of [Wayfinder](https://github.com/parijat-star/wayfinder) by parijat-star, modified to run on desktop. **Alpha.** The original README follows the section below.
+
+## Linux port
+
+A tabbed, keyboard-friendly file manager for Linux (x86_64), built with Kotlin and Compose Desktop.
+
+- **Tabs and windows:** `Ctrl+T` new tab, `Ctrl+W` close, `Ctrl+Shift+T` reopen, `Ctrl+N` new window.
+- **Views:** details, grid, Miller columns (`Ctrl+1`–`3`) and a dual-pane commander (`F3`).
+- **Quick Look** (`Space`): preview images, text and PDFs.
+- **File operations:** copy, move, duplicate, rename, batch rename, trash, undo and redo.
+- **Desktop integration:** the freedesktop trash and thumbnail cache, recent files, Open With and default apps, the system clipboard, drag and drop, and removable drives.
+- **Archives:** browse `.zip`, `.tar`, `.tar.gz` and `.tgz` as folders.
+- **Command palette** (`Ctrl+K`). Press `F1` for all shortcuts.
+- **Network and cloud:** SMB, WebDAV, FTP/FTPS, OneDrive and Dropbox are not yet verified on desktop.
+
+**Install:** download the `linux-x86_64.tar.gz` from the [latest release](../../releases/latest), extract it and run `./install.sh`. Java is bundled.
+
+**Windows:** coming soon.
+
+---
 
 <p align="center">
   <img src="docs/images/icon.svg" width="112" alt="Wayfinder icon: an orange folder" />

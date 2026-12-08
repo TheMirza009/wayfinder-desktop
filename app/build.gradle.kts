@@ -72,7 +72,13 @@ tasks.test {
 
 compose.desktop.application {
   mainClass = "com.droid.wayfinder.MainKt"
-  jvmArgs += listOf("-Dfile.encoding=UTF-8")
+  jvmArgs += listOf(
+    "-Dfile.encoding=UTF-8",
+    // Skiko loads its native library; without this Java warns on every launch.
+    "--enable-native-access=ALL-UNNAMED",
+    // Lets Main.kt name the X11 window class.
+    "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
+  )
   nativeDistributions {
     targetFormats(TargetFormat.AppImage)
     packageName = "wayfinder"

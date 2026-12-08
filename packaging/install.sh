@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
-# Builds Wayfinder and installs it for the current user. Run again after changing the code.
+# Installs Wayfinder for the current user. From a source checkout it builds first (run again after
+# changing the code); from a release archive it installs the app that ships next to this script.
 set -euo pipefail
 
-repo="$(cd "$(dirname "$0")/.." && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
 app="${WAYFINDER_APP:-$HOME/.local/opt/wayfinder}"
 launcher="$HOME/.local/bin/wayfinder"
 entry="$HOME/.local/share/applications/wayfinder.desktop"
 icon="$HOME/.local/share/icons/hicolor/256x256/apps/wayfinder.png"
 
-(cd "$repo" && ./gradlew :app:createDistributable)
+if [ -d "$here/wayfinder" ]; then
+  built="$here/wayfinder"
+else
+  (cd "$here/.." && ./gradlew :app:createDistributable)
+  built="$here/../app/build/compose/binaries/main/app/wayfinder"
+fi
 
 mkdir -p "$(dirname "$app")" "$(dirname "$launcher")" "$(dirname "$entry")"
 rm -rf "$app"
-cp -r "$repo/app/build/compose/binaries/main/app/wayfinder" "$app"
-install -Dm644 "$repo/packaging/wayfinder.png" "$icon"
+cp -r "$built" "$app"
+install -Dm644 "$here/wayfinder.png" "$icon"
 
 # Java's ahead-of-time cache: a short training run records what startup loads, so later launches
 # skip that work. It must be made from the installed copy, which must not change afterwards.
@@ -24,7 +30,7 @@ build_aot_cache() {
   tree="$work/files"
   plain="$(cat "$cfg")"
   mkdir -p "$tree/Folder one" "$tree/Folder two"
-  for i in 1 2 3 4 5 6; do cp "$repo/packaging/wayfinder.png" "$tree/Picture $i.png"; done
+  for i in 1 2 3 4 5 6; do cp "$here/wayfinder.png" "$tree/Picture $i.png"; done
   echo "Wayfinder" > "$tree/Notes.txt"
   if command -v ffmpeg >/dev/null; then
     ffmpeg -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 "$tree/Video.mp4" || true
@@ -68,7 +74,7 @@ Comment=File manager
 Exec="$launcher" %U
 Icon=wayfinder
 # The window's class, so docks and task switchers find this entry and its icon.
-StartupWMClass=com-droid-wayfinder-MainKt
+StartupWMClass=wayfinder
 Terminal=false
 Categories=System;FileTools;FileManager;
 MimeType=inode/directory;

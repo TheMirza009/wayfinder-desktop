@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import kotlinx.coroutines.CompletableDeferred
 import javax.swing.UIManager
+import java.awt.Toolkit
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import org.jetbrains.skia.Image as SkiaImage
@@ -102,6 +103,7 @@ fun main(args: Array<String>) {
     val prefs = prefsTask.get()
     SharedUi.init()
     setNativeBackground(isDark(SharedUi.theme.value, prefs.dark))
+    nameWindowClass()
     application {
         val windows = remember { mutableStateListOf(WindowSpec(0, LaunchOptions(startPath = startPath, deferBackgroundWork = true))) }
         val openWindow: (String?) -> Unit = { path ->
@@ -122,6 +124,17 @@ fun main(args: Array<String>) {
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * Names X11 windows "wayfinder" rather than after the main class, so docks and task switchers match them to
+ * wayfinder.desktop. AWT has no public setting for this. Must run after the toolkit starts and before a window opens.
+ */
+private fun nameWindowClass() {
+    runCatching {
+        val toolkit = Toolkit.getDefaultToolkit()
+        toolkit.javaClass.getDeclaredField("awtAppClassName").apply { isAccessible = true }.set(toolkit, "wayfinder")
+    }
+}
+
 private fun windowIcon(): BitmapPainter? = object {}.javaClass.getResourceAsStream("/wayfinder.png")
     ?.use { BitmapPainter(SkiaImage.makeFromEncoded(it.readBytes()).toComposeImageBitmap()) }
 

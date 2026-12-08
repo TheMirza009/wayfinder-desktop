@@ -19,6 +19,7 @@ import org.jetbrains.skia.svg.SVGLengthUnit
 import org.jetbrains.skia.Image as SkiaImage
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
@@ -202,9 +203,11 @@ internal fun OpenWithDialog(d: Dialog.OpenWith, onDismiss: () -> Unit, onPick: (
                 HorizontalDivider(Modifier.padding(top = 8.dp))
                 // Weighted, so a short window shrinks the list and keeps what is around it.
                 // The full list has a fixed height, so the dialog doesn't jump while searching.
+                // A new state per list and search, so each starts at its top.
                 LazyColumn(
                     Modifier.weight(1f, fill = false)
                         .then(if (browsing) Modifier.height(320.dp) else Modifier.heightIn(max = 320.dp)),
+                    state = remember(browsing, query) { LazyListState() },
                 ) {
                     items(shown, key = { it.id }) { app -> OpenWithRow(app) { onPick(app, always) } }
                     if (!browsing) item {
