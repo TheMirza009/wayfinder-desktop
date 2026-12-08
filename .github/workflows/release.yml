@@ -45,6 +45,16 @@ jobs:
           distribution: temurin
           java-version: "25"
 
+      # ProGuard reads the JDK's classes from its jmods, which Temurin 24+ ships as a separate download.
+      - name: Add JDK jmods
+        run: |
+          [ -d "$JAVA_HOME/jmods" ] && exit 0
+          version=$(sed -nE 's/^SEMANTIC_VERSION="([^"]+)"/\1/p' "$JAVA_HOME/release")
+          curl -fsSL "https://api.adoptium.net/v3/binary/version/jdk-${version/+/%2B}/linux/x64/jmods/hotspot/normal/eclipse" -o "$RUNNER_TEMP/jmods.tar.gz"
+          mkdir "$JAVA_HOME/jmods"
+          tar -xzf "$RUNNER_TEMP/jmods.tar.gz" -C "$JAVA_HOME/jmods" --strip-components=1
+          ls "$JAVA_HOME/jmods/java.base.jmod"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
 
