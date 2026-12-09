@@ -48,6 +48,53 @@ val SortKey.headerLabel: String
 
 enum class ThemeMode(val label: String) { System("System"), Light("Light"), Dark("Dark") }
 
+/** How springy motion is (Settings → Appearance → Motion style). */
+enum class MotionStyle(val label: String) { Expressive("Expressive"), Standard("Standard (Material You)") }
+
+/** Animations that can be turned off one by one (Settings → Appearance → Animations). */
+enum class AnimationKind(val label: String, val description: String) {
+    StartupFade("Window fade-in", "Fade the window in when Wayfinder starts"),
+    Hover("Hover highlights", "Fade highlights in and out under the pointer, quickly"),
+    Ripple("Click ripples", "Show a ripple when you click buttons and sidebar items"),
+    FolderFade("Folder transitions", "Fade in a folder's items when you open it"),
+    TreeExpand("Folder tree", "Grow a folder's subfolders into the sidebar tree when you expand it, and fold them away"),
+    Menus("Menus", "Grow right-click menus from the pointer and fold them away"),
+    Tabs("Tabs", "Widen new tabs into place and shrink closed tabs away"),
+    SmoothScroll("Smooth scrolling", "Glide when you scroll with the mouse wheel"),
+}
+
+/** Look-and-feel preferences shared by every window (SharedUi.uiPrefs). */
+data class UiPrefs(
+    /** Colors from Matugen (the wallpaper) instead of Wayfinder's own palette. */
+    val matugenColors: Boolean = false,
+    val motionStyle: MotionStyle = MotionStyle.Expressive,
+    /** The master switch: false turns every animation off. */
+    val animations: Boolean = true,
+    /** Animations turned off one by one; they count only while [animations] is on. */
+    val animationsOff: Set<AnimationKind> = emptySet(),
+    /** Rows one mouse-wheel notch scrolls. */
+    val wheelRows: Int = DEFAULT_WHEEL_ROWS,
+    /** Offer "Open Terminal here" in right-click menus. */
+    val openTerminalHere: Boolean = true,
+    /** "Create New" is one submenu in the folder context menu (like Dolphin) instead of two flat rows. */
+    val createNewAsSubmenu: Boolean = false,
+) {
+    /** True when the master switch and [kind]'s own switch are both on. */
+    fun animates(kind: AnimationKind): Boolean = animations && kind !in animationsOff
+
+    fun withAnimation(kind: AnimationKind, on: Boolean): UiPrefs =
+        copy(animationsOff = if (on) animationsOff - kind else animationsOff + kind)
+
+    companion object {
+        /** KDE's default wheel step (3 lines), which Dolphin uses. */
+        const val DEFAULT_WHEEL_ROWS = 3
+        val WHEEL_ROWS = 1..10
+
+        fun parseAnimationsOff(raw: String?): Set<AnimationKind> =
+            raw.orEmpty().split(',').mapNotNull { token -> AnimationKind.entries.firstOrNull { it.name == token.trim() } }.toSet()
+    }
+}
+
 enum class SidebarModule {
     OneDrive,
     Dropbox,

@@ -3,12 +3,25 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.runtime.mutableIntStateOf
+import com.droid.wayfinder.data.GhostTracker
+import com.droid.wayfinder.data.Ghosted
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +44,10 @@ import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ripple
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.UnfoldLess
@@ -38,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import com.droid.wayfinder.data.AnimationKind
 import com.droid.wayfinder.data.ColorTag
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,7 +65,6 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.Refresh
@@ -99,6 +116,87 @@ private data class TreeRowData(
     val oneDriveAccount: com.droid.wayfinder.data.OneDriveAccount? = null,
     val dropboxAccount: com.droid.wayfinder.data.DropboxAccount? = null,
 )
+
+/** How long an expand or collapse click waits for the folder's rows to change (a network folder can take seconds to list). */
+private const val TREE_EXPAND_WAIT_NANOS = 5_000_000_000L
+
+/** Ghost rows are dropped after this even if their animation never completes. */
+private const val TREE_GHOST_SAFETY_MS = 600L
+
+/** The rows of one user-triggered expand or collapse. They move as ONE block, like the Settings tile, not row by row. */
+private class RevealGroup(val keys: List<String>, val entering: Boolean) {
+    private val index = keys.withIndex().associate { it.value to it.index }
+    val progress = Animatable(if (entering) 0f else 1f)
+    val fade = Animatable(if (entering) 0f else 1f)
+
+    fun covers(key: String) = key in index
+
+    /** Share of this row's height shown. Rows fill top-down, so the block's edge sweeps like expandVertically. */
+    fun heightOf(key: String): Float = ((progress.value * keys.size) - (index[key] ?: return 1f)).coerceIn(0f, 1f)
+
+    suspend fun run(height: AnimationSpec<Float>, fadeSpec: AnimationSpec<Float>) = coroutineScope {
+        val goal = if (entering) 1f else 0f
+        launch { fade.animateTo(goal, fadeSpec) }
+        progress.animateTo(goal, height)
+    }
+}
+
+/**
+ * Tree rows that appeared or left because the user expanded or collapsed a folder, so they can animate as a block.
+ * Rows that Wayfinder adds by itself (opening the tree to the current folder at startup, on navigation, or with
+ * Locate) don't animate.
+ */
+private class TreeReveal {
+    private val trackers = List(5) { GhostTracker<TreeRowData> { it.revealKey() } }
+    private var knownKeys: Set<String>? = null
+    private var lastInput: List<List<TreeRowData>>? = null
+    private var lastWoven: List<List<Ghosted<TreeRowData>>> = emptyList()
+    private var expandedAtNanos: Long? = null
+    private var collapsedAtNanos: Long? = null
+    var group: RevealGroup? = null
+        private set
+    val version = mutableIntStateOf(0)
+
+    fun expandClicked() { expandedAtNanos = System.nanoTime() }
+    fun collapseClicked() { collapsedAtNanos = System.nanoTime() }
+
+    private fun fresh(at: Long?) = at != null && System.nanoTime() - at < TREE_EXPAND_WAIT_NANOS
+
+    fun sync(lists: List<List<TreeRowData>>, animate: Boolean): List<List<Ghosted<TreeRowData>>> {
+        // A plain recomposition must not drop ghosts that are still animating.
+        if (lists == lastInput) return lastWoven
+        lastInput = lists
+        val keys = lists.flatten().mapTo(HashSet()) { it.revealKey() }
+        val previous = knownKeys
+        knownKeys = keys
+        val collapsing = animate && previous != null && fresh(collapsedAtNanos)
+        val woven = lists.mapIndexed { i, rows -> trackers[i].sync(rows, keepGone = collapsing) }
+        lastWoven = woven
+        if (previous == null) return woven
+        val ghostKeys = woven.flatten().filter { it.ghost }.map { it.item.revealKey() }
+        if (collapsing && ghostKeys.isNotEmpty()) {
+            collapsedAtNanos = null
+            group = RevealGroup(ghostKeys, entering = false)
+        } else if (animate) {
+            val added = lists.flatten().map { it.revealKey() }.filter { it !in previous }
+            if (added.isNotEmpty() && fresh(expandedAtNanos)) {
+                expandedAtNanos = null
+                group = RevealGroup(added, entering = true)
+            }
+        }
+        return woven
+    }
+
+    fun finish(g: RevealGroup) {
+        if (group !== g) return
+        group = null
+        trackers.forEach { it.clear() }
+        lastInput = null
+        version.intValue++
+    }
+}
+
+private fun TreeRowData.revealKey() = "$depth:$path"
 
 private fun flatten(
     path: String, label: String, icon: ImageVector, tint: Color?, depth: Int, s: AppState, out: MutableList<TreeRowData>,
@@ -182,6 +280,20 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             buildList { s.network.filter { it.path !in mounted }.forEach { flatten(it.path, it.name, it.icon(), null, 0, s, this) } }
         }
     }
+    val uiPrefs = LocalUiPrefs.current
+    val treeReveal = remember { TreeReveal() }
+    treeReveal.version.intValue // finish() bumps it so the ghosts are dropped
+    val woven = treeReveal.sync(listOf(locations, oneDriveRows, dropboxRows, mountRows, network), uiPrefs.animates(AnimationKind.TreeExpand))
+    val revealGroup = treeReveal.group
+    val growSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val shrinkSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    LaunchedEffect(revealGroup) {
+        val g = revealGroup ?: return@LaunchedEffect
+        withTimeoutOrNull(TREE_GHOST_SAFETY_MS) { g.run(if (g.entering) growSpec else shrinkSpec, if (g.entering) fadeInSpec else fadeOutSpec) }
+        treeReveal.finish(g)
+    }
     val listState = rememberLazyListState()
     val locStart = remember { IntArray(1) }
     val currentLocations by rememberUpdatedState(locations)
@@ -227,7 +339,12 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             }
         },
     ) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp), listState, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 8.dp)
+                .wheelScroll(listState, uiPrefs.wheelRows, uiPrefs.animates(AnimationKind.SmoothScroll)),
+            listState,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
         var n = 0
         item { SectionTitle(stringResource(R.string.quick_access_section)) }; n++
         item {
@@ -296,7 +413,20 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
         }; n++
         locStart[0] = n
         // Roots nest (Home is also under "/"), so one folder can show twice, always at different depths.
-        items(locations, key = { "loc${it.depth}:${it.path}" }) { r -> TreeItem(vm, s, r, treePath, menu) }
+        items(woven[0], key = { "loc${it.item.depth}:${it.item.path}" }) { g -> TreeItem(vm, s, g.item, treePath, menu, treeReveal = treeReveal, ghost = g.ghost) }
+        // Drives that are not mounted: a click mounts one (the Polkit agent may ask for a password) and opens it.
+        items(s.unmountedDrives, key = { "drive${it.device}" }) { drive ->
+            SidebarItem(
+                label = drive.displayName,
+                icon = rootIcon(removable = true),
+                depth = 0,
+                selected = false,
+                dropPath = null,
+                subtitle = "Not mounted",
+                loading = s.mountingDrive == drive.device,
+                onClick = { vm.mountDrive(drive) },
+            )
+        }
         // Microsoft OneDrive (Personal + Microsoft 365) via Graph v1.0
         if (vis.oneDrive) {
             item { Divider() }
@@ -325,8 +455,8 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     )
                 }
             } else {
-                items(oneDriveRows, key = { "onedrive${it.depth}${it.path}" }) { r ->
-                    TreeItem(vm, s, r, activePath, menu)
+                items(woven[1], key = { "onedrive${it.item.depth}${it.item.path}" }) { g ->
+                    TreeItem(vm, s, g.item, activePath, menu, treeReveal = treeReveal, ghost = g.ghost)
                 }
             }
         }
@@ -360,8 +490,8 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     )
                 }
             } else {
-                items(dropboxRows, key = { "dropbox${it.depth}${it.path}" }) { r ->
-                    TreeItem(vm, s, r, activePath, menu)
+                items(woven[2], key = { "dropbox${it.item.depth}${it.item.path}" }) { g ->
+                    TreeItem(vm, s, g.item, activePath, menu, treeReveal = treeReveal, ghost = g.ghost)
                 }
             }
         }
@@ -380,10 +510,11 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     },
                 )
             }
-            items(mountRows, key = { "mnt${it.depth}${it.path}" }) { r ->
-                TreeItem(vm, s, r, activePath, menu, mount = if (r.depth == 0) s.mounts.firstOrNull { it.path == r.path } else null)
+            items(woven[3], key = { "mnt${it.item.depth}${it.item.path}" }) { g ->
+                val r = g.item
+                TreeItem(vm, s, r, activePath, menu, mount = if (r.depth == 0) s.mounts.firstOrNull { it.path == r.path } else null, treeReveal = treeReveal, ghost = g.ghost)
             }
-            items(network, key = { "net${it.path}" }) { r -> TreeItem(vm, s, r, activePath, menu) }
+            items(woven[4], key = { "net${it.item.path}" }) { g -> TreeItem(vm, s, g.item, activePath, menu, treeReveal = treeReveal, ghost = g.ghost) }
             item {
                 SidebarItem("Connect to Server…", Icons.Outlined.Add, 0, false, null, null, onClick = { vm.showConnectDialog() })
             }
@@ -448,7 +579,7 @@ private fun HeaderAction(
             Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .keyboardFocusableItem(shape = CircleShape, onActivate = { _, _ -> onClick() })
                 .clip(RoundedCornerShape(24.dp))
-                .background(if (hovered) cs.onSurface.copy(alpha = 0.08f) else Color.Transparent)
+                .background(animatedHoverColor(if (hovered) cs.onSurface.copy(alpha = 0.08f) else Color.Transparent))
                 .hoverable(hover)
                 .mouseGestures(contentDesc, role = Role.Button, contentDescription = contentDesc, onClickLabel = contentDesc, onClick = { _, _, _ -> onClick() }),
             contentAlignment = Alignment.Center,
@@ -457,7 +588,7 @@ private fun HeaderAction(
 }
 
 @Composable
-private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePath: String, menu: MenuController, mount: Mount? = null) {
+private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePath: String, menu: MenuController, mount: Mount? = null, treeReveal: TreeReveal? = null, ghost: Boolean = false) {
     val oneDriveAcc = r.oneDriveAccount
     val dropboxAcc = r.dropboxAccount
     val selected = when {
@@ -467,6 +598,8 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
             activePath == dropboxAcc.rootPath || FsPath.isWithin(dropboxAcc.rootPath, activePath)
         else -> r.path == activePath
     }
+    // The rows of the folder just expanded or collapsed move as one block (RevealGroup).
+    val group = treeReveal?.group?.takeIf { it.covers(r.revealKey()) }
     SidebarItem(
         label = r.label, icon = r.icon, depth = r.depth, selected = selected,
         dropPath = r.path.takeIf { !FsPath.isVirtual(it) && (!FsPath.isSmb(it) || FsPath.parseSmb(it).share != null) },
@@ -476,7 +609,10 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
             dropboxAcc != null -> ({ DropboxIcon(Modifier.size(20.dp)) })
             else -> null
         },
-        expandable = r.expandable, expanded = r.expanded, loading = r.loading, onToggle = { vm.toggleTree(r.path) },
+        expandable = r.expandable, expanded = r.expanded, loading = r.loading, onToggle = {
+            if (r.expanded) treeReveal?.collapseClicked() else treeReveal?.expandClicked()
+            vm.toggleTree(r.path)
+        },
         trailing = when {
             oneDriveAcc != null -> ({
                 HeaderAction(Icons.Outlined.Eject, stringResource(R.string.action_sign_out_item, oneDriveAcc.email)) { vm.signOutOneDrive(oneDriveAcc.accountId) }
@@ -514,10 +650,16 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
                 dropboxAcc != null -> menu.show(it, dropboxAccountMenu(vm, dropboxAcc))
                 else -> {
                     val base = sidebarMenu(vm, s, r.path, r.path in s.pins)
-                    menu.show(it, if (mount == null) base else base + mountMenu(vm, mount))
+                    menu.show(it, if (mount != null) base + mountMenu(vm, mount) else if (r.depth == 0 && vm.isDriveMount(r.path)) base + driveMenu(vm, r.path) else base)
                 }
             }
         },
+        ghost = ghost,
+        modifier = Modifier.revealFraction(
+            progress = { group?.heightOf(r.revealKey()) ?: 1f },
+            vertical = true,
+            fade = { group?.fade?.value ?: 1f },
+        ),
     )
 }
 
@@ -602,6 +744,8 @@ private fun SidebarItem(
     onClick: () -> Unit,
     onMiddle: () -> Unit = {},
     onSecondary: ((androidx.compose.ui.geometry.Offset) -> Unit)? = null,
+    ghost: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val focusCoord = LocalFocusCoordinator.current
@@ -609,20 +753,28 @@ private fun SidebarItem(
     androidx.compose.runtime.DisposableEffect(effectiveRequester) {
         onDispose { focusCoord.removeSidebarItem(effectiveRequester) }
     }
+    // A ghost row is only drawn while it folds away: no focus, hover, ripple or clicks.
+    val live = !ghost
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val drag = LocalDrag.current
     val dropHover = drag.active && dropPath != null && drag.hover == dropPath
-    val bg = when {
-        dropHover -> cs.primaryContainer
-        selected -> cs.secondaryContainer
-        hovered -> cs.onSurface.copy(alpha = 0.07f)
-        else -> Color.Transparent
-    }
+    val bg = animatedHoverColor(
+        when {
+            dropHover -> cs.primaryContainer
+            selected -> cs.secondaryContainer
+            hovered -> cs.onSurface.copy(alpha = 0.07f)
+            else -> Color.Transparent
+        },
+    )
+    // RIPPLE: the M3 press ripple. mouseGestures handles the click itself; this only watches the primary button.
+    val ripples = LocalUiPrefs.current.animates(AnimationKind.Ripple)
+    val press = remember { MutableInteractionSource() }
     val itemHeight = 48.dp
     val shape = RoundedCornerShape(18.dp)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = itemHeight)
+        modifier.fillMaxWidth().heightIn(min = itemHeight)
+            .then(if (!live) Modifier else Modifier
             .onGloballyPositioned { coords ->
                 focusCoord.updateSidebarItem(effectiveRequester, coords.boundsInRoot().top)
             }
@@ -639,18 +791,36 @@ private fun SidebarItem(
                 },
                 onActivate = { _, _ -> onClick() },
                 onContextMenu = onSecondary,
-            )
+            ))
             .clip(shape).background(bg)
-            .hoverable(hover)
-            .dropTarget(dropPath)
-            .mouseGestures(
+            .then(
+                if (ripples && live) {
+                    Modifier
+                        .indication(press, ripple())
+                        .pointerInput(press) {
+                            awaitEachGesture {
+                                // Initial pass: see the press before mouseGestures consumes it. Never consumes anything.
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                // Left button only: right-click opens the menu and middle-click a tab, without a ripple.
+                                if (!currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                                val pressed = PressInteraction.Press(down.position)
+                                press.tryEmit(pressed)
+                                val up = waitForUpOrCancellation(PointerEventPass.Initial)
+                                press.tryEmit(if (up != null) PressInteraction.Release(pressed) else PressInteraction.Cancel(pressed))
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            )
+            .then(if (!live) Modifier else Modifier.hoverable(hover).dropTarget(dropPath).mouseGestures(
                 label + depth + dropPath + subtitle.orEmpty(),
                 role = Role.Button,
                 selected = selected,
                 onClickLabel = "Open $label",
                 onClick = { _, _, _ -> onClick() }, onMiddle = onMiddle,
                 onSecondary = onSecondary ?: {}, onLongPress = onSecondary ?: {},
-            )
+            ))
             .padding(start = 4.dp + 14.dp * depth, end = 10.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -674,9 +844,15 @@ private fun SidebarItem(
                     if (loading) {
                         DelayedLoadingIndicator(Modifier.size(18.dp))
                     } else {
+                        // The chevron turns to point down as the folder expands.
+                        val chevronTurn by animateFloatAsState(
+                            if (expanded) 90f else 0f,
+                            MaterialTheme.motionScheme.fastSpatialSpec(),
+                            label = "chevron",
+                        )
                         Icon(
-                            if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null,
-                            Modifier.size(18.dp), tint = cs.onSurfaceVariant,
+                            Icons.Outlined.ChevronRight, null,
+                            Modifier.size(18.dp).graphicsLayer { rotationZ = chevronTurn }, tint = cs.onSurfaceVariant,
                         )
                     }
                 }

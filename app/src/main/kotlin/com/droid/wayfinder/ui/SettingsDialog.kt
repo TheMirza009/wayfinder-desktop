@@ -3,6 +3,12 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,6 +70,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -74,7 +81,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.droid.wayfinder.data.AnimationKind
+import com.droid.wayfinder.data.MatugenPalette
+import com.droid.wayfinder.data.MotionStyle
+import com.droid.wayfinder.data.UiPrefs
 import com.droid.wayfinder.platform.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -560,6 +572,8 @@ private fun AppearanceSettingsContent(
 ) {
     val cs = MaterialTheme.colorScheme
     val btnMod = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+    val uiPrefs = LocalUiPrefs.current
+    val matugen by SharedUi.matugen.collectAsState()
 
     SettingsCard(
         title = "Theme",
@@ -577,6 +591,37 @@ private fun AppearanceSettingsContent(
                     label = { Text(mode.label) },
                 )
             }
+        }
+    }
+
+    // COLORS
+    SettingsCard(
+        title = "Colors",
+        subtitle = "Default uses Wayfinder's own palette. System colors follow your wallpaper through Matugen.",
+    ) {
+        SettingsToggleRow(
+            title = "Use system colors (Matugen)",
+            subtitle = when {
+                !uiPrefs.matugenColors -> "Off: Wayfinder's default colors."
+                matugen != null -> "On: colors change when Matugen regenerates them."
+                else -> "Matugen colors not found yet: follow the two steps below."
+            },
+            checked = uiPrefs.matugenColors,
+            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(matugenColors = on) } },
+        )
+        if (uiPrefs.matugenColors && matugen == null) {
+            val snippet = remember { MatugenPalette.configSnippet() }
+            Text("1. Add this to ~/.config/matugen/config.toml:", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            Surface(shape = RoundedCornerShape(8.dp), color = cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    snippet,
+                    Modifier.padding(10.dp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = cs.onSurface,
+                )
+            }
+            Text("2. Run Matugen again, or change your wallpaper.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            OutlinedButton(onClick = { vm.copyValue(snippet, "Matugen setup") }, modifier = btnMod) { Text("Copy setup") }
         }
     }
 
@@ -636,6 +681,72 @@ private fun AppearanceSettingsContent(
             onCheckedChange = { if (s.statusBarVisible != it) vm.toggleStatusBar() },
         )
     }
+
+    // MOTION STYLE
+    SettingsCard(
+        title = "Motion style",
+        subtitle = "Expressive is springier, with a little overshoot. Standard is the calmer Material You motion.",
+    ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            MotionStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = uiPrefs.motionStyle == style,
+                    onClick = { SharedUi.updateUiPrefs { it.copy(motionStyle = style) } },
+                    modifier = btnMod,
+                    enabled = uiPrefs.animations,
+                    label = { Text(style.label) },
+                )
+            }
+        }
+    }
+
+    // ANIMATIONS
+    var showAnimationKinds by rememberSaveable { mutableStateOf(false) }
+    SettingsCard(title = "Animations") {
+        SettingsToggleRow(
+            title = "Animations",
+            subtitle = "Turn off for a faster interface without motion.",
+            checked = uiPrefs.animations,
+            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(animations = on) } },
+        )
+        if (uiPrefs.animations) {
+            // EXPANDING TILE: CHOOSE ANIMATIONS
+            val chevronTurn by animateFloatAsState(
+                if (showAnimationKinds) 180f else 0f,
+                MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "chooseAnimations",
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .focusRing(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button) { showAnimationKinds = !showAnimationKinds }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Choose animations", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = chevronTurn })
+            }
+            AnimatedVisibility(
+                visible = showAnimationKinds,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                Column {
+                    AnimationKind.entries.forEach { kind ->
+                        SettingsToggleRow(
+                            title = kind.label,
+                            subtitle = kind.description,
+                            checked = kind !in uiPrefs.animationsOff,
+                            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.withAnimation(kind, on) } },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -650,6 +761,46 @@ private fun FilesAndViewSettingsContent(vm: BrowserViewModel, s: AppState) {
             checked = s.showHidden,
             onCheckedChange = { if (s.showHidden != it) vm.toggleHidden() },
         )
+    }
+
+    val uiPrefs = LocalUiPrefs.current
+    SettingsCard(title = "Context menu options") {
+        SettingsToggleRow(
+            title = "Show “Open Terminal here”",
+            subtitle = "Adds it to the right-click menu of empty folder space and folders",
+            checked = uiPrefs.openTerminalHere,
+            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(openTerminalHere = on) } },
+        )
+        SettingsToggleRow(
+            title = stringResource(R.string.setting_create_new_submenu),
+            subtitle = stringResource(R.string.setting_create_new_submenu_desc),
+            checked = uiPrefs.createNewAsSubmenu,
+            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(createNewAsSubmenu = on) } },
+        )
+    }
+
+    // MOUSE WHEEL
+    SettingsCard(
+        title = "Mouse wheel (${uiPrefs.wheelRows} rows per notch)",
+        subtitle = "How far one wheel notch scrolls lists and the sidebar. Dolphin and KDE use 3.",
+    ) {
+        Slider(
+            value = uiPrefs.wheelRows.toFloat(),
+            onValueChange = { v -> SharedUi.updateUiPrefs { it.copy(wheelRows = v.roundToInt()) } },
+            valueRange = UiPrefs.WHEEL_ROWS.first.toFloat()..UiPrefs.WHEEL_ROWS.last.toFloat(),
+            steps = UiPrefs.WHEEL_ROWS.last - UiPrefs.WHEEL_ROWS.first - 1,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = "Mouse wheel rows per notch" },
+        )
+        OutlinedButton(
+            onClick = { SharedUi.updateUiPrefs { it.copy(wheelRows = UiPrefs.DEFAULT_WHEEL_ROWS) } },
+            modifier = btnMod,
+            enabled = uiPrefs.wheelRows != UiPrefs.DEFAULT_WHEEL_ROWS,
+        ) {
+            Text("Reset (3, like Dolphin)")
+        }
     }
 
     SettingsCard(
@@ -773,6 +924,11 @@ private fun SystemAndAboutSettingsContent(vm: BrowserViewModel, s: AppState) {
         }
         Text(
             text = "Desktop-class file manager for Linux with multi-tab browsing, dual-pane transfers, archive support, and cloud / LAN storage.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = cs.onSurface,
+        )
+        Text(
+            text = "Linux desktop port by themirza009.",
             style = MaterialTheme.typography.bodyMedium,
             color = cs.onSurface,
         )

@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.automirrored.outlined.Redo
@@ -57,10 +58,10 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.ViewHeadline
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -384,12 +385,14 @@ fun Toolbar(
                 if (wide > 960.dp) {
                     if (selectionActions.showToolbarActions) SelectionActions(vm, selectionActions)
                     else ViewToggle(vm, tab.viewMode, s.dualPane)
+                } else {
+                    ViewModeButton(vm, tab.viewMode)
                 }
                 if (wide > 760.dp) SortButton(vm, s)
                 OverflowMenu(
                     vm = vm,
                     s = s,
-                    showViewItems = wide <= 960.dp || selectionActions.showToolbarActions,
+                    showViewItems = wide > 960.dp && selectionActions.showToolbarActions,
                     showSortItems = wide <= 760.dp,
                     hasDesktopCaption = hasDesktopCaption,
                     isCompactViewport = isCompact,
@@ -1356,6 +1359,15 @@ private data class ViewToggleOption(
     val contentDesc: String,
 )
 
+// The four view modes, for the segmented toggle (wide windows) and the single view button (narrow windows).
+@Composable
+private fun viewModeOptions(): List<ViewToggleOption> = listOf(
+    ViewToggleOption(ViewMode.Details, Icons.AutoMirrored.Outlined.ViewList, stringResource(R.string.tooltip_details_view), stringResource(R.string.action_details_view)),
+    ViewToggleOption(ViewMode.List, Icons.Outlined.ViewHeadline, stringResource(R.string.action_list_view), stringResource(R.string.action_list_view)),
+    ViewToggleOption(ViewMode.Grid, Icons.Outlined.GridView, stringResource(R.string.tooltip_grid_view), stringResource(R.string.action_grid_view)),
+    ViewToggleOption(ViewMode.Columns, Icons.Outlined.ViewColumn, stringResource(R.string.tooltip_columns_view), stringResource(R.string.action_columns_view)),
+)
+
 @Composable
 private fun ViewToggle(vm: BrowserViewModel, mode: ViewMode, dual: Boolean) {
     val cs = MaterialTheme.colorScheme
@@ -1363,12 +1375,7 @@ private fun ViewToggle(vm: BrowserViewModel, mode: ViewMode, dual: Boolean) {
     val dualDesc = stringResource(R.string.action_dual_pane)
     val toggleDualDesc = stringResource(R.string.action_toggle_dual_pane)
     Row(Modifier.clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHigh).padding(2.dp)) {
-        listOf(
-            ViewToggleOption(ViewMode.Details, Icons.AutoMirrored.Outlined.ViewList, stringResource(R.string.tooltip_details_view), stringResource(R.string.action_details_view)),
-            ViewToggleOption(ViewMode.List, Icons.Outlined.ViewHeadline, stringResource(R.string.action_list_view), stringResource(R.string.action_list_view)),
-            ViewToggleOption(ViewMode.Grid, Icons.Outlined.GridView, stringResource(R.string.tooltip_grid_view), stringResource(R.string.action_grid_view)),
-            ViewToggleOption(ViewMode.Columns, Icons.Outlined.ViewColumn, stringResource(R.string.tooltip_columns_view), stringResource(R.string.action_columns_view)),
-        ).forEach { opt ->
+        viewModeOptions().forEach { opt ->
             val sel = opt.mode == mode
             ActionTooltip(opt.tooltip) {
                 Box(
@@ -1398,6 +1405,33 @@ private fun ViewToggle(vm: BrowserViewModel, mode: ViewMode, dual: Boolean) {
                     .clickable(role = Role.Checkbox, onClickLabel = toggleDualDesc) { vm.toggleDualPane() },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Outlined.VerticalSplit, dualDesc, Modifier.size(20.dp), tint = if (dual) cs.onTertiaryContainer else cs.onSurfaceVariant) }
+        }
+    }
+}
+
+// Narrow windows: one filled button showing the current view; it opens a menu with all four.
+@Composable
+private fun ViewModeButton(vm: BrowserViewModel, mode: ViewMode) {
+    var open by remember { mutableStateOf(false) }
+    val options = viewModeOptions()
+    val current = options.first { it.mode == mode }
+    Box {
+        ActionTooltip(current.tooltip) {
+            FilledIconButton(
+                onClick = { open = true },
+                modifier = Modifier.focusRing(RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
+            ) { Icon(current.icon, current.contentDesc, Modifier.size(20.dp)) }
+        }
+        DropdownMenu(open, { open = false }) {
+            options.forEach { opt ->
+                DropdownMenuItem(
+                    { Text(opt.contentDesc) },
+                    { open = false; vm.setViewMode(opt.mode) },
+                    leadingIcon = { Icon(opt.icon, null, Modifier.size(20.dp)) },
+                    trailingIcon = { if (opt.mode == mode) Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) },
+                )
+            }
         }
     }
 }
@@ -1662,7 +1696,7 @@ private fun SortButton(vm: BrowserViewModel, s: AppState) {
                     .clickable { open = true }.padding(horizontal = 14.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.SwapVert, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                Icon(Icons.AutoMirrored.Outlined.Sort, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant)
                 Text(stringResource(R.string.sort_button_label), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
             }
         }

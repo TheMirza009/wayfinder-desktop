@@ -150,6 +150,37 @@ class Settings(private val p: Prefs = Prefs.open("settings")) {
             .apply()
     }
 
+    /** Colors, motion, animations and wheel speed (see [UiPrefs]). */
+    var uiPrefs: UiPrefs
+        get() = UiPrefs(
+            matugenColors = p.getBoolean("matugenColors", false),
+            motionStyle = runCatching { MotionStyle.valueOf(p.getString("motionStyle", null) ?: "") }.getOrDefault(MotionStyle.Expressive),
+            animations = p.getBoolean("animations", true),
+            animationsOff = UiPrefs.parseAnimationsOff(p.getString("animationsOff", null)),
+            wheelRows = p.getInt("wheelRows", UiPrefs.DEFAULT_WHEEL_ROWS).coerceIn(UiPrefs.WHEEL_ROWS),
+            openTerminalHere = p.getBoolean("openTerminalHere", true),
+            createNewAsSubmenu = p.getBoolean("createNewAsSubmenu", false),
+        )
+        set(v) = p.edit()
+            .putBoolean("matugenColors", v.matugenColors)
+            .putString("motionStyle", v.motionStyle.name)
+            .putBoolean("animations", v.animations)
+            .putString("animationsOff", v.animationsOff.joinToString(",") { it.name })
+            .putInt("wheelRows", v.wheelRows)
+            .putBoolean("openTerminalHere", v.openTerminalHere)
+            .putBoolean("createNewAsSubmenu", v.createNewAsSubmenu)
+            .apply()
+
+    /** Applications recently used to open each MIME type (see [RecentApps]). */
+    var recentOpenWith: Map<String, List<String>>
+        get() = RecentApps.parse(p.getString("recentOpenWith", null))
+        set(v) = p.edit().putString("recentOpenWith", RecentApps.serialize(v)).apply()
+
+    /** Volumes that needed a read-only mount (see [ReadOnlyDrives]). */
+    var readOnlyDrives: Set<String>
+        get() = ReadOnlyDrives.parse(p.getString("readOnlyDrives", null))
+        set(v) = p.edit().putString("readOnlyDrives", ReadOnlyDrives.serialize(v)).apply()
+
     /** Optional sidebar modules hidden by user preference (all visible when empty). */
     var sidebarVisibility: SidebarVisibility
         get() = SidebarVisibility.parse(p.getString("hiddenSidebarModules", null))

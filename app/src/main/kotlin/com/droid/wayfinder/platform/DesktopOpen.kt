@@ -92,7 +92,7 @@ object DesktopOpen {
         .takeIf { it.startsWith("Default application") }?.substringAfterLast(": ")?.trim()?.ifEmpty { null }
 
     /** The image for a desktop file's `Icon=` value: a path, or a name in the hicolor theme or pixmaps. */
-    private fun iconFile(icon: String): File? {
+    internal fun iconFile(icon: String): File? {
         if (icon.startsWith("/")) return File(icon).takeIf { it.isFile }
         val themes = listOf(File(AppDirs.home, ".local/share/icons/hicolor"), File("/usr/share/icons/hicolor"))
         val inThemes = listOf("128x128", "96x96", "256x256", "64x64", "scalable", "48x48", "512x512").asSequence()

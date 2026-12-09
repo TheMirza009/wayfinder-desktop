@@ -3,10 +3,14 @@
 
 package com.droid.wayfinder.ui
 
+import com.droid.wayfinder.data.NewItemKind
+import com.droid.wayfinder.data.NewTemplate
+import com.droid.wayfinder.data.NewTemplates
 import com.droid.wayfinder.data.FolderWatcher
 import com.droid.wayfinder.data.RecentlyUsedXbel
 import com.droid.wayfinder.data.MediaThumbnails
 import com.droid.wayfinder.platform.AppChoice
+import com.droid.wayfinder.platform.AppsForType
 import com.droid.wayfinder.platform.DesktopOpen
 import com.droid.wayfinder.platform.FileClipboard
 import kotlinx.coroutines.withTimeoutOrNull
@@ -125,6 +129,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         private const val RECENT_DAYS = 30
         private const val FOLDER_DEBOUNCE_MS = 150L
         private const val DRIVE_DEBOUNCE_MS = 500L
+        private const val MOUNT_TOAST_MS = 9000L
         internal const val RECENTS_CACHE_TTL_MS = 60_000L
         internal const val THUMBS_DIR = "thumbs"
         internal const val REMOTE_THUMB_MAX_IMAGE_BYTES = 40L * 1024 * 1024
@@ -164,7 +169,10 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     private val driveWatcher = FolderWatcher(viewModelScope, DRIVE_DEBOUNCE_MS) {
         watchDriveFolders()
         refreshMounts()
+        refreshDrives()
     }
+    /** Drives lsblk reported last (see refreshDrives); loadRoots reads only this, never lsblk itself. */
+    private var blockDevices: List<com.droid.wayfinder.data.BlockDevice> = emptyList()
     internal val vmSessionId: String = java.util.UUID.randomUUID().toString()
     private val ops = FileOperations(repo, stagingRoot = File(AppDirs.cache, "zip-stage/$vmSessionId"))
 
@@ -308,6 +316,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         viewModelScope.launch(Dispatchers.IO) { cleanCaches() }
         refreshDirectoryIndex()
         watchDriveFolders()
+        refreshDrives()
     }
 
     /** Reloads the shown folder(s) when another program changes them. */
@@ -339,6 +348,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         add("/run/media")
         add("/run/media/${System.getProperty("user.name")}")
         System.getenv("XDG_RUNTIME_DIR")?.let { add("$it/gvfs") }
+        // A plugged-in drive appears here even when nothing mounts it.
+        add("/dev/disk/by-uuid")
     }
 
     private fun watchDriveFolders() {
@@ -347,21 +358,93 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
 
     /** Unmounts a removable drive or GVfs mount. */
     fun unmount(path: String, label: String) {
+        // Drives lsblk knows are unmounted through UDisks, which mounted them; other mounts through GIO.
+        val device = blockDevices.firstOrNull { it.mountPoint == path }?.device
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    ProcessBuilder("gio", "mount", "-u", path).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0
-                }.getOrDefault(false)
+                if (device != null) {
+                    com.droid.wayfinder.data.BlockDevices.unmount(device).isSuccess
+                } else {
+                    runCatching {
+                        ProcessBuilder("gio", "mount", "-u", path).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                            .redirectError(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0
+                    }.getOrDefault(false)
+                }
             }
             if (ok) {
                 leave(path)
                 refreshMounts()
+                refreshDrives()
                 toast(str(com.droid.wayfinder.R.string.toast_disconnected_label, label))
             } else {
                 toast("Couldn't eject $label. It may be in use.")
             }
         }
+    }
+
+    /** Re-reads the drives off the UI thread, then the sidebar roots. */
+    private fun refreshDrives() {
+        viewModelScope.launch { applyDrives(withContext(Dispatchers.IO) { com.droid.wayfinder.data.BlockDevices.list() }) }
+    }
+
+    private fun applyDrives(drives: List<com.droid.wayfinder.data.BlockDevice>) {
+        blockDevices = drives
+        _state.update { it.copy(unmountedDrives = drives.filter { drive -> drive.mountPoint == null }) }
+        refreshMounts()
+    }
+
+    /** Mounts [drive] as Dolphin does: the desktop's Polkit agent may ask for a password. Then opens it in this tab. */
+    fun mountDrive(drive: com.droid.wayfinder.data.BlockDevice) {
+        if (_state.value.mountingDrive != null) return
+        _state.update { it.copy(mountingDrive = drive.device) }
+        viewModelScope.launch {
+            val remembered = drive.key in settings.readOnlyDrives
+            val result = withContext(Dispatchers.IO) {
+                com.droid.wayfinder.data.BlockDevices.mountWithFallback(drive.device, readOnlyFirst = remembered) {
+                    // The second password prompt is ours: say why.
+                    viewModelScope.launch { toast(str(com.droid.wayfinder.R.string.drive_retry_read_only), key = "drive-retry", durationMs = MOUNT_TOAST_MS) }
+                }
+            }
+            result.onSuccess { mounted ->
+                settings.readOnlyDrives = with(com.droid.wayfinder.data.ReadOnlyDrives) {
+                    if (mounted.readOnly) add(settings.readOnlyDrives, drive.key) else remove(settings.readOnlyDrives, drive.key)
+                }
+            }
+            _state.update { it.copy(mountingDrive = null) }
+            result.onFailure { e -> toast(mountFailure(drive, e.message.orEmpty()), durationMs = MOUNT_TOAST_MS) }
+            // Re-read first, so the drive is a sidebar root before the tab opens it.
+            applyDrives(withContext(Dispatchers.IO) { com.droid.wayfinder.data.BlockDevices.list() })
+            result.onSuccess { mounted ->
+                if (mounted.readOnly) toast(str(com.droid.wayfinder.R.string.drive_opened_read_only, drive.displayName), durationMs = MOUNT_TOAST_MS)
+                navigate(mounted.mountPoint)
+            }
+        }
+    }
+
+    /** True when [path] is where a drive from lsblk is mounted. */
+    fun isDriveMount(path: String): Boolean = blockDevices.any { it.mountPoint == path }
+
+    /** Unmounts a drive that was opened read-only and mounts it again read-write (after Windows was shut down fully). */
+    fun reopenReadWrite(path: String) {
+        val drive = blockDevices.firstOrNull { it.mountPoint == path } ?: return
+        settings.readOnlyDrives = com.droid.wayfinder.data.ReadOnlyDrives.remove(settings.readOnlyDrives, drive.key)
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { com.droid.wayfinder.data.BlockDevices.unmount(drive.device).isSuccess }
+            if (!ok) { toast("Couldn't close ${drive.displayName}. It may be in use."); return@launch }
+            leave(path)
+            applyDrives(withContext(Dispatchers.IO) { com.droid.wayfinder.data.BlockDevices.list() })
+            blockDevices.firstOrNull { it.device == drive.device }?.let { mountDrive(it) }
+        }
+    }
+
+    // NTFS that Windows left hibernated (Fast Startup) refuses to mount: say how to fix it.
+    private fun mountFailure(drive: com.droid.wayfinder.data.BlockDevice, reason: String): String {
+        val hint = if (drive.fsType == "ntfs" && com.droid.wayfinder.data.BlockDevices.shouldRetryReadOnly(reason)) {
+            " If Windows uses Fast Startup, shut Windows down fully first."
+        } else {
+            ""
+        }
+        return "Couldn't mount ${drive.displayName}: $reason.$hint"
     }
 
     /** Removes cached downloads (opened files) older than TTL, and sweeps orphaned encrypted staging. */
@@ -426,6 +509,13 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         }
         System.getenv("XDG_RUNTIME_DIR")?.let { File(it, "gvfs") }?.listFiles()?.filter { it.isDirectory }
             ?.sortedBy { it.name }?.forEach { add(RootVolume(it.path, GvfsNames.label(it.name), removable = true)) }
+        // Drives mounted somewhere else, such as /etc/fstab mounts under /mnt. Ours under /run/media/<user> are
+        // listed above; other users' (/run/media/<someone>) can't be opened, so they are skipped.
+        val listed = map { it.path }.toHashSet()
+        blockDevices.forEach { drive ->
+            val at = drive.mountPoint ?: return@forEach
+            if (at !in listed && !at.startsWith("/run/media/")) add(RootVolume(at, drive.displayName, removable = false))
+        }
     }
 
     private fun freeSpaceLabel(path: String): String? =
@@ -1249,6 +1339,16 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         navigate(parent, select = path)
     }
 
+    /** Opens a terminal in [dir] (this folder by default). */
+    /** True when "Open Terminal here" applies to the current folder and is switched on. */
+    fun terminalHereAllowed(path: String = tab.path): Boolean =
+        SharedUi.uiPrefs.value.openTerminalHere && FsPath.isLocalFile(path) && !FsPath.isVirtual(path) && !FsPath.isZip(path)
+
+    fun openTerminalHere(dir: String = tab.path) {
+        if (!FsPath.isLocalFile(dir)) return
+        com.droid.wayfinder.platform.DesktopTerminal.open(dir) { toast(it) }
+    }
+
     fun showOpenWith(path: String) {
         viewModelScope.launch {
             val found = withContext(Dispatchers.IO) { DesktopOpen.appsFor(path) }
@@ -1263,6 +1363,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     /** Opens [path] with [app]; with [setDefault], first makes it the default for [type]. */
     fun openWithApp(app: AppChoice, path: String, setDefault: Boolean = false, type: String = "", description: String = type) {
         dismissDialog()
+        if (type.isNotEmpty()) settings.recentOpenWith = com.droid.wayfinder.data.RecentApps.push(settings.recentOpenWith, type, app.id)
         val launchApp = { DesktopOpen.openWith(app, path) { toast(it) } }
         if (!setDefault) {
             launchApp()
@@ -1299,9 +1400,27 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         toast(str(com.droid.wayfinder.R.string.open_failed_previewing))
     }
 
+    /** Files, and folders on this computer, can be opened with another application. */
+    internal fun canOpenWith(e: FileEntry) = !e.isServer && !e.isShare && (!e.isDir || FsPath.isLocalFile(e.path))
+
+    /** Applications found for a path, filled in the background so the "Open with" submenu can list them. */
+    val openWithApps = androidx.compose.runtime.mutableStateMapOf<String, AppsForType>()
+
+    fun prefetchOpenWith(path: String) {
+        if (path in openWithApps || !FsPath.isLocalFile(path)) return
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { DesktopOpen.appsFor(path) }
+            if (openWithApps.size > 50) openWithApps.clear()
+            openWithApps[path] = found
+        }
+    }
+
+    /** Applications recently used for [type], newest first. */
+    fun recentApps(type: String): List<String> = settings.recentOpenWith[type].orEmpty()
+
     /** "Open with…": always offers the app chooser. */
     fun openWith() {
-        val e = tab.selectedEntries(hidden).singleOrNull()?.takeIf { !it.isDir && !it.isServer && !it.isShare } ?: return
+        val e = tab.selectedEntries(hidden).singleOrNull()?.takeIf { canOpenWith(it) } ?: return
         openFile(e.path, chooser = true, displayName = e.name)
     }
 
@@ -2620,12 +2739,36 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         }
     }
 
-    fun requestNewItem(folder: Boolean) {
+    fun requestNewItem(folder: Boolean) = requestNewItem(if (folder) NewItemKind.Folder else NewItemKind.TextFile)
+
+    fun requestNewItem(kind: NewItemKind) {
         if (FsPath.isReadOnly(tab.path) || trash.isInTrash(tab.path)) { if (FsPath.isZip(tab.path)) toast("Archives are read-only"); return }
-        showDialog(Dialog.NewItem(folder))
+        // Templates and links are made on this computer only.
+        if (kind !in listOf(NewItemKind.Folder, NewItemKind.TextFile, NewItemKind.EmptyFile) && !FsPath.isLocalFile(tab.path)) return
+        showDialog(Dialog.NewItem(kind))
     }
 
-    fun createItem(name: String, folder: Boolean) {
+    /** Templates for the "Create New" menu, read off the UI thread; empty until [prefetchTemplates] has run. */
+    private val newTemplatesState = androidx.compose.runtime.mutableStateOf<List<Pair<NewTemplate, java.io.File?>>>(emptyList())
+    val newTemplates: List<Pair<NewTemplate, java.io.File?>> get() = newTemplatesState.value
+
+    fun prefetchTemplates() {
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                val home = AppDirs.home.path
+                val userDirs = runCatching { java.io.File(home, ".config/user-dirs.dirs").readText() }.getOrNull()
+                NewTemplates.scan(NewTemplates.folders(home, userDirs, System.getenv()))
+                    .map { it to it.icon?.let(DesktopOpen::iconFile) }
+            }
+            newTemplatesState.value = found
+        }
+    }
+
+    fun createItem(name: String, folder: Boolean) = createItem(name, if (folder) NewItemKind.Folder else NewItemKind.TextFile)
+
+    /** [extra] is the URL or target path of a link kind. */
+    fun createItem(name: String, kind: NewItemKind, extra: String = "") {
+        val folder = kind == NewItemKind.Folder
         dismissDialog()
         val n = name.trim()
         if (n.isEmpty()) return
@@ -2633,10 +2776,36 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         FsPath.nameError(n)?.let { toast(it); return }
         val dir = tab.path
         if (FsPath.isReadOnly(dir) || trash.isInTrash(dir)) return
+        val finalName = when (kind) {
+            is NewItemKind.Template -> NewTemplates.nameWithExtension(n, kind.ext)
+            NewItemKind.LinkUrl -> NewTemplates.nameWithExtension(n, "desktop")
+            else -> n
+        }
+        FsPath.nameError(finalName)?.let { toast(it); return }
         launchOp("Creating", { _ ->
-            val target = FsPath.child(dir, n)
-            if (repo.fs(dir).exists(target)) throw java.io.IOException("\"$n\" already exists")
-            if (folder) repo.fs(dir).mkdir(target) else repo.fs(dir).createFile(target)
+            val target = FsPath.child(dir, finalName)
+            val fs = repo.fs(dir)
+            if (fs.exists(target)) throw java.io.IOException("\"$finalName\" already exists")
+            when (kind) {
+                NewItemKind.Folder -> fs.mkdir(target)
+                NewItemKind.TextFile, NewItemKind.EmptyFile -> fs.createFile(target)
+                NewItemKind.Html -> fs.openOutput(target).use { it.write(NewTemplates.HTML_SKELETON.toByteArray()) }
+                is NewItemKind.Template -> {
+                    if (!FsPath.isLocalFile(dir)) throw java.io.IOException("Templates work in folders on this computer only")
+                    val out = java.io.File(target).toPath()
+                    java.nio.file.Files.copy(java.io.File(kind.source).toPath(), out)
+                    // System templates are read-only: the copy belongs to the user.
+                    java.io.File(target).setWritable(true, true)
+                }
+                NewItemKind.LinkUrl -> {
+                    if (!FsPath.isLocalFile(dir)) throw java.io.IOException("Links work in folders on this computer only")
+                    java.io.File(target).writeText(NewTemplates.linkFileText(finalName.removeSuffix(".desktop"), extra.trim()))
+                }
+                NewItemKind.LinkPath -> {
+                    if (!FsPath.isLocalFile(dir)) throw java.io.IOException("Links work in folders on this computer only")
+                    java.nio.file.Files.createSymbolicLink(java.io.File(target).toPath(), java.nio.file.Paths.get(extra.trim()))
+                }
+            }
             target
         }) { target ->
             record(Undo.Created(listOf(target)))

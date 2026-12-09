@@ -3,6 +3,8 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -64,6 +66,8 @@ import com.droid.wayfinder.data.MarqueeMode
 import com.droid.wayfinder.data.MarqueeRect
 import com.droid.wayfinder.data.MarqueeSession
 import com.droid.wayfinder.data.marqueeAutoScrollSpeedPxPerSec
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -831,4 +835,64 @@ fun Modifier.rubberBand(
                 }
             }
         }
+}
+
+// ── Mouse wheel ───────────────────────────────────────────────────────────
+
+/** One wheel "row": the height of a list row and of a sidebar item. */
+private val WheelRowHeight = 48.dp
+
+/** Time constant of the smooth wheel glide: it covers ~95 % of the distance in 3× this. */
+private const val WHEEL_GLIDE_MS = 40f
+
+/**
+ * Mouse-wheel scrolling like Dolphin: each notch moves [rows] rows. Compose's Linux default moves only
+ * √(viewport height) px, about 30 px in a tall list. With [smooth], the list glides there, and further notches add
+ * to what is left. Ctrl+wheel (grid zoom) and Shift+wheel are left to the default handling.
+ * Put it on the scrolling list's own modifier: it consumes wheel events in the Initial pass, before the list sees them.
+ */
+fun Modifier.wheelScroll(state: ScrollableState, rows: Int, smooth: Boolean): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    val pending = remember { floatArrayOf(0f) }
+    val glide = remember { arrayOfNulls<Job>(1) }
+    pointerInput(state, rows, smooth) {
+        val stepPx = WheelRowHeight.toPx() * rows
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll) continue
+                if (event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isShiftPressed) continue
+                val change = event.changes.firstOrNull() ?: continue
+                val notches = change.scrollDelta.y
+                if (notches == 0f || change.isConsumed) continue
+                // A mouse wheel reports whole notches. A fraction comes from a touchpad or a high-resolution wheel,
+                // which sends many small steps: rows per step would race, so Compose's own handling keeps those.
+                if (notches % 1f != 0f) continue
+                event.changes.forEach { it.consume() }
+                if (!smooth) {
+                    scope.launch { state.scrollBy(notches * stepPx) }
+                    continue
+                }
+                pending[0] += notches * stepPx
+                if (glide[0]?.isActive == true) continue
+                glide[0] = scope.launch {
+                    try {
+                        state.scroll {
+                            var last = withFrameNanos { it }
+                            while (abs(pending[0]) > 0.5f) {
+                                val now = withFrameNanos { it }
+                                val step = pending[0] * (1f - exp(-(now - last) / 1_000_000f / WHEEL_GLIDE_MS))
+                                last = now
+                                val moved = scrollBy(step)
+                                // At the top or the bottom: drop what is left.
+                                pending[0] = if (abs(moved) < abs(step) - 0.5f) 0f else pending[0] - step
+                            }
+                        }
+                    } finally {
+                        pending[0] = 0f
+                    }
+                }
+            }
+        }
+    }
 }

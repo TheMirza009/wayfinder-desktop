@@ -3,6 +3,7 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,6 +16,8 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import com.droid.wayfinder.data.AnimationKind
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.input.pointer.PointerEventPass
 import com.droid.wayfinder.R
@@ -227,9 +230,18 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
         }
     }
 
+    // FOLDER FADE: a newly opened folder's items fade in. Not the first folder (the window's startup fade shows it),
+    // and not Columns view, where the parent columns stay where they are.
+    val fadeFolders = LocalUiPrefs.current.animates(AnimationKind.FolderFade) && tab.viewMode != ViewMode.Columns
+    val folderFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val shownFolders = remember { intArrayOf(0) }
+    val folderReveal = remember(tab.path) { Animatable(if (shownFolders[0]++ > 0 && fadeFolders) 0f else 1f) }
+    val showsLoader = tab.loading && (tab.entries.isEmpty() || (tab.path == FsPath.RECENTS_ROOT && visible.isEmpty())) && tab.searchResults == null
+    LaunchedEffect(folderReveal, showsLoader) { if (!showsLoader) folderReveal.animateTo(1f, folderFadeSpec) }
     Column(Modifier.fillMaxSize()) {
         BoxWithConstraints(
-            Modifier.weight(1f).fillMaxWidth().then(
+            // The loader is never faded: only the listing that replaces it.
+            Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = if (showsLoader) 1f else folderReveal.value }.then(
                 if (emptyPaneFocusable) {
                     Modifier.focusRequester(emptyPaneRequester).focusProperties { canFocus = true }.focusRing(RoundedCornerShape(12.dp)).focusable()
                 } else {
@@ -246,8 +258,7 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
             when {
                 tab.viewMode == ViewMode.Columns && tab.searchResults == null && tab.error == null -> MillerColumns(vm, s, tab, visible, active)
                 tab.error != null && visible.isEmpty() -> ErrorView(vm, tab)
-                tab.loading && (tab.entries.isEmpty() || (tab.path == FsPath.RECENTS_ROOT && visible.isEmpty())) && tab.searchResults == null ->
-                    Box(Modifier.fillMaxSize(), Alignment.Center) { DelayedLoadingIndicator() }
+                showsLoader -> Box(Modifier.fillMaxSize(), Alignment.Center) { DelayedLoadingIndicator() }
                 visible.isEmpty() -> EmptyView(vm, s, tab)
                 else -> EntryList(vm, s, tab, visible, active)
             }
@@ -429,6 +440,8 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
     val listState = scrolls.lists.getOrPut(tab.id) { LazyListState() }
     val gridState = scrolls.grids.getOrPut(tab.id) { LazyGridState() }
     val visiblePaths = remember(entries) { entries.mapTo(HashSet(entries.size)) { it.path } }
+    val uiPrefs = LocalUiPrefs.current
+    val smoothWheel = uiPrefs.animates(AnimationKind.SmoothScroll)
 
     val rovingPath = remember(entries, tab.focused) {
         tab.focused?.takeIf { f -> entries.any { it.path == f } } ?: entries.firstOrNull()?.path
@@ -506,7 +519,7 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                         ),
                     ) {
                         LazyVerticalGrid(
-                            GridCells.Adaptive(cell), Modifier.fillMaxSize(), gridState,
+                            GridCells.Adaptive(cell), Modifier.fillMaxSize().wheelScroll(gridState, uiPrefs.wheelRows, smoothWheel), gridState,
                             contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 16.dp, bottom = 96.dp),
                         ) {
                             items(entries, key = { it.path }) { e -> GridCell(vm, s, tab, e, rb, isRovingTarget = active && e.path == rovingPath) }
@@ -537,7 +550,7 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                                 onDragEnd = { vm.syncFocusToSelection(tab.id, interiorVisibleListPaths(listState)) },
                             ),
                         ) {
-                            LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(vertical = 4.dp)) {
+                            LazyColumn(Modifier.fillMaxSize().wheelScroll(listState, uiPrefs.wheelRows, smoothWheel), listState, contentPadding = PaddingValues(vertical = 4.dp)) {
                                 items(entries, key = { it.path }) { e -> EntryRow(vm, s, tab, e, rb, details, width, isRovingTarget = active && e.path == rovingPath) }
                                 item("filler") { Box(Modifier.fillParentMaxHeightCompat().fillMaxWidth()) }
                             }
@@ -929,7 +942,11 @@ private fun Modifier.entryInteractions(
                     val st = vm.state.value
                     val t = st.tabById(tab.id) ?: st.active
                     if (t.selectedEntries(st.showHidden).isNotEmpty()) vm.click(e.path, ctrl = true, shift = false) else vm.open(e)
-                } else vm.click(e.path, ctrl, shift)
+                } else {
+                    // A mouse click in the list takes keyboard focus out of the sidebar, toolbar or tabs, so Space reaches Quick Look.
+                    if (focusCoord.nonListZoneFocused) focusCoord.focusFileList()
+                    vm.click(e.path, ctrl, shift)
+                }
             },
             onDoubleClick = { vm.open(e) },
             onSecondary = { off ->
@@ -981,15 +998,16 @@ private fun EntryRow(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
     val bg = when {
         dropHover -> cs.primaryContainer
         selected -> cs.secondaryContainer
-        hovered -> cs.onSurface.copy(alpha = 0.06f)
         else -> Color.Transparent
     }
+    // Hover fades in and out on its own layer; selection above changes at once.
+    val hoverBg = animatedHoverColor(if (hovered && bg == Color.Transparent) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
     val shape = RoundedCornerShape(if (details) 20.dp else 16.dp)
     val keyboardMode = LocalFocusCoordinator.current.keyboardFocusVisible
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)
             .alpha(if (cut) 0.5f else 1f)
-            .clip(shape).background(bg)
+            .clip(shape).background(bg).background(hoverBg)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
             .hoverable(hover).entryInteractions(vm, tab, e, rb, focusShape = shape, isRovingTarget = isRovingTarget, handleTracker = tracker)
             .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1067,11 +1085,12 @@ private fun GridCell(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
     val bg = when {
         dropHover -> cs.primaryContainer
         selected -> cs.secondaryContainer
-        hovered -> cs.onSurface.copy(alpha = 0.06f)
         else -> Color.Transparent
     }
+    // Hover fades in and out on its own layer; selection above changes at once.
+    val hoverBg = animatedHoverColor(if (hovered && bg == Color.Transparent) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
     Column(
-        Modifier.padding(3.dp).alpha(if (cut) 0.5f else 1f).clip(shape).background(bg)
+        Modifier.padding(3.dp).alpha(if (cut) 0.5f else 1f).clip(shape).background(bg).background(hoverBg)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
             .hoverable(hover).entryInteractions(vm, tab, e, rb, focusShape = shape, isRovingTarget = isRovingTarget).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1215,6 +1234,7 @@ private fun MillerColumns(vm: BrowserViewModel, s: AppState, tab: TabState, entr
 
 @Composable
 private fun AncestorColumn(vm: BrowserViewModel, s: AppState, tab: TabState, dir: String, next: String, cache: HashMap<String, List<FileEntry>>) {
+    val uiPrefs = LocalUiPrefs.current
     val menu = LocalMenu.current
     val list by produceState(cache[dir] ?: emptyList(), dir, tab.entries) { value = vm.listForColumn(dir).also { cache[dir] = it } }
     val visible = remember(list, tab.sortKey, tab.sortAsc, s.showHidden) { sortEntries(list.filter { s.showHidden || !it.isHidden }, tab.sortKey, tab.sortAsc) }
@@ -1225,7 +1245,11 @@ private fun AncestorColumn(vm: BrowserViewModel, s: AppState, tab: TabState, dir
         if (i >= 0 && (info.isEmpty() || i < info.first().index || i > info.last().index)) state.scrollToItem((i - 3).coerceAtLeast(0))
     }
     Box(Modifier.width(MILLER_W).fillMaxHeight()) {
-        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(vertical = 4.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize().wheelScroll(state, uiPrefs.wheelRows, uiPrefs.animates(AnimationKind.SmoothScroll)),
+            state,
+            contentPadding = PaddingValues(vertical = 4.dp),
+        ) {
             items(visible, key = { it.path }) { e ->
                 MillerRow(
                     s, e, highlighted = e.path == next, selected = false, focused = false,
@@ -1257,6 +1281,7 @@ private fun AncestorColumn(vm: BrowserViewModel, s: AppState, tab: TabState, dir
 
 @Composable
 private fun CurrentColumn(vm: BrowserViewModel, s: AppState, tab: TabState, entries: List<FileEntry>, rb: RubberBandState) {
+    val uiPrefs = LocalUiPrefs.current
     val menu = LocalMenu.current
     val focusCoord = LocalFocusCoordinator.current
     val touchLongPressSelectsOnly = LocalTouchLongPressSelectsOnly.current
@@ -1303,7 +1328,11 @@ private fun CurrentColumn(vm: BrowserViewModel, s: AppState, tab: TabState, entr
                 tab.loading && tab.entries.isEmpty() -> DelayedLoadingIndicator(Modifier.align(Alignment.Center))
                 entries.isEmpty() -> Text("Empty folder", Modifier.align(Alignment.Center), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                 else -> {
-                    LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(vertical = 4.dp)) {
+                    LazyColumn(
+                        Modifier.fillMaxSize().wheelScroll(state, uiPrefs.wheelRows, uiPrefs.animates(AnimationKind.SmoothScroll)),
+                        state,
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
                         items(entries, key = { it.path }) { e ->
                             val selected = e.path in tab.selection
                             val isRoving = active && e.path == rovingPath
@@ -1372,7 +1401,10 @@ private fun CurrentColumn(vm: BrowserViewModel, s: AppState, tab: TabState, entr
                                                 touch && t.selectedEntries(st.showHidden).isNotEmpty() -> vm.click(e.path, ctrl = true, shift = false)
                                                 e.isDir && !ctrl && !shift -> vm.navigate(e.path)
                                                 touch -> vm.open(e)
-                                                else -> vm.click(e.path, ctrl, shift)
+                                                else -> {
+                                                    if (focusCoord.nonListZoneFocused) focusCoord.focusFileList()
+                                                    vm.click(e.path, ctrl, shift)
+                                                }
                                             }
                                         },
                                         onDoubleClick = { if (!e.isDir) vm.open(e) },
@@ -1416,12 +1448,13 @@ private fun MillerRow(
         drag.active && drag.hover == e.path -> cs.primaryContainer
         selected -> cs.secondaryContainer
         highlighted -> cs.surfaceContainerHighest
-        hovered -> cs.onSurface.copy(alpha = 0.06f)
         else -> Color.Transparent
     }
+    // Hover fades in and out on its own layer; selection above changes at once.
+    val hoverBg = animatedHoverColor(if (hovered && bg == Color.Transparent) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(min = 48.dp).alpha(if (cut) 0.5f else 1f)
-            .clip(shape).background(bg)
+            .clip(shape).background(bg).background(hoverBg)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
             .hoverable(hover).then(modifier).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

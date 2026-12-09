@@ -29,6 +29,8 @@ import com.droid.wayfinder.platform.stringResource
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import com.droid.wayfinder.R
+import com.droid.wayfinder.data.NewTemplates
+import com.droid.wayfinder.data.NewItemKind
 import com.droid.wayfinder.data.RenameItem
 import com.droid.wayfinder.data.RenamePlan
 import com.droid.wayfinder.data.RenameRule
@@ -53,6 +55,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -123,12 +127,36 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
     when (val d = s.dialog) {
         null -> {}
         is Dialog.Rename -> NameDialog(stringResource(R.string.action_rename), d.name, stringResource(R.string.action_rename), selectBase = true, onDismiss = vm::dismissDialog) { vm.rename(d.path, it) }
-        is Dialog.NewItem -> NameDialog(
-            if (d.folder) stringResource(R.string.action_new_folder) else stringResource(R.string.dialog_new_file_title),
-            if (d.folder) stringResource(R.string.action_new_folder) else stringResource(R.string.dialog_new_file_default),
-            stringResource(R.string.action_create),
-            selectBase = true, onDismiss = vm::dismissDialog,
-        ) { vm.createItem(it, d.folder) }
+        is Dialog.NewItem -> {
+            val kind = d.kind
+            val title = when (kind) {
+                NewItemKind.Folder -> stringResource(R.string.action_new_folder)
+                NewItemKind.TextFile -> stringResource(R.string.dialog_new_file_title)
+                NewItemKind.EmptyFile -> stringResource(R.string.action_new_empty_file_ellipsis).removeSuffix("…")
+                NewItemKind.Html -> stringResource(R.string.action_new_html_file_ellipsis).removeSuffix("…")
+                is NewItemKind.Template -> kind.label
+                NewItemKind.LinkUrl -> stringResource(R.string.action_new_link_url_ellipsis).removeSuffix("…")
+                NewItemKind.LinkPath -> stringResource(R.string.action_new_link_path_ellipsis).removeSuffix("…")
+            }
+            val initial = when (kind) {
+                NewItemKind.Folder -> stringResource(R.string.action_new_folder)
+                NewItemKind.TextFile -> stringResource(R.string.dialog_new_file_default)
+                NewItemKind.EmptyFile -> stringResource(R.string.dialog_new_empty_file_default)
+                NewItemKind.Html -> stringResource(R.string.dialog_new_html_default)
+                is NewItemKind.Template -> NewTemplates.defaultName(kind.ext)
+                NewItemKind.LinkUrl, NewItemKind.LinkPath -> stringResource(R.string.dialog_new_link_default)
+            }
+            val secondLabel = when (kind) {
+                NewItemKind.LinkUrl -> stringResource(R.string.dialog_link_url_label)
+                NewItemKind.LinkPath -> stringResource(R.string.dialog_link_path_label)
+                else -> null
+            }
+            NameFieldsDialog(
+                title, initial, stringResource(R.string.action_create),
+                selectBase = kind !is NewItemKind.LinkUrl && kind != NewItemKind.LinkPath, onDismiss = vm::dismissDialog,
+                suffix = "", secondLabel = secondLabel,
+            ) { name, second -> vm.createItem(name, kind, second) }
+        }
         is Dialog.Compress -> CompressDialog(d, onDismiss = vm::dismissDialog) { name, options -> vm.compress(d.sources, name, options) }
         is Dialog.ZipPassword -> ZipPasswordDialog(d, onDismiss = vm::dismissDialog) { pw -> vm.submitZipPassword(d.archivePath, pw) }
         is Dialog.Delete -> AlertDialog(
@@ -159,6 +187,11 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
     }
 }
 
+// ── Control Panel (Open with) ──────────────────────────────────────────────
+private val OPEN_WITH_DIALOG_WIDTH = 400.dp
+private val OPEN_WITH_LIST_MAX_HEIGHT = 280.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OpenWithDialog(d: Dialog.OpenWith, onDismiss: () -> Unit, onPick: (AppChoice, always: Boolean) -> Unit) {
     var always by remember(d) { mutableStateOf(false) }
@@ -166,33 +199,21 @@ internal fun OpenWithDialog(d: Dialog.OpenWith, onDismiss: () -> Unit, onPick: (
     var browsing by remember(d) { mutableStateOf(d.apps.isEmpty()) }
     var query by remember(d) { mutableStateOf("") }
     val shown = if (browsing) d.allApps.filter { it.name.contains(query.trim(), ignoreCase = true) } else d.apps
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.action_open_with)) },
-        text = {
-            Column(Modifier.width(360.dp)) {
-                Text(FsPath.name(d.path), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                if (d.type.isNotEmpty() && d.type != "inode/directory") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
-                            .toggleable(value = always, role = Role.Checkbox, onValueChange = { always = it })
-                            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        // As wide as an app icon, so this label lines up with the app names.
-                        Box(Modifier.size(32.dp), Alignment.Center) { Checkbox(checked = always, onCheckedChange = null) }
-                        Text(
-                            stringResource(R.string.open_with_always, d.typeDescription),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
+    val canSetDefault = d.type.isNotEmpty() && d.type != "inode/directory"
+    // No AlertDialog: its empty button slot reserved a tall blank area under the list.
+    BasicAlertDialog(onDismissRequest = onDismiss) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp, modifier = Modifier.width(OPEN_WITH_DIALOG_WIDTH)) {
+            Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp)) {
+                Text(stringResource(R.string.action_open_with), style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    FsPath.name(d.path), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                )
                 if (browsing) {
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(Unit) { focus.requestFocus() }
                     OutlinedTextField(
-                        query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(focus),
+                        query, { query = it }, Modifier.fillMaxWidth().padding(top = 16.dp).focusRequester(focus),
                         label = { Text(stringResource(R.string.open_with_search)) },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         singleLine = true,
@@ -200,13 +221,11 @@ internal fun OpenWithDialog(d: Dialog.OpenWith, onDismiss: () -> Unit, onPick: (
                         keyboardActions = KeyboardActions(onDone = { shown.firstOrNull()?.let { onPick(it, always) } }),
                     )
                 }
-                HorizontalDivider(Modifier.padding(top = 8.dp))
-                // Weighted, so a short window shrinks the list and keeps what is around it.
-                // The full list has a fixed height, so the dialog doesn't jump while searching.
-                // A new state per list and search, so each starts at its top.
+                // Weighted, so a short window shrinks the list and keeps what is around it. The full list has a fixed
+                // height, so the dialog doesn't jump while searching. A new state per list and search starts at the top.
                 LazyColumn(
-                    Modifier.weight(1f, fill = false)
-                        .then(if (browsing) Modifier.height(320.dp) else Modifier.heightIn(max = 320.dp)),
+                    Modifier.padding(top = 12.dp).weight(1f, fill = false)
+                        .then(if (browsing) Modifier.height(OPEN_WITH_LIST_MAX_HEIGHT) else Modifier.heightIn(max = OPEN_WITH_LIST_MAX_HEIGHT)),
                     state = remember(browsing, query) { LazyListState() },
                 ) {
                     items(shown, key = { it.id }) { app -> OpenWithRow(app) { onPick(app, always) } }
@@ -227,28 +246,53 @@ internal fun OpenWithDialog(d: Dialog.OpenWith, onDismiss: () -> Unit, onPick: (
                         Text(stringResource(R.string.open_with_no_match), Modifier.padding(12.dp))
                     }
                 }
-                HorizontalDivider()
+                if (canSetDefault) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(12.dp))
+                            .toggleable(value = always, role = Role.Checkbox, onValueChange = { always = it })
+                            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        // As wide as an app icon, so this label lines up with the app names.
+                        Box(Modifier.size(32.dp), Alignment.Center) { Checkbox(checked = always, onCheckedChange = null) }
+                        Text(stringResource(R.string.open_with_always, d.typeDescription), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.action_cancel)) } },
-    )
+        }
+    }
+}
+
+private val appIconCache = object : LinkedHashMap<File, ImageBitmap?>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<File, ImageBitmap?>?) = size > 64
+}
+
+/** [app]'s icon at [size], or the generic application icon while it loads or when it can't be read. */
+@Composable
+internal fun AppIcon(app: AppChoice, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val icon by produceState<ImageBitmap?>(null, app.icon) {
+        val file = app.icon
+        value = if (file == null) null else synchronized(appIconCache) { if (appIconCache.containsKey(file)) appIconCache[file] else null }
+            ?: withContext(Dispatchers.IO) { loadAppIcon(file) }.also { synchronized(appIconCache) { appIconCache[file] = it } }
+    }
+    val bitmap = icon
+    if (bitmap != null) Image(bitmap, null, modifier.size(size))
+    else Icon(Icons.Outlined.AppRegistration, null, modifier.size(size))
 }
 
 @Composable
 private fun OpenWithRow(app: AppChoice, onClick: () -> Unit) {
-    val icon by produceState<ImageBitmap?>(null, app.icon) {
-        value = withContext(Dispatchers.IO) { app.icon?.let(::loadAppIcon) }
-    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
             .heightIn(min = 52.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        val bitmap = icon
-        if (bitmap != null) Image(bitmap, null, Modifier.size(32.dp))
-        else Icon(Icons.Outlined.AppRegistration, null, Modifier.size(32.dp))
+        AppIcon(app, 32.dp)
         Text(
             app.name, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -305,9 +349,18 @@ private fun ConflictPromptDialog(d: Dialog.ConflictPrompt, vm: BrowserViewModel)
 @Composable
 private fun NameDialog(
     title: String, initial: String, confirm: String, selectBase: Boolean, onDismiss: () -> Unit,
-    suffix: String = "", onConfirm: (String) -> Unit,
+    suffix: String = "", secondLabel: String? = null, onConfirm: (String) -> Unit,
+) = NameFieldsDialog(title, initial, confirm, selectBase, onDismiss, suffix, secondLabel) { name, _ -> onConfirm(name) }
+
+/** [secondLabel] adds a second text field (a link's URL or target); [onConfirm] gets both values. */
+@Composable
+private fun NameFieldsDialog(
+    title: String, initial: String, confirm: String, selectBase: Boolean, onDismiss: () -> Unit,
+    suffix: String, secondLabel: String?, onConfirm: (String, String) -> Unit,
 ) {
     val fr = remember { FocusRequester() }
+    var second by remember { mutableStateOf("") }
+    val ready = { tf: String -> tf.isNotBlank() && (secondLabel == null || second.isNotBlank()) }
     var tf by remember {
         val dot = initial.lastIndexOf('.')
         mutableStateOf(TextFieldValue(initial, if (selectBase && dot > 0) TextRange(0, dot) else TextRange(0, initial.length)))
@@ -316,14 +369,23 @@ private fun NameDialog(
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text(title) },
         text = {
-            OutlinedTextField(
-                tf, { tf = it }, Modifier.fillMaxWidth().focusRequester(fr), singleLine = true,
-                suffix = if (suffix.isNotEmpty()) ({ Text(suffix) }) else null,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onConfirm(tf.text) }),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    tf, { tf = it }, Modifier.fillMaxWidth().focusRequester(fr), singleLine = true,
+                    suffix = if (suffix.isNotEmpty()) ({ Text(suffix) }) else null,
+                    keyboardOptions = KeyboardOptions(imeAction = if (secondLabel == null) ImeAction.Done else ImeAction.Next),
+                    keyboardActions = KeyboardActions(onDone = { if (ready(tf.text)) onConfirm(tf.text, second) }),
+                )
+                if (secondLabel != null) {
+                    OutlinedTextField(
+                        second, { second = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(secondLabel) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (ready(tf.text)) onConfirm(tf.text, second) }),
+                    )
+                }
+            }
         },
-        confirmButton = { TextButton({ onConfirm(tf.text) }, enabled = tf.text.isNotBlank()) { Text(confirm) } },
+        confirmButton = { TextButton({ onConfirm(tf.text, second) }, enabled = ready(tf.text)) { Text(confirm) } },
         dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
@@ -1064,7 +1126,7 @@ private fun shortcutGroups(): List<Pair<String, List<Pair<String, String>>>> {
         "View" to listOf(
             "Details / grid / columns" to "Ctrl+1 / Ctrl+2 / Ctrl+3", "Zoom grid" to "Ctrl+scroll", "Hidden files" to "Ctrl+H",
             "Pin / unpin folder" to "Ctrl+B", "Sidebar" to "Ctrl+\\", "Details pane" to "Alt+P",
-            "Locate folder in tree" to "Alt+Shift+L", "Interface zoom in / out / reset" to "Ctrl+= / Ctrl+- / Ctrl+0", "This help" to "F1",
+            "Locate folder in tree" to "Alt+Shift+L", "Open terminal in this folder" to "Alt+Shift+F4", "Interface zoom in / out / reset" to "Ctrl+= / Ctrl+- / Ctrl+0", "This help" to "F1",
         ),
         "Dual pane" to listOf(
             "Toggle dual pane" to "Ctrl+4 / F3", "Switch active pane" to "Tab", "Copy / move to other pane" to "F5 / F6",

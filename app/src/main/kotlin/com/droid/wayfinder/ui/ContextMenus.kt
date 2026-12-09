@@ -3,6 +3,8 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +31,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -68,6 +74,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AppRegistration
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.StarOutline
@@ -83,6 +90,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +105,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -126,11 +136,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.droid.wayfinder.data.AnimationKind
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.runtime.mutableIntStateOf
 import com.droid.wayfinder.R
+import com.droid.wayfinder.platform.AppChoice
+import com.droid.wayfinder.data.NewItemKind
 import com.droid.wayfinder.data.ColorTag
 import com.droid.wayfinder.data.FileEntry
 import com.droid.wayfinder.data.FsPath
@@ -146,6 +162,8 @@ sealed interface MenuEntry {
         val tint: Color? = null,
         /** When set, clicking swaps the menu's items for this submenu instead of running [action]. */
         val submenu: (() -> List<MenuEntry>)? = null,
+        /** Drawn instead of [icon] (an application's own icon). */
+        val leading: (@Composable () -> Unit)? = null,
         /** Trailing check mark (toggle items). */
         val checked: Boolean = false,
         val action: () -> Unit,
@@ -154,14 +172,78 @@ sealed interface MenuEntry {
     data object Divider : MenuEntry
 }
 
+// ── Control Panel (submenu presence) ──────────────────────────────────────
+private const val SUB_FROM_SCALE = 0.92f
+
+/** One cascading card: which parent row it hangs from, what it lists, and how visible it is. */
+internal class SubmenuSnapshot(val parentIndex: Int, var items: List<MenuEntry>, startVisible: Boolean) {
+    val alpha = Animatable(if (startVisible) 1f else 0f)
+    /** Pivot of its grow/shrink: the edge next to the parent card. Set by the layout. */
+    var originX = 0f
+}
+
+/**
+ * Keeps the cascading card around while it fades out (closing, or replaced by another submenu) so it never cuts.
+ * Plain fields, updated during composition; the host bumps a version state when [leaving] is dropped.
+ */
+internal class SubmenuPresence {
+    var current: SubmenuSnapshot? = null
+    var leaving: SubmenuSnapshot? = null
+
+    fun sync(index: Int?, items: List<MenuEntry>, animate: Boolean) {
+        val cur = current
+        if (index != null && items.isNotEmpty()) {
+            if (cur == null || cur.parentIndex != index) {
+                if (cur != null && animate) leaving = cur
+                current = SubmenuSnapshot(index, items, startVisible = !animate)
+            } else {
+                cur.items = items
+            }
+        } else if (cur != null) {
+            leaving = if (animate) cur else null
+            current = null
+        }
+    }
+}
+
 class MenuController {
     var offset by mutableStateOf<Offset?>(null)
     var items by mutableStateOf<List<MenuEntry>>(emptyList())
     /** True while the touch long-press gesture that opened this menu is still held down so finger release does not dismiss it. */
     var openingGestureActive by mutableStateOf(false)
-    fun show(at: Offset, entries: List<MenuEntry>) { items = entries.trimDividers(); offset = at }
-    fun dismiss() { offset = null; openingGestureActive = false }
+    /** Where the menu is while it plays its exit animation: still drawn, no longer open ([offset] is already null). */
+    var exiting by mutableStateOf<Offset?>(null)
+    /** Set by MenuHost each composition: true when a host is mounted and menu animations are on. */
+    var animateExit = false
+    private var pendingAction: (() -> Unit)? = null
+
+    fun show(at: Offset, entries: List<MenuEntry>) {
+        finishExit()
+        items = entries.trimDividers(); offset = at
+    }
+
+    /** Closes the menu. [then] runs once it is gone: after its exit animation, so it can't fight the popup for focus. */
+    fun dismiss(then: (() -> Unit)? = null) {
+        val at = offset
+        offset = null; openingGestureActive = false
+        if (at != null && animateExit) {
+            pendingAction = then
+            exiting = at
+        } else {
+            then?.invoke()
+        }
+    }
+
+    /** MenuHost calls this when the exit animation ends. */
+    fun finishExit() {
+        exiting = null
+        pendingAction?.also { pendingAction = null }?.invoke()
+    }
 }
+
+// ── Control Panel ──────────────────────────────────────────────────────────
+private const val MENU_OPEN_FROM_SCALE = 0.7f
+private const val MENU_EXIT_TO_SCALE = 0.9f
 
 private fun List<MenuEntry>.trimDividers(): List<MenuEntry> {
     val out = ArrayList<MenuEntry>()
@@ -241,22 +323,24 @@ private fun ContextMenuItemRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .background(rowBg)
+            .heightIn(min = 40.dp)
+            .background(animatedHoverColor(rowBg))
             .then(if (keyboardRing) Modifier.border(1.5.dp, cs.primary, RoundedCornerShape(6.dp)) else Modifier)
             .then(focusMod)
             .then(clickMod)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (entry.icon != null) {
+        if (entry.leading != null) {
+            entry.leading.invoke()
+        } else if (entry.icon != null) {
             Icon(entry.icon, null, Modifier.size(20.dp), tint = iconTint)
         }
         Text(
             text = entry.label,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyLarge,
             color = labelColor,
             maxLines = 1,
             softWrap = false,
@@ -267,7 +351,7 @@ private fun ContextMenuItemRow(
             entry.submenu != null -> Text("›", style = MaterialTheme.typography.titleMedium, color = subColor, maxLines = 1, softWrap = false)
             entry.shortcut != null -> {
                 Spacer(Modifier.width(8.dp))
-                Text(entry.shortcut, style = MaterialTheme.typography.bodySmall, color = subColor, maxLines = 1, softWrap = false)
+                Text(entry.shortcut, style = MaterialTheme.typography.bodyMedium, color = subColor, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -275,12 +359,31 @@ private fun ContextMenuItemRow(
 
 @Composable
 fun MenuHost(menu: MenuController) {
-    val at = menu.offset ?: return
+    val at = menu.offset ?: menu.exiting ?: return
+    val isLive = menu.offset != null
     val density = LocalDensity.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val cs = MaterialTheme.colorScheme
     val focusCoord = LocalFocusCoordinator.current
     val scope = rememberCoroutineScope()
+    // OPEN ANIMATION: the card grows from the click point and fades in (M3 menu motion).
+    val animateMenus = LocalUiPrefs.current.animates(AnimationKind.Menus)
+    menu.animateExit = animateMenus
+    val motion = MaterialTheme.motionScheme
+    val menuScale = remember(at) { Animatable(if (animateMenus) MENU_OPEN_FROM_SCALE else 1f) }
+    val menuAlpha = remember(at) { Animatable(if (animateMenus) 0f else 1f) }
+    // Pivot of the grow, as fractions of the card. The Layout below sets it where it places the card.
+    val menuOrigin = remember(at) { floatArrayOf(0f, 0f) }
+    LaunchedEffect(at, isLive) {
+        if (isLive) {
+            launch { menuScale.animateTo(1f, motion.defaultSpatialSpec()) }
+            menuAlpha.animateTo(1f, motion.defaultEffectsSpec())
+        } else {
+            launch { menuScale.animateTo(MENU_EXIT_TO_SCALE, motion.fastEffectsSpec()) }
+            menuAlpha.animateTo(0f, motion.fastEffectsSpec())
+            menu.finishExit()
+        }
+    }
 
     var activeSubmenuIndex by remember(at, menu.items) { mutableStateOf<Int?>(null) }
     var pointerInsideSubmenu by remember(at, menu.items) { mutableStateOf(false) }
@@ -303,22 +406,28 @@ fun MenuHost(menu: MenuController) {
     val activeParentItem = activeSubmenuIndex?.let { idx ->
         (menu.items.getOrNull(idx) as? MenuEntry.Item)?.takeIf { it.enabled && it.submenu != null }
     }
-    val activeSubmenuItems = remember(activeParentItem) {
-        activeParentItem?.submenu?.invoke()
-            ?.filterNot { it is MenuEntry.Item && it.submenu != null && it.icon == Icons.AutoMirrored.Outlined.ArrowBack }
-            ?.trimDividers()
-            .orEmpty()
+    // derivedStateOf: a submenu that reads state (apps found in the background) refreshes when that state changes.
+    val activeSubmenuItems by remember(activeParentItem) {
+        derivedStateOf {
+            activeParentItem?.submenu?.invoke()
+                ?.filterNot { it is MenuEntry.Item && it.submenu != null && it.icon == Icons.AutoMirrored.Outlined.ArrowBack }
+                ?.trimDividers()
+                .orEmpty()
+        }
     }
+    val presence = remember(at, menu.items) { SubmenuPresence() }
+    val submenuVersion = remember(presence) { mutableIntStateOf(0) }
+    presence.sync(activeSubmenuIndex, activeSubmenuItems, animateMenus)
     val subRequesters = remember(activeSubmenuIndex, activeSubmenuItems) { HashMap<Int, FocusRequester>() }
 
     Popup(
         popupPositionProvider = FullWindowPopupPositionProvider,
-        onDismissRequest = { if (!menu.openingGestureActive) menu.dismiss() },
+        onDismissRequest = { if (!menu.openingGestureActive && isLive) menu.dismiss() },
         properties = PopupProperties(focusable = true),
     ) {
         val marginPx = with(density) { 8.dp.roundToPx() }
         val gapPx = with(density) { 2.dp.roundToPx() }
-        val menuShape = RoundedCornerShape(16.dp)
+        val menuShape = MaterialTheme.shapes.medium
 
         LaunchedEffect(at, menu.items) {
             val firstIdx = enabledMenuIndices(menu.items).firstOrNull()
@@ -432,8 +541,7 @@ fun MenuHost(menu: MenuController) {
                                         activeSubmenuIndex = null
                                         focusedSubIndex = null
                                     } else {
-                                        menu.dismiss()
-                                        subItem.action()
+                                        menu.dismiss { subItem.action() }
                                     }
                                 }
                                 true
@@ -446,8 +554,7 @@ fun MenuHost(menu: MenuController) {
                                         activeSubmenuIndex = pIdx
                                         pendingFocusSubmenuFirst = true
                                     } else {
-                                        menu.dismiss()
-                                        pItem.action()
+                                        menu.dismiss { pItem.action() }
                                     }
                                     true
                                 } else {
@@ -468,15 +575,22 @@ fun MenuHost(menu: MenuController) {
                                 val down = awaitAnyDown()
                                 down.consume()
                                 waitForUpOrCancellation()?.consume()
-                                if (!menu.openingGestureActive) menu.dismiss()
+                                if (!menu.openingGestureActive && isLive) menu.dismiss()
                             }
                         },
                 )
 
                 // 1: Primary context menu card (dynamically bounded to available window height by Layout).
                 Surface(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = menuScale.value
+                        scaleY = menuScale.value
+                        alpha = menuAlpha.value
+                        transformOrigin = TransformOrigin(menuOrigin[0], menuOrigin[1])
+                    },
                     shape = menuShape,
                     color = cs.surfaceContainer,
+                    border = BorderStroke(1.dp, cs.outlineVariant),
                     tonalElevation = 3.dp,
                     shadowElevation = 6.dp,
                 ) {
@@ -485,11 +599,11 @@ fun MenuHost(menu: MenuController) {
                             .width(IntrinsicSize.Max)
                             .widthIn(min = 264.dp, max = 360.dp)
                             .verticalScroll(parentScroll)
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 4.dp),
                     ) {
                         menu.items.forEachIndexed { idx, e ->
                             when (e) {
-                                MenuEntry.Divider -> HorizontalDivider(Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                                MenuEntry.Divider -> HorizontalDivider(Modifier.padding(vertical = 4.dp), color = cs.outlineVariant)
                                 is MenuEntry.Item -> {
                                     val isSubOpen = activeSubmenuIndex == idx
                                     val req = if (e.enabled) parentRequesters.getOrPut(idx) { FocusRequester() } else null
@@ -507,8 +621,7 @@ fun MenuHost(menu: MenuController) {
                                                 closeSubmenuJob?.cancel()
                                                 activeSubmenuIndex = idx
                                             } else {
-                                                menu.dismiss()
-                                                e.action()
+                                                menu.dismiss { e.action() }
                                             }
                                         },
                                         modifier = Modifier
@@ -548,12 +661,34 @@ fun MenuHost(menu: MenuController) {
                 }
 
                 // 2: Chrome-style side-by-side cascading submenu card aligned directly next to the hovered parent row.
-                if (activeSubmenuItems.isNotEmpty()) {
+                // The leaving card (fading out) is drawn before the current one; it is inert.
+                submenuVersion.intValue
+                listOfNotNull(presence.leaving, presence.current).forEach { snap ->
+                  androidx.compose.runtime.key(snap) {
+                    val live = snap === presence.current
+                    val subEntries = snap.items
+                    LaunchedEffect(live) {
+                        snap.alpha.animateTo(if (live) 1f else 0f, motion.fastEffectsSpec())
+                        if (!live && presence.leaving === snap) {
+                            presence.leaving = null
+                            submenuVersion.intValue++
+                        }
+                    }
                     val subScroll = rememberScrollState()
                     Surface(
                         modifier = Modifier
-                            .testTag(CONTEXT_SUBMENU_CARD_TAG)
-                            .pointerInput(activeSubmenuIndex) {
+                            .layoutId(snap)
+                            .graphicsLayer {
+                                val p = snap.alpha.value
+                                alpha = p * menuAlpha.value
+                                val s = (SUB_FROM_SCALE + (1f - SUB_FROM_SCALE) * p) * menuScale.value.coerceAtMost(1f)
+                                scaleX = s
+                                scaleY = s
+                                transformOrigin = TransformOrigin(snap.originX, 0f)
+                            }
+                            .then(if (live) Modifier.testTag(CONTEXT_SUBMENU_CARD_TAG) else Modifier.clearAndSetSemantics {})
+                            .pointerInput(live, activeSubmenuIndex) {
+                                if (!live) return@pointerInput
                                 awaitPointerEventScope {
                                     while (true) {
                                         val pev = awaitPointerEvent(PointerEventPass.Initial)
@@ -571,6 +706,7 @@ fun MenuHost(menu: MenuController) {
                             },
                         shape = menuShape,
                         color = cs.surfaceContainer,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
                         tonalElevation = 4.dp,
                         shadowElevation = 8.dp,
                     ) {
@@ -579,28 +715,28 @@ fun MenuHost(menu: MenuController) {
                                 .width(IntrinsicSize.Max)
                                 .widthIn(min = 224.dp, max = 340.dp)
                                 .verticalScroll(subScroll)
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 4.dp),
                         ) {
-                            activeSubmenuItems.forEachIndexed { subIdx, subEntry ->
+                            subEntries.forEachIndexed { subIdx, subEntry ->
                                 when (subEntry) {
-                                    MenuEntry.Divider -> HorizontalDivider(Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                                    MenuEntry.Divider -> HorizontalDivider(Modifier.padding(vertical = 4.dp), color = cs.outlineVariant)
                                     is MenuEntry.Item -> {
-                                        val subReq = if (subEntry.enabled) subRequesters.getOrPut(subIdx) { FocusRequester() } else null
+                                        val subReq = if (live && subEntry.enabled) subRequesters.getOrPut(subIdx) { FocusRequester() } else null
                                         ContextMenuItemRow(
                                             entry = subEntry,
                                             isSubmenuExpanded = false,
-                                            isKeyboardFocused = focusedSubIndex == subIdx,
+                                            isKeyboardFocused = live && focusedSubIndex == subIdx,
                                             focusRequester = subReq,
                                             onFocused = { focusedSubIndex = subIdx },
                                             onClick = {
+                                                if (!live) return@ContextMenuItemRow
                                                 val nested = subEntry.submenu
                                                 if (nested != null) {
                                                     menu.items = nested().trimDividers()
                                                     activeSubmenuIndex = null
                                                     focusedSubIndex = null
                                                 } else {
-                                                    menu.dismiss()
-                                                    subEntry.action()
+                                                    menu.dismiss { subEntry.action() }
                                                 }
                                             },
                                             modifier = Modifier.pointerInput(subIdx, subEntry.enabled) {
@@ -620,6 +756,7 @@ fun MenuHost(menu: MenuController) {
                         }
                     }
                 }
+                  }
             },
         ) { measurables, constraints ->
             val w = constraints.maxWidth
@@ -632,33 +769,32 @@ fun MenuHost(menu: MenuController) {
             )
             val backdrop = measurables[0].measure(Constraints.fixed(w, h))
             val parent = measurables[1].measure(loose)
-            val sub = measurables.getOrNull(2)?.measure(loose)
+            val subs = measurables.drop(2).map { m -> (m.layoutId as SubmenuSnapshot) to m.measure(loose) }
 
             val maxParentX = (w - parent.width - marginPx).coerceAtLeast(marginPx)
             val maxParentY = (h - parent.height - marginPx).coerceAtLeast(marginPx)
             val parentX = at.x.roundToInt().coerceIn(marginPx, maxParentX)
             val parentY = at.y.roundToInt().coerceIn(marginPx, maxParentY)
+            // Grow from the click point, wherever the card had to move to fit in the window.
+            menuOrigin[0] = ((at.x - parentX) / parent.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+            menuOrigin[1] = ((at.y - parentY) / parent.height.coerceAtLeast(1)).coerceIn(0f, 1f)
 
-            var subX = 0
-            var subY = 0
-            if (sub != null) {
+            val subPlaced = subs.map { (snap, sub) ->
                 val maxSubX = (w - sub.width - marginPx).coerceAtLeast(marginPx)
                 val maxSubY = (h - sub.height - marginPx).coerceAtLeast(marginPx)
                 val rightCandidate = parentX + parent.width + gapPx
                 val leftCandidate = parentX - sub.width - gapPx
-                subX = if (layoutDirection == LayoutDirection.Rtl) {
-                    if (leftCandidate >= marginPx) leftCandidate else rightCandidate.coerceIn(marginPx, maxSubX)
-                } else {
-                    if (rightCandidate + sub.width <= w - marginPx) rightCandidate else leftCandidate.coerceIn(marginPx, maxSubX)
-                }
-                val itemTop = (itemTopInColumn[activeSubmenuIndex] ?: 0) - parentScroll.value
-                subY = (parentY + itemTop).coerceIn(marginPx, maxSubY)
+                val onRight = if (layoutDirection == LayoutDirection.Rtl) leftCandidate < marginPx else rightCandidate + sub.width <= w - marginPx
+                val subX = if (onRight) rightCandidate.coerceAtMost(maxSubX.coerceAtLeast(rightCandidate)) else leftCandidate.coerceIn(marginPx, maxSubX)
+                snap.originX = if (onRight) 0f else 1f
+                val itemTop = (itemTopInColumn[snap.parentIndex] ?: 0) - parentScroll.value
+                Triple(sub, subX, (parentY + itemTop).coerceIn(marginPx, maxSubY))
             }
 
             layout(w, h) {
                 backdrop.placeRelative(0, 0)
                 parent.place(parentX, parentY)
-                sub?.place(subX, subY)
+                subPlaced.forEach { (sub, x, y) -> sub.place(x, y) }
             }
         }
     }
@@ -734,7 +870,18 @@ fun fileMenu(vm: BrowserViewModel, s: AppState, entry: FileEntry): List<MenuEntr
         if (isArchive) add(item(vm.str(R.string.action_browse_archive), Icons.Outlined.FolderZip) { vm.browseArchive(entry.path) })
         if (dirs.isNotEmpty()) add(item(vm.str(R.string.action_open_in_new_tab), Icons.Outlined.Tab, "Ctrl+Enter") { vm.openSelection(newTab = true) })
         if (single && entry.isDir && !entry.isServer) add(item(vm.str(R.string.action_open_in_new_window), Icons.Outlined.Web) { vm.newWindow(entry.path) })
-        if (single && !entry.isDir && !entry.isServer && !entry.isShare) add(item(vm.str(R.string.action_open_with), Icons.Outlined.AppRegistration) { vm.openWith() })
+        if (single && vm.canOpenWith(entry)) {
+            vm.prefetchOpenWith(entry.path)
+            // Right arrow lists the applications; Enter opens the full chooser.
+            add(MenuEntry.Item(
+                label = vm.str(R.string.action_open_with), icon = Icons.Outlined.AppRegistration,
+                submenu = { openWithSubmenu(vm, entry.path) },
+                action = { vm.openWith() },
+            ))
+        }
+        if (single && entry.isDir && FsPath.isLocalFile(entry.path) && SharedUi.uiPrefs.value.openTerminalHere) {
+            add(item(vm.str(R.string.action_open_terminal_here), Icons.Outlined.Terminal) { vm.openTerminalHere(entry.path) })
+        }
         if (single && FsPath.isOneDrive(entry.path)) {
             add(item(vm.str(R.string.onedrive_action_open_web), Icons.AutoMirrored.Outlined.OpenInNew) { vm.openInOneDriveWeb(entry.path) })
         }
@@ -780,6 +927,28 @@ fun fileMenu(vm: BrowserViewModel, s: AppState, entry: FileEntry): List<MenuEntr
     return list
 }
 
+// ── Control Panel (Open with submenu) ──────────────────────────────────────
+private const val SUBMENU_APPS_MAX = 8
+
+/** The "Open with ▸" submenu: the default application, recent ones, the others for the type, then "Choose another…". */
+internal fun openWithSubmenu(vm: BrowserViewModel, path: String): List<MenuEntry> {
+    val found = vm.openWithApps[path]
+        ?: return listOf(MenuEntry.Item(vm.str(R.string.open_with_loading), enabled = false, action = {}))
+    val byId = (found.all + found.apps).associateBy { it.id }
+    val recent = vm.recentApps(found.type).mapNotNull { byId[it] }
+    val ordered = (found.apps.filter { it.isDefault } + recent + found.apps).distinctBy { it.id }.take(SUBMENU_APPS_MAX)
+    return buildList {
+        ordered.forEach { app ->
+            val label = if (app.isDefault) app.name + " (" + vm.str(R.string.open_with_default_suffix) + ")" else app.name
+            add(MenuEntry.Item(label, leading = { AppIcon(app, 20.dp) }, action = {
+                vm.openWithApp(app, path, type = found.type, description = found.description)
+            }))
+        }
+        if (isNotEmpty()) add(MenuEntry.Divider)
+        add(MenuEntry.Item(vm.str(R.string.open_with_other), icon = Icons.Outlined.AppRegistration) { vm.openWith() })
+    }
+}
+
 internal fun List<MenuEntry>.trimDividersPublic(): List<MenuEntry> = trimDividers()
 
 /** Context menu for the empty area of a folder. */
@@ -806,8 +975,7 @@ fun backgroundMenu(vm: BrowserViewModel, s: AppState): List<MenuEntry> {
         item(vm.str(R.string.action_rescan_network), Icons.Outlined.Refresh, "F5") { vm.refresh() },
     )
     return listOf(
-        item(vm.str(R.string.action_new_folder), Icons.Outlined.CreateNewFolder, "Ctrl+Shift+N", enabled = !virtual) { vm.requestNewItem(true) },
-        item(vm.str(R.string.action_new_text_file), Icons.AutoMirrored.Outlined.NoteAdd, "Ctrl+Shift+M", enabled = !virtual) { vm.requestNewItem(false) },
+        *createNewRows(vm, tab.path, virtual).toTypedArray(),
         MenuEntry.Divider,
         item(vm.str(R.string.action_paste), Icons.Outlined.ContentPaste, "Ctrl+V", enabled = !virtual) { vm.paste() },
         item(vm.str(R.string.action_undo), Icons.AutoMirrored.Outlined.Undo, "Ctrl+Z", enabled = s.canUndo) { vm.undo() },
@@ -822,7 +990,11 @@ fun backgroundMenu(vm: BrowserViewModel, s: AppState): List<MenuEntry> {
         MenuEntry.Divider,
         item(vm.str(R.string.action_refresh), Icons.Outlined.Refresh, if (s.dualPane) "Ctrl+R" else "F5") { vm.refresh() },
         item(vm.str(R.string.action_open_in_new_window), Icons.Outlined.Web, "Ctrl+N") { vm.newWindow() },
-    ) + (if (FsPath.isOneDrive(tab.path)) {
+    ) + (if (SharedUi.uiPrefs.value.openTerminalHere && FsPath.isLocalFile(tab.path) && !virtual && !FsPath.isZip(tab.path)) {
+        listOf(item(vm.str(R.string.action_open_terminal_here), Icons.Outlined.Terminal, "Alt+Shift+F4") { vm.openTerminalHere(tab.path) })
+    } else {
+        emptyList()
+    }) + (if (FsPath.isOneDrive(tab.path)) {
         listOf(item(vm.str(R.string.onedrive_action_open_web), Icons.AutoMirrored.Outlined.OpenInNew) { vm.openInOneDriveWeb(tab.path) })
     } else if (FsPath.isDropbox(tab.path)) {
         listOf(item(vm.str(R.string.dropbox_action_open_web), Icons.AutoMirrored.Outlined.OpenInNew) { vm.openInDropboxWeb(tab.path) })
@@ -831,6 +1003,38 @@ fun backgroundMenu(vm: BrowserViewModel, s: AppState): List<MenuEntry> {
     }) + listOf(
         item(vm.str(R.string.action_properties), Icons.Outlined.Info, "Ctrl+I") { vm.showProperties() },
     )
+}
+
+/** The "new item" rows of the folder menu: one "Create New" submenu when the setting is on, else the two plain rows. */
+internal fun createNewRows(vm: BrowserViewModel, dir: String, virtual: Boolean): List<MenuEntry> {
+    if (!SharedUi.uiPrefs.value.createNewAsSubmenu) return listOf(
+        item(vm.str(R.string.action_new_folder), Icons.Outlined.CreateNewFolder, "Ctrl+Shift+N", enabled = !virtual) { vm.requestNewItem(true) },
+        item(vm.str(R.string.action_new_text_file), Icons.AutoMirrored.Outlined.NoteAdd, "Ctrl+Shift+M", enabled = !virtual) { vm.requestNewItem(false) },
+    )
+    vm.prefetchTemplates()
+    return listOf(MenuEntry.Item(vm.str(R.string.action_create_new), Icons.Outlined.Add, enabled = !virtual, submenu = { createNewSubmenu(vm, dir) }) {})
+}
+
+/** Dolphin's list: folder, files, then templates and links (those only in folders on this computer). */
+internal fun createNewSubmenu(vm: BrowserViewModel, dir: String): List<MenuEntry> = buildList {
+    add(item(vm.str(R.string.action_new_folder_ellipsis), Icons.Outlined.CreateNewFolder, "Ctrl+Shift+N") { vm.requestNewItem(NewItemKind.Folder) })
+    add(item(vm.str(R.string.action_new_text_file_ellipsis), Icons.AutoMirrored.Outlined.NoteAdd, "Ctrl+Shift+M") { vm.requestNewItem(NewItemKind.TextFile) })
+    add(item(vm.str(R.string.action_new_empty_file_ellipsis), Icons.Outlined.InsertDriveFile) { vm.requestNewItem(NewItemKind.EmptyFile) })
+    add(item(vm.str(R.string.action_new_html_file_ellipsis), Icons.Outlined.Code) { vm.requestNewItem(NewItemKind.Html) })
+    if (!FsPath.isLocalFile(dir)) return@buildList
+    val templates = vm.newTemplates
+    if (templates.isNotEmpty()) add(MenuEntry.Divider)
+    templates.forEach { (t, icon) ->
+        val kind = NewItemKind.Template(t.source, t.ext, t.name)
+        val label = t.name + "…"
+        add(
+            if (icon != null) MenuEntry.Item(label, leading = { AppIcon(AppChoice(t.name, t.name, "", icon), 20.dp) }, action = { vm.requestNewItem(kind) })
+            else item(label, Icons.Outlined.Description) { vm.requestNewItem(kind) },
+        )
+    }
+    add(MenuEntry.Divider)
+    add(item(vm.str(R.string.action_new_link_url_ellipsis), Icons.Outlined.Link) { vm.requestNewItem(NewItemKind.LinkUrl) })
+    add(item(vm.str(R.string.action_new_link_path_ellipsis), Icons.Outlined.FileOpen) { vm.requestNewItem(NewItemKind.LinkPath) })
 }
 
 fun sidebarMenu(vm: BrowserViewModel, s: AppState, path: String, pinned: Boolean): List<MenuEntry> = buildList {
@@ -864,6 +1068,12 @@ fun mountMenu(vm: BrowserViewModel, m: Mount): List<MenuEntry> = buildList {
     add(item(vm.str(R.string.action_disconnect), Icons.Outlined.Eject) { vm.eject(m) })
     add(item(vm.str(R.string.action_forget), Icons.Outlined.Close) { vm.forgetMount(m) })
 }
+
+/** Extra rows for a drive's own mount: mount it again read-write once Windows has been shut down fully. */
+fun driveMenu(vm: BrowserViewModel, path: String): List<MenuEntry> = listOf(
+    MenuEntry.Divider,
+    item(vm.str(R.string.action_reopen_read_write), Icons.Outlined.Refresh) { vm.reopenReadWrite(path) },
+)
 
 fun tabMenu(
     vm: BrowserViewModel,

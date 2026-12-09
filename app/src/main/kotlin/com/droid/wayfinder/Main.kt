@@ -3,8 +3,15 @@
 
 package com.droid.wayfinder
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.RippleConfiguration
+import com.droid.wayfinder.data.AnimationKind
 import com.droid.wayfinder.platform.FileDragOut
 import androidx.compose.runtime.Composable
+import com.droid.wayfinder.ui.LocalUiPrefs
+import com.droid.wayfinder.ui.theme.wayfinderColorScheme
+import com.droid.wayfinder.ui.theme.wayfinderMotionScheme
 import kotlin.concurrent.thread
 import java.util.concurrent.FutureTask
 import kotlinx.coroutines.withTimeoutOrNull
@@ -102,7 +109,8 @@ fun main(args: Array<String>) {
     Trace.timeUiThread()
     val prefs = prefsTask.get()
     SharedUi.init()
-    setNativeBackground(isDark(SharedUi.theme.value, prefs.dark))
+    // SharedUi.init() above already read the Matugen palette, so the first native colour is the final one.
+    setNativeBackground(wayfinderColorScheme(isDark(SharedUi.theme.value, prefs.dark), SharedUi.matugen.value))
     nameWindowClass()
     application {
         val windows = remember { mutableStateListOf(WindowSpec(0, LaunchOptions(startPath = startPath, deferBackgroundWork = true))) }
@@ -186,18 +194,22 @@ private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWin
             onClose()
         }
         val mode by SharedUi.theme.collectAsState()
+        val uiPrefs by SharedUi.uiPrefs.collectAsState()
+        val matugen by SharedUi.matugen.collectAsState()
         val dark = isDark(mode, prefs.dark)
+        val scheme = remember(dark, matugen) { wayfinderColorScheme(dark, matugen) }
         CompositionLocalProvider(
             LocalBackDispatcher provides back,
             LocalWindowOpener provides openWindow,
             LocalWindowCloser provides onClose,
             LocalFileDragOut provides { paths -> FileDragOut.start(window.rootPane, paths) },
+            LocalUiPrefs provides uiPrefs,
         ) {
-            WayfinderTheme(dark) {
-                SideEffect { setNativeBackground(dark) }
+            WayfinderTheme(dark, scheme, wayfinderMotionScheme(uiPrefs.motionStyle, uiPrefs.animations)) {
+                SideEffect { setNativeBackground(scheme) }
                 // The UI fades in from the window colour, starting with the first frame that is on screen:
                 // the window appears well before that, so a fade started with the window would be over.
-                val reveal = remember { Animatable(if (prefs.animations) 1f else 0f) }
+                val reveal = remember { Animatable(if (prefs.animations && uiPrefs.animates(AnimationKind.StartupFade)) 1f else 0f) }
                 val firstDraw = remember { CompletableDeferred<Unit>() }
                 val spec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                 LaunchedEffect(Unit) {
@@ -205,7 +217,7 @@ private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWin
                     Trace.mark("first content frame")
                     reveal.animateTo(0f, spec)
                 }
-                val overlay = windowBackground(dark)
+                val overlay = windowBackground(scheme)
                 Box(
                     Modifier.fillMaxSize().drawWithContent {
                         drawContent()
@@ -214,7 +226,13 @@ private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWin
                         val alpha = reveal.value
                         if (alpha > 0f) drawRect(overlay, alpha = alpha)
                     },
-                ) { AppRoot(vm) }
+                ) {
+                    // "Click ripples" (or Animations) off: no M3 button draws a ripple either. Inside the theme, so
+                    // MaterialTheme can't override it.
+                    CompositionLocalProvider(
+                        LocalRippleConfiguration provides if (uiPrefs.animates(AnimationKind.Ripple)) RippleConfiguration() else null,
+                    ) { AppRoot(vm) }
+                }
             }
             SideEffect { Trace.mark("first composition") }
         }
@@ -229,8 +247,8 @@ private fun isDark(mode: ThemeMode, systemDark: Boolean) =
  * resizes it. The native window takes it from Swing's "control" colour (light grey) when it is created,
  * and later changes to the component's background don't reach it.
  */
-private fun setNativeBackground(dark: Boolean) {
-    UIManager.put("control", java.awt.Color(windowBackground(dark).toArgb()))
+private fun setNativeBackground(scheme: ColorScheme) {
+    UIManager.put("control", java.awt.Color(windowBackground(scheme).toArgb()))
 }
 
 /** One ViewModelStore per window, cleared (so the view model's onCleared runs) when the window closes. */

@@ -313,6 +313,13 @@ fun AppRoot(vm: BrowserViewModel) {
         }
         wasQuickLookOpen = open
     }
+    // After a dialog (Open with, Rename...) closes, keyboard focus returns to the list so Space and the arrows work.
+    var wasDialogOpen by remember { mutableStateOf(s.dialog != null) }
+    LaunchedEffect(s.dialog != null) {
+        val open = s.dialog != null
+        if (wasDialogOpen && !open && !s.addressEditing && !s.paletteOpen) focusCoord.focusFileList()
+        wasDialogOpen = open
+    }
     var tabExitedAddressBar by remember { mutableStateOf(false) }
     var wasAddressEditing by remember { mutableStateOf(s.addressEditing) }
     LaunchedEffect(s.addressEditing) {
@@ -717,6 +724,7 @@ fun AppRoot(vm: BrowserViewModel) {
                 Key.DirectionUp -> vm.up()
                 Key.P -> vm.togglePreview()
                 Key.L -> if (shift) vm.locateInTree() else return false
+                Key.F4 -> if (shift && vm.terminalHereAllowed()) vm.openTerminalHere() else return false
                 Key.Enter, Key.NumPadEnter -> vm.showProperties()
                 else -> return false
             }

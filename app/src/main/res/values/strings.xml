@@ -35,6 +35,27 @@
     <string name="action_open_in_new_window" description="Context menu and command palette action to open a folder in a separate desktop window. [CHAR_LIMIT=35]">Open in new window</string>
     <string name="action_open_with" description="Context menu and command palette action to choose an external app to open the selected file. [CHAR_LIMIT=25]">Open with…</string>
     <string name="open_with_always" description="Checkbox in the Open With dialog: makes the app picked next the default. %1$s is the readable file type, e.g. PNG image. [CHAR_LIMIT=60]">Always use for %1$s files</string>
+    <string name="drive_retry_read_only" description="Toast between the two mount attempts: explains why a second password prompt follows.">This volume wasn\'t shut down cleanly. Asking again to open it read-only.</string>
+    <string name="action_reopen_read_write" description="Drive menu item that mounts a read-only drive again with write access.">Reopen read-write</string>
+    <string name="action_create_new" description="Folder menu item that opens the submenu of things to create.">Create New</string>
+    <string name="action_new_folder_ellipsis">Folder…</string>
+    <string name="action_new_text_file_ellipsis">Text File…</string>
+    <string name="action_new_empty_file_ellipsis">Empty File…</string>
+    <string name="action_new_html_file_ellipsis">HTML File…</string>
+    <string name="action_new_link_url_ellipsis">Link to Location (URL)…</string>
+    <string name="action_new_link_path_ellipsis">Link to File or Directory…</string>
+    <string name="dialog_new_empty_file_default">New file</string>
+    <string name="dialog_new_html_default">New page.html</string>
+    <string name="dialog_new_link_default">New link</string>
+    <string name="dialog_link_url_label">URL</string>
+    <string name="dialog_link_path_label">Target path</string>
+    <string name="palette_new_from_template" description="Command palette entry. %1$s is a template's name.">New from template: %1$s</string>
+    <string name="setting_create_new_submenu" description="Settings toggle: Create New as one submenu.">Show “Create New” as a submenu</string>
+    <string name="setting_create_new_submenu_desc">Like Dolphin: folders, files, templates and links in one submenu. Off keeps the two plain rows.</string>
+    <string name="drive_opened_read_only" description="Toast after a drive could only be mounted read-only. %1$s is the drive's name.">Opened %1$s read-only. It wasn\'t shut down cleanly (Windows Fast Startup?). Shut Windows down fully, then right-click the drive and choose Reopen read-write.</string>
+    <string name="open_with_loading" description="Open with submenu while the applications are being looked up. [CHAR_LIMIT=20]">Loading…</string>
+    <string name="open_with_default_suffix" description="Open with submenu: marks the default application. [CHAR_LIMIT=20]">Default</string>
+    <string name="action_open_terminal_here" description="Context menu item: opens a terminal in this folder. [CHAR_LIMIT=30]">Open Terminal here</string>
     <string name="open_with_other" description="Last row of the Open With dialog: shows every installed application. [CHAR_LIMIT=30]">Other applications…</string>
     <string name="open_with_search" description="Label of the field filtering the list of installed applications. [CHAR_LIMIT=30]">Search applications</string>
     <string name="open_with_no_match" description="Shown when no installed application matches the search. [CHAR_LIMIT=40]">No matching applications</string>

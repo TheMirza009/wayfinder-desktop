@@ -1,6 +1,6 @@
 # Third-party notices
 
-Wayfinder's APK includes the libraries below. All of them allow redistribution in source and binary form, as long as the notices are kept. Test-only dependencies are not shipped in the APK and are not listed.
+The first table lists what Wayfinder's APK includes; the [Linux version](#linux-version) section lists what the Linux download includes. All of them allow redistribution in source and binary form, as long as the notices are kept. Test-only dependencies are not shipped in the APK and are not listed.
 
 | Library | Coordinates | License |
 |---|---|---|
@@ -25,7 +25,34 @@ To regenerate the full dependency list:
 ./gradlew :app:dependencies --configuration releaseRuntimeClasspath
 ```
 
-## BSD-3-Clause (smbj-rpc)
+## Linux version
+
+The Linux download (`wayfinder-<version>-linux-x86_64.tar.gz`) bundles a Java runtime and the libraries below. It shares SMBJ, ASN.1, MBassador, smbj-rpc, Bouncy Castle, SLF4J, OkHttp/Okio, Apache Commons Net/Compress/IO/Codec, Guava and its annotations, Kotlin and Coil with the Android app (see the table above); the others are:
+
+| Library | Coordinates | License |
+|---|---|---|
+| OpenJDK runtime (trimmed by jlink) | Built from the JDK 25 used for packaging | GPL-2.0 with the Classpath Exception; its own notices ship in `lib/runtime/legal/` |
+| Compose Multiplatform for desktop (runtime, UI, foundation, Material, Material 3, Material Icons, animation, resources) | `org.jetbrains.compose.*` | Apache-2.0 |
+| Skiko (Skia for Kotlin), including its native library | `org.jetbrains.skiko:*` | Apache-2.0 |
+| AndroidX multiplatform libraries (Lifecycle, SavedState, Collection, Annotation, Graphics Shapes, NavigationEvent) | `androidx.*` | Apache-2.0 |
+| kotlinx.datetime, kotlinx.serialization, atomicfu, JetBrains annotations | `org.jetbrains.kotlinx:*`, `org.jetbrains:annotations` | Apache-2.0 |
+| JetBrains Runtime API | `org.jetbrains.runtime:jbr-api` | Apache-2.0 |
+| Apache PDFBox, PDFBox IO, FontBox | `org.apache.pdfbox:*` | Apache-2.0 — includes software developed at The Apache Software Foundation |
+| Apache Commons Lang, Commons Logging | `org.apache.commons:commons-lang3`, `commons-logging:commons-logging` | Apache-2.0 — includes software developed at The Apache Software Foundation |
+| metadata-extractor | `com.drewnoakes:metadata-extractor` | Apache-2.0 |
+| Adobe XMP Core | `com.adobe.xmp:xmpcore` | BSD-3-Clause — Copyright (c) Adobe |
+| ICU4J | `com.ibm.icu:icu4j` | Unicode License v3 — Copyright (c) Unicode, Inc.; full text at https://www.unicode.org/license.txt |
+| kXML 2 | `net.sf.kxml:kxml2` | BSD-style — Copyright (c) Stefan Haustein |
+| JSON-java | `org.json:json` | Public Domain |
+| SLF4J API | `org.slf4j:slf4j-api` | MIT — Copyright (c) QOS.ch |
+
+To regenerate the Linux dependency list:
+
+```bash
+./gradlew :app:dependencies --configuration runtimeClasspath
+```
+
+## BSD-3-Clause (smbj-rpc, Adobe XMP Core)
 
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
 
@@ -35,7 +62,7 @@ Redistribution and use in source and binary forms, with or without modification,
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## MIT (Bouncy Castle, SLF4J, MBassador)
+## MIT (Bouncy Castle, SLF4J, MBassador; kXML 2 uses equivalent terms)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 

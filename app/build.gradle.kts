@@ -89,7 +89,7 @@ compose.desktop.application {
   nativeDistributions {
     targetFormats(TargetFormat.AppImage)
     packageName = "wayfinder"
-    packageVersion = "3.1.0"
+    packageVersion = "3.2.0"
     // `./gradlew :app:suggestRuntimeModules` plus what is only loaded through reflection or service lookup.
     // A missing module fails at run time, so check every protocol and preview after changing this.
     modules(

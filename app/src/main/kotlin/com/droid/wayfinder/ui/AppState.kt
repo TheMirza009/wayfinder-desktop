@@ -43,7 +43,9 @@ data class OpStatus(
 
 sealed interface Dialog {
     data class Rename(val path: String, val name: String) : Dialog
-    data class NewItem(val folder: Boolean) : Dialog
+    data class NewItem(val kind: com.droid.wayfinder.data.NewItemKind) : Dialog {
+        constructor(folder: Boolean) : this(if (folder) com.droid.wayfinder.data.NewItemKind.Folder else com.droid.wayfinder.data.NewItemKind.TextFile)
+    }
     data class Delete(val paths: List<String>) : Dialog
     /**
      * [posix]/[space] are filled for local items; [checksums] (SHA-256 + CRC32) for a single regular file,
@@ -149,6 +151,10 @@ data class AppState(
     /** Interface zoom factor (0.7–1.6). */
     val zoom: Float = 1f,
     val theme: ThemeMode = ThemeMode.System,
+    /** Drives with a file system that are not mounted; a click mounts one (see BrowserViewModel.mountDrive). */
+    val unmountedDrives: List<com.droid.wayfinder.data.BlockDevice> = emptyList(),
+    /** Device being mounted right now (its sidebar row shows a spinner), or null. */
+    val mountingDrive: String? = null,
     /** Optional Details-view columns. */
     val modifiedColumn: Boolean = true,
     val typeColumn: Boolean = true,

@@ -22,6 +22,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -50,6 +54,7 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
@@ -93,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.droid.wayfinder.R
+import com.droid.wayfinder.data.NewItemKind
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.outlined.AppRegistration
 import androidx.compose.material.icons.outlined.Close
@@ -164,6 +170,17 @@ fun paletteCommands(
         }
         add(c(vm.str(R.string.action_new_folder), vm.str(R.string.palette_new_folder_desc), "Ctrl+Shift+N", Icons.Outlined.CreateNewFolder) { vm.requestNewItem(true) })
         add(c(vm.str(R.string.action_new_text_file), vm.str(R.string.palette_new_text_file_desc), "Ctrl+Shift+M", Icons.AutoMirrored.Outlined.NoteAdd) { vm.requestNewItem(false) })
+        if (!FsPath.isReadOnly(tab.path)) {
+            add(c(vm.str(R.string.action_new_empty_file_ellipsis), "Create an empty file", null, Icons.Outlined.InsertDriveFile) { vm.requestNewItem(NewItemKind.EmptyFile) })
+            add(c(vm.str(R.string.action_new_html_file_ellipsis), "Create an HTML file", null, Icons.Outlined.Code) { vm.requestNewItem(NewItemKind.Html) })
+            if (FsPath.isLocalFile(tab.path)) {
+                vm.newTemplates.forEach { (t, _) ->
+                    add(c(vm.str(R.string.palette_new_from_template, t.name), "Create a file from this template", null, Icons.Outlined.Description) { vm.requestNewItem(NewItemKind.Template(t.source, t.ext, t.name)) })
+                }
+                add(c(vm.str(R.string.action_new_link_url_ellipsis), "Create a link to a web address", null, Icons.Outlined.Link) { vm.requestNewItem(NewItemKind.LinkUrl) })
+                add(c(vm.str(R.string.action_new_link_path_ellipsis), "Create a symbolic link", null, Icons.Outlined.FileOpen) { vm.requestNewItem(NewItemKind.LinkPath) })
+            }
+        }
         add(c(vm.str(R.string.action_copy), vm.str(R.string.palette_copy_desc), "Ctrl+C", Icons.Outlined.ContentCopy) { vm.copy() })
         add(c(vm.str(R.string.action_cut), vm.str(R.string.palette_cut_desc), "Ctrl+X", Icons.Outlined.ContentCut) { vm.cut() })
         add(c(vm.str(R.string.action_paste), vm.str(R.string.palette_paste_desc), "Ctrl+V", Icons.Outlined.ContentPaste) { vm.paste() })
@@ -292,8 +309,11 @@ fun paletteCommands(
             }
         }
         add(c(vm.str(R.string.action_reset_columns), vm.str(R.string.palette_reset_columns_desc), null, Icons.Outlined.Refresh) { vm.resetColumns() })
+        if (SharedUi.uiPrefs.value.openTerminalHere && FsPath.isLocalFile(tab.path) && !FsPath.isVirtual(tab.path) && !FsPath.isZip(tab.path)) {
+            add(c(vm.str(R.string.action_open_terminal_here), "Open a terminal in this folder", "Alt+Shift+F4", Icons.Outlined.Terminal) { vm.openTerminalHere() })
+        }
         val one = tab.selectedEntries(s.showHidden).singleOrNull()
-        if (one != null && !one.isDir) add(c(vm.str(R.string.action_open_with), vm.str(R.string.palette_open_with_desc, one.name), null, Icons.Outlined.AppRegistration) { vm.openWith() })
+        if (one != null && vm.canOpenWith(one)) add(c(vm.str(R.string.action_open_with), vm.str(R.string.palette_open_with_desc, one.name), null, Icons.Outlined.AppRegistration) { vm.openWith() })
         if (one != null && vm.isBrowsableArchive(one)) {
             add(c(vm.str(R.string.action_browse_archive), vm.str(R.string.palette_browse_archive_desc, one.name), null, Icons.Outlined.FolderZip) { vm.browseArchive(one.path) })
             add(c(vm.str(R.string.action_extract_archive_here), vm.str(R.string.palette_extract_one_desc, one.name), null, Icons.Outlined.Unarchive) { vm.extractSelection() })
@@ -381,6 +401,7 @@ fun CommandPalette(
         }.sortedByDescending { it.second }.map { it.first }.take(60)
     }
     LaunchedEffect(Unit) { fr.requestFocus() }
+    LaunchedEffect(Unit) { vm.prefetchTemplates() }
     LaunchedEffect(results) { index = 0; if (results.isNotEmpty()) listState.scrollToItem(0) }
     LaunchedEffect(index) {
         val info = listState.layoutInfo.visibleItemsInfo

@@ -3,10 +3,13 @@
 
 package com.droid.wayfinder.ui.theme
 
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -20,6 +23,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.droid.wayfinder.data.MatugenPalette
+import com.droid.wayfinder.data.MotionStyle
 
 /** Indicates whether the active [WayfinderTheme] is rendering in dark mode (including manual in-app overrides). */
 val LocalIsDarkTheme = compositionLocalOf { false }
@@ -65,11 +70,88 @@ private val DarkScheme = darkColorScheme(
     inversePrimary = Color(0xFF0B57D0),
 )
 
-/** Returns the static Material 3 [ColorScheme] for light or dark mode. */
-fun wayfinderColorScheme(dark: Boolean): ColorScheme = if (dark) DarkScheme else LightScheme
+/**
+ * The Material 3 [ColorScheme] for light or dark mode: Wayfinder's own palette, or Matugen's colors (from the
+ * wallpaper) when [matugen] is given. A role Matugen didn't write keeps the default.
+ */
+fun wayfinderColorScheme(dark: Boolean, matugen: MatugenPalette? = null): ColorScheme {
+    val base = if (dark) DarkScheme else LightScheme
+    val roles = (if (dark) matugen?.dark else matugen?.light) ?: return base
+    fun role(name: String, fallback: Color): Color = roles[name]?.let { Color(it) } ?: fallback
+    return base.copy(
+        primary = role("primary", base.primary),
+        onPrimary = role("on_primary", base.onPrimary),
+        primaryContainer = role("primary_container", base.primaryContainer),
+        onPrimaryContainer = role("on_primary_container", base.onPrimaryContainer),
+        inversePrimary = role("inverse_primary", base.inversePrimary),
+        secondary = role("secondary", base.secondary),
+        onSecondary = role("on_secondary", base.onSecondary),
+        secondaryContainer = role("secondary_container", base.secondaryContainer),
+        onSecondaryContainer = role("on_secondary_container", base.onSecondaryContainer),
+        tertiary = role("tertiary", base.tertiary),
+        onTertiary = role("on_tertiary", base.onTertiary),
+        tertiaryContainer = role("tertiary_container", base.tertiaryContainer),
+        onTertiaryContainer = role("on_tertiary_container", base.onTertiaryContainer),
+        background = role("background", base.background),
+        onBackground = role("on_background", base.onBackground),
+        surface = role("surface", base.surface),
+        onSurface = role("on_surface", base.onSurface),
+        surfaceVariant = role("surface_variant", base.surfaceVariant),
+        onSurfaceVariant = role("on_surface_variant", base.onSurfaceVariant),
+        surfaceTint = role("surface_tint", base.surfaceTint),
+        inverseSurface = role("inverse_surface", base.inverseSurface),
+        inverseOnSurface = role("inverse_on_surface", base.inverseOnSurface),
+        error = role("error", base.error),
+        onError = role("on_error", base.onError),
+        errorContainer = role("error_container", base.errorContainer),
+        onErrorContainer = role("on_error_container", base.onErrorContainer),
+        outline = role("outline", base.outline),
+        outlineVariant = role("outline_variant", base.outlineVariant),
+        scrim = role("scrim", base.scrim),
+        surfaceBright = role("surface_bright", base.surfaceBright),
+        surfaceDim = role("surface_dim", base.surfaceDim),
+        surfaceContainer = role("surface_container", base.surfaceContainer),
+        surfaceContainerHigh = role("surface_container_high", base.surfaceContainerHigh),
+        surfaceContainerHighest = role("surface_container_highest", base.surfaceContainerHighest),
+        surfaceContainerLow = role("surface_container_low", base.surfaceContainerLow),
+        surfaceContainerLowest = role("surface_container_lowest", base.surfaceContainerLowest),
+        primaryFixed = role("primary_fixed", base.primaryFixed),
+        primaryFixedDim = role("primary_fixed_dim", base.primaryFixedDim),
+        onPrimaryFixed = role("on_primary_fixed", base.onPrimaryFixed),
+        onPrimaryFixedVariant = role("on_primary_fixed_variant", base.onPrimaryFixedVariant),
+        secondaryFixed = role("secondary_fixed", base.secondaryFixed),
+        secondaryFixedDim = role("secondary_fixed_dim", base.secondaryFixedDim),
+        onSecondaryFixed = role("on_secondary_fixed", base.onSecondaryFixed),
+        onSecondaryFixedVariant = role("on_secondary_fixed_variant", base.onSecondaryFixedVariant),
+        tertiaryFixed = role("tertiary_fixed", base.tertiaryFixed),
+        tertiaryFixedDim = role("tertiary_fixed_dim", base.tertiaryFixedDim),
+        onTertiaryFixed = role("on_tertiary_fixed", base.onTertiaryFixed),
+        onTertiaryFixedVariant = role("on_tertiary_fixed_variant", base.onTertiaryFixedVariant),
+    )
+}
 
 /** The colour a window shows before its content: the native background and the startup fade share it. */
-fun windowBackground(dark: Boolean): Color = wayfinderColorScheme(dark).surfaceContainerLowest
+fun windowBackground(scheme: ColorScheme): Color = scheme.surfaceContainerLowest
+
+/**
+ * Motion springs for every M3 component and for Wayfinder's own animations. Expressive is springier; Standard is the
+ * Material You motion. With [animations] off, every spec snaps, so components don't animate either.
+ */
+fun wayfinderMotionScheme(style: MotionStyle, animations: Boolean): MotionScheme = when {
+    !animations -> NoMotion
+    style == MotionStyle.Expressive -> MotionScheme.expressive()
+    else -> MotionScheme.standard()
+}
+
+// Every spec snaps: an animation ends in the frame it starts.
+private object NoMotion : MotionScheme {
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = snap()
+}
 
 private val AppTypography = Typography(
     headlineSmall = TextStyle(
@@ -151,11 +233,15 @@ private val AppShapes = Shapes(
 )
 
 @Composable
-fun WayfinderTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val scheme: ColorScheme = if (dark) DarkScheme else LightScheme
-    MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes) {
+fun WayfinderTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    colorScheme: ColorScheme = wayfinderColorScheme(dark),
+    motionScheme: MotionScheme = MotionScheme.standard(),
+    content: @Composable () -> Unit,
+) {
+    MaterialTheme(colorScheme = colorScheme, motionScheme = motionScheme, shapes = AppShapes, typography = AppTypography) {
         CompositionLocalProvider(
-            LocalContentColor provides scheme.onSurface,
+            LocalContentColor provides colorScheme.onSurface,
             LocalIsDarkTheme provides dark,
             content = content,
         )

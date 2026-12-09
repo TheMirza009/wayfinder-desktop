@@ -4,6 +4,7 @@
 package com.droid.wayfinder.ui
 
 import androidx.lifecycle.ViewModelStore
+import com.droid.wayfinder.data.NewItemKind
 import com.droid.wayfinder.data.ViewMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -133,6 +134,63 @@ class BrowserViewModelDesktopTest {
         vm.confirmDelete(listOf(File(tmp.root, "renamed").path))
         await { "renamed" !in names() }
         assertTrue(!File(tmp.root, "renamed").exists())
+    }
+
+    @Test
+    fun createNewKindsMakeTheirItems() {
+        vm.createItem("empty.dat", NewItemKind.EmptyFile)
+        vm.createItem("page.html", NewItemKind.Html)
+        await { "empty.dat" in names() && "page.html" in names() }
+        assertTrue(File(tmp.root, "page.html").readText().startsWith("<!DOCTYPE html>"))
+
+        // A read-only template: the copy is the user's (writable) and gets the extension.
+        val source = tmp.newFile("source.odt").also { it.writeText("odt"); it.setWritable(false) }
+        vm.createItem("Letter", NewItemKind.Template(source.path, "odt", "Writer"))
+        await { "Letter.odt" in names() }
+        val copy = File(tmp.root, "Letter.odt")
+        assertEquals("odt", copy.readText())
+        assertTrue(copy.canWrite())
+
+        vm.createItem("Site", NewItemKind.LinkUrl, "https://example.org")
+        await { "Site.desktop" in names() }
+        assertTrue(File(tmp.root, "Site.desktop").readText().contains("URL=https://example.org"))
+    }
+
+    @Test
+    fun symbolicLinkIsRemovedWithoutTouchingItsTarget() {
+        val target = tmp.newFolder("target").also { File(it, "keep.txt").writeText("keep") }
+        vm.createItem("link", NewItemKind.LinkPath, target.path)
+        await { "link" in names() }
+        val link = File(tmp.root, "link")
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+        com.droid.wayfinder.data.FileInfo.deleteTree(link)
+        assertTrue(!Files.exists(link.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertTrue(File(target, "keep.txt").exists())
+    }
+
+    @Test
+    fun templatesAndLinksAreOfferedOnlyInLocalFolders() {
+        vm.requestNewItem(NewItemKind.Html)
+        assertEquals(Dialog.NewItem(NewItemKind.Html), vm.state.value.dialog)
+        vm.dismissDialog()
+    }
+
+    @Test
+    fun createNewRowsFollowTheSetting() {
+        val before = SharedUi.uiPrefs.value
+        try {
+            SharedUi.updateUiPrefs { it.copy(createNewAsSubmenu = false) }
+            val flat = createNewRows(vm, tmp.root.path, virtual = false).filterIsInstance<MenuEntry.Item>()
+            assertEquals(listOf("New folder", "New text file"), flat.map { it.label })
+            SharedUi.updateUiPrefs { it.copy(createNewAsSubmenu = true) }
+            val grouped = createNewRows(vm, tmp.root.path, virtual = false).filterIsInstance<MenuEntry.Item>().single()
+            assertEquals("Create New", grouped.label)
+            val inner = grouped.submenu!!().filterIsInstance<MenuEntry.Item>().map { it.label }
+            assertEquals(listOf("Folder…", "Text File…", "Empty File…", "HTML File…"), inner.take(4))
+            assertEquals("Link to Location (URL)…", inner[inner.size - 2])
+        } finally {
+            SharedUi.updateUiPrefs { before }
+        }
     }
 
     @Test

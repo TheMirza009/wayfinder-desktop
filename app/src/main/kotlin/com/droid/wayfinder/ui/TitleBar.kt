@@ -56,10 +56,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.isAltPressed
@@ -90,7 +93,16 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.droid.wayfinder.R
+import com.droid.wayfinder.data.AnimationKind
 import com.droid.wayfinder.data.FsPath
+import com.droid.wayfinder.data.GhostTracker
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import com.droid.wayfinder.data.TabStripDragMath
 import com.droid.wayfinder.platform.stringResource
 import kotlinx.coroutines.Job
@@ -99,6 +111,19 @@ import kotlinx.coroutines.launch
 
 /** The strip left visible above a tab. */
 private val TabTopGap = 6.dp
+
+/** How far the active tab's bottom corners flare out into the toolbar, as in Chrome. */
+private val TabFlare = 8.dp
+
+/** Radius of the active tab's top corners. */
+private val TabCorner = 12.dp
+
+/** Width of the divider before the new-tab button, with its padding. */
+private val TabDividerSlot = 9.dp
+
+/** Ghost tabs are dropped after this even if their animation never completes. */
+private const val TAB_GHOST_SAFETY_MS = 600L
+private const val TAB_GHOST_DONE = 0.01f
 
 @Composable
 fun TitleBar(
@@ -124,8 +149,7 @@ fun TitleBar(
         Modifier
             .fillMaxWidth()
             .height(40.dp)
-            .background(cs.surfaceContainerHighest)
-            .padding(start = 8.dp),
+            .background(cs.surfaceContainerHighest),
         verticalAlignment = Alignment.Bottom,
     ) {
         BoxWithConstraints(
@@ -138,7 +162,18 @@ fun TitleBar(
                 },
         ) {
             val addBtn = 48.dp
-            val tabW = ((maxWidth - addBtn - 4.dp) / s.tabs.size.coerceAtLeast(1)).coerceIn(76.dp, 220.dp)
+            val animateTabs = LocalUiPrefs.current.animates(AnimationKind.Tabs)
+            val tabWTarget = ((maxWidth - addBtn - TabDividerSlot - TabFlare * 2 - 4.dp) / s.tabs.size.coerceAtLeast(1)).coerceIn(76.dp, 220.dp)
+            val tabW = animateDpAsState(tabWTarget, if (animateTabs) MaterialTheme.motionScheme.defaultSpatialSpec() else snap(), label = "tabW").value.coerceAtLeast(0.dp)
+            // Closed tabs stay as ghosts while they shrink away.
+            val ghosts = remember { GhostTracker<TabState> { it.id.toString() } }
+            val ghostVersion = remember { mutableIntStateOf(0) }
+            // Whether each live tab was selected last composition: a closing tab keeps its look while it collapses.
+            val lookedSelected = remember { HashMap<Long, Boolean>() }
+            ghostVersion.intValue
+            val woven = ghosts.sync(s.tabs, keepGone = animateTabs)
+            // Tabs restored at startup appear at once; tabs opened later widen into place.
+            val initialTabIds = remember { s.tabs.mapTo(HashSet()) { it.id } }
 
             val focusCoord = LocalFocusCoordinator.current
             val addTabRequester = remember { FocusRequester() }
@@ -162,12 +197,63 @@ fun TitleBar(
                         .weight(1f, fill = false)
                         .fillMaxHeight()
                         .horizontalScroll(scrollState)
+                        // Room for the active tab's flares at both ends; scrolls with the tabs.
+                        .padding(horizontal = TabFlare)
                         .onGloballyPositioned { coords ->
                             stripContentOriginInRoot = coords.positionInRoot()
                         },
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    s.tabs.forEachIndexed { index, tab ->
+                    var realIndex = 0
+                    var ghostsBefore = 0
+                    woven.forEach { entry ->
+                        val tab = entry.item
+                        if (entry.ghost) {
+                            ghostsBefore++
+                            androidx.compose.runtime.key(tab.id) {
+                                // Width is frozen at the moment of closing: the other tabs widen at the same time.
+                                val closedWidth = remember { tabW }
+                                val looked = remember { lookedSelected[tab.id] == true }
+                                val shrink = remember { Animatable(1f) }
+                                val fade = remember { Animatable(1f) }
+                                val spatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+                                val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                                LaunchedEffect(Unit) {
+                                    launch { fade.animateTo(0f, effects) }
+                                    // Spatial springs may overshoot: end when the slot is gone, not when the spring rests.
+                                    withTimeoutOrNull(TAB_GHOST_SAFETY_MS) {
+                                        launch { shrink.animateTo(0f, spatial) }
+                                        snapshotFlow { shrink.value }.first { it <= TAB_GHOST_DONE }
+                                    }
+                                    ghosts.remove(tab.id.toString())
+                                    ghostVersion.intValue++
+                                }
+                                Row(
+                                    Modifier
+                                        .testTag("wayfinder_tab_ghost_${tab.id}")
+                                        .revealFraction({ shrink.value }, vertical = false, fade = { fade.value })
+                                        .width(closedWidth)
+                                        .fillMaxHeight()
+                                        .padding(top = TabTopGap)
+                                        .background(
+                                            if (looked) cs.surfaceContainerLow else Color.Transparent,
+                                            RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+                                        )
+                                        .padding(start = if (closedWidth >= 96.dp) 12.dp else 8.dp, end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (closedWidth > 72.dp) TabPathIcon(path = tab.path, selected = looked)
+                                    Text(
+                                        s.titleOf(tab.path), Modifier.weight(1f).padding(start = if (closedWidth > 72.dp) 8.dp else 0.dp),
+                                        style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
+                                        overflow = TextOverflow.Clip, color = if (looked) cs.onSurface else cs.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            return@forEach
+                        }
+                        val index = realIndex++
+                        lookedSelected[tab.id] = tab.id == s.activeId
                         androidx.compose.runtime.key(tab.id) {
                             TabItem(
                                 vm = vm,
@@ -176,9 +262,11 @@ fun TitleBar(
                                 width = tabW,
                                 visualIndex = index,
                                 logicalIndex = index,
+                                ghostsBefore = ghostsBefore,
                                 visibleTabCount = s.tabs.size,
                                 isFirstTab = index == 0,
                                 isBeingDraggedInStrip = activeDragTabId == tab.id,
+                                animateIn = tab.id !in initialTabIds,
                                 activeClampedLeftPx = activeClampedLeftPx,
                                 scrollState = scrollState,
                                 stripViewportOriginInRoot = { stripViewportOriginInRoot },
@@ -193,6 +281,16 @@ fun TitleBar(
                         }
                     }
                 }
+                // DIVIDER BEFORE THE NEW-TAB BUTTON
+                Box(
+                    Modifier
+                        .align(Alignment.CenterVertically)
+                        .offset(y = TabTopGap / 2)
+                        .padding(horizontal = 4.dp)
+                        .width(1.dp)
+                        .height(20.dp)
+                        .background(cs.outlineVariant),
+                )
                 val addHover = remember { MutableInteractionSource() }
                 val addHovered by addHover.collectIsHoveredAsState()
                 val newTabDesc = stringResource(R.string.palette_new_tab)
@@ -218,7 +316,7 @@ fun TitleBar(
                     ) {
                         Box(
                             Modifier.offset(y = TabTopGap / 2).size(32.dp).clip(CircleShape)
-                                .background(if (addHovered) cs.onSurface.copy(alpha = 0.12f) else Color.Transparent),
+                                .background(animatedHoverColor(if (addHovered) cs.onSurface.copy(alpha = 0.12f) else Color.Transparent)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Add, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant)
@@ -259,9 +357,11 @@ private fun TabItem(
     width: Dp,
     visualIndex: Int,
     logicalIndex: Int,
+    ghostsBefore: Int = 0,
     visibleTabCount: Int,
     isFirstTab: Boolean = false,
     isBeingDraggedInStrip: Boolean = false,
+    animateIn: Boolean = false,
     activeClampedLeftPx: Float = 0f,
     scrollState: androidx.compose.foundation.ScrollState,
     stripViewportOriginInRoot: () -> Offset,
@@ -292,18 +392,27 @@ private fun TabItem(
     val hovered by hover.collectIsHoveredAsState()
     val drag = LocalDrag.current
     val dropHover = drag.hover == tab.path && drag.active
-    val bg = when {
-        dropHover -> cs.primaryContainer
-        selected || isBeingDraggedInStrip -> cs.surfaceContainerLow
-        hovered -> cs.onSurface.copy(alpha = 0.08f)
-        else -> Color.Transparent
-    }
+    // The active tab is drawn with Chrome's outline (chromeTabPath); other tabs show a pill on hover or drop.
+    val activeLook = (selected || isBeingDraggedInStrip) && !dropHover
+    val activeColor = cs.surfaceContainerLow
+    val pillColor = animatedHoverColor(
+        when {
+            dropHover -> cs.primaryContainer
+            hovered && !selected && !isBeingDraggedInStrip -> cs.onSurface.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        },
+    )
     val shape = RoundedCornerShape(
         topStart = 12.dp,
         topEnd = 12.dp,
         bottomStart = if (selected || isBeingDraggedInStrip) 0.dp else 8.dp,
         bottomEnd = if (selected || isBeingDraggedInStrip) 0.dp else 8.dp,
     )
+    // OPEN ANIMATION: a new tab widens from nothing, as in Chrome, pushing the tabs after it along.
+    val animateTabs = LocalUiPrefs.current.animates(AnimationKind.Tabs)
+    val tabSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val appear = remember(tab.id) { Animatable(if (animateIn && animateTabs) 0f else 1f) }
+    LaunchedEffect(tab.id) { appear.animateTo(1f, tabSpec) }
     val tabWidthPx = with(density) { width.toPx() }
     val signedTabWidthPx = if (isRtl) -tabWidthPx else tabWidthPx
 
@@ -312,18 +421,22 @@ private fun TabItem(
     val slideTracker = remember(tab.id) {
         object {
             var lastIdx: Int = visualIndex
+            var lastGhosts: Int = ghostsBefore
             var pendingDeltaPx: Float = 0f
         }
     }
     val slideAnim = remember(tab.id) { Animatable(0f) }
     if (slideTracker.lastIdx != visualIndex) {
-        if (!isBeingDraggedInStrip && tabWidthPx > 0f) {
+        // A close changes the index of later tabs while the ghost already moves them: not a swap, so no compensation.
+        val ghostCaused = slideTracker.lastGhosts != ghostsBefore
+        if (!ghostCaused && !isBeingDraggedInStrip && tabWidthPx > 0f) {
             slideTracker.pendingDeltaPx += (slideTracker.lastIdx - visualIndex) * signedTabWidthPx
         } else {
             slideTracker.pendingDeltaPx = 0f
         }
         slideTracker.lastIdx = visualIndex
     }
+    slideTracker.lastGhosts = ghostsBefore
     LaunchedEffect(visualIndex, isBeingDraggedInStrip) {
         val delta = slideTracker.pendingDeltaPx
         if (isBeingDraggedInStrip) {
@@ -407,10 +520,11 @@ private fun TabItem(
 
     Box(
         Modifier
+            .revealFraction({ appear.value }, vertical = false)
             .width(width)
             .heightIn(min = 48.dp)
             .fillMaxHeight()
-            .zIndex(if (isBeingDraggedInStrip) 10f else if (slideAnim.isRunning) 2f else 0f)
+            .zIndex(if (isBeingDraggedInStrip) 10f else if (slideAnim.isRunning) 2f else if (selected) 1f else 0f)
             // Keep layout-coordinate recording & pointerInput BEFORE graphicsLayer so pointer tracking is
             // 100% invariant to live translationX adjustments (zero feedback oscillation).
             .onGloballyPositioned { coords ->
@@ -582,8 +696,13 @@ private fun TabItem(
                     end = if (selected || isBeingDraggedInStrip) 0.dp else 2.dp,
                     bottom = if (selected || isBeingDraggedInStrip) 0.dp else 2.dp,
                 )
-                .clip(shape)
-                .background(bg),
+                .then(
+                    if (activeLook) {
+                        Modifier.drawBehind { drawPath(chromeTabPath(size, TabFlare.toPx(), TabCorner.toPx()), activeColor) }
+                    } else {
+                        Modifier.clip(shape).background(pillColor)
+                    },
+                ),
         )
         Row(
             // Same top gap as the tab shape, so the contents are centred in the tab and not in the strip.
@@ -626,7 +745,7 @@ private fun TabItem(
                     ) {
                         Box(
                             Modifier.size(28.dp).clip(CircleShape)
-                                .background(if (closeHovered) cs.onSurface.copy(alpha = 0.14f) else Color.Transparent),
+                                .background(animatedHoverColor(if (closeHovered) cs.onSurface.copy(alpha = 0.14f) else Color.Transparent)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Close, null, Modifier.size(14.dp), tint = cs.onSurfaceVariant)
@@ -636,4 +755,25 @@ private fun TabItem(
             }
         }
     }
+}
+
+/**
+ * The active tab's outline, as in Chrome: rounded top corners, and bottom corners that flare out into the toolbar
+ * below. The tab body spans 0..width; the flares reach [flare] beyond each side, so the neighbours keep their width.
+ * Needs size.height ≥ top + flare (34 dp ≥ 20 dp).
+ */
+private fun chromeTabPath(size: Size, flare: Float, top: Float): Path = Path().apply {
+    val w = size.width
+    val h = size.height
+    moveTo(-flare, h)
+    // Left flare: quarter circle centred at (-flare, h - flare), from its bottom to its right.
+    arcTo(Rect(-2 * flare, h - 2 * flare, 0f, h), 90f, -90f, false)
+    lineTo(0f, top)
+    arcTo(Rect(0f, 0f, 2 * top, 2 * top), 180f, 90f, false)
+    lineTo(w - top, 0f)
+    arcTo(Rect(w - 2 * top, 0f, w, 2 * top), 270f, 90f, false)
+    lineTo(w, h - flare)
+    // Right flare: quarter circle centred at (w + flare, h - flare), from its left to its bottom.
+    arcTo(Rect(w, h - 2 * flare, w + 2 * flare, h), 180f, -90f, false)
+    close()
 }
