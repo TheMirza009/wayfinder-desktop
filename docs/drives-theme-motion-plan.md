@@ -61,7 +61,7 @@ Choices made by the planner (tell the user if they want them changed):
 
 ### 2.1 Drives (request A)
 
-- `loadRoots()` in [BrowserViewModel.kt:419](../app/src/main/kotlin/com/droid/wayfinder/ui/BrowserViewModel.kt#L419) builds the sidebar roots from Home, `/`, folders under `/run/media/<user>` and GVfs mounts. It never asks which partitions exist, so an unmounted partition can't be seen, and a partition mounted elsewhere (such as `/mnt/data` from fstab) can't either.
+- `loadRoots()` in [BrowserViewModel.kt:419](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/BrowserViewModel.kt#L419) builds the sidebar roots from Home, `/`, folders under `/run/media/<user>` and GVfs mounts. It never asks which partitions exist, so an unmounted partition can't be seen, and a partition mounted elsewhere (such as `/mnt/data` from fstab) can't either.
 - `loadRoots()` runs on the UI thread, also at startup (`refreshMounts()` in `init`). **A process call must not be added to it.** Drives are read with `lsblk` on `Dispatchers.IO`, cached in the view model, and `loadRoots()` reads only the cache.
 - `driveWatcher` (a `FolderWatcher`) calls `refreshMounts()` when `/run/media`, `/run/media/<user>` or `$XDG_RUNTIME_DIR/gvfs` change. It starts in `startBackgroundWork()`, after the first listing, so it doesn't slow startup.
 - `unmount()` uses `gio mount -u <path>`.
@@ -108,9 +108,9 @@ Choices made by the planner (tell the user if they want them changed):
 
 ### 2.5 GUI (requests B1–B5, B7)
 
-- Context menu: `MenuHost` / `ContextMenuItemRow` in [ContextMenus.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/ContextMenus.kt). Its own `Popup` with a custom `Layout`, no animation. The reference image shows: about 14 dp corners, a 1 dp outline, **full-width** dividers, rows about 40 dp tall, 16 sp labels, shortcuts aligned right.
-- Tabs: `TitleBar` / `TabItem` in [TitleBar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/TitleBar.kt). The active tab has square bottom corners. The reference has Chrome's outward-flaring bottom corners, a 1 dp divider before "+", and no background on inactive tabs.
-- Sort: `SortButton` in [Toolbar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/Toolbar.kt) uses `Icons.Outlined.SwapVert`. The reference uses the sort icon (three shrinking lines).
+- Context menu: `MenuHost` / `ContextMenuItemRow` in [ContextMenus.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/list/ContextMenus.kt). Its own `Popup` with a custom `Layout`, no animation. The reference image shows: about 14 dp corners, a 1 dp outline, **full-width** dividers, rows about 40 dp tall, 16 sp labels, shortcuts aligned right.
+- Tabs: `TitleBar` / `TabItem` in [TitleBar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/TitleBar.kt). The active tab has square bottom corners. The reference has Chrome's outward-flaring bottom corners, a 1 dp divider before "+", and no background on inactive tabs.
+- Sort: `SortButton` in [Toolbar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Toolbar.kt) uses `Icons.Outlined.SwapVert`. The reference uses the sort icon (three shrinking lines).
 - View switcher: in `Toolbar`, `ViewToggle` shows only when `wide > 960.dp`. Below that it moves into the ⋮ menu and disappears from the toolbar. The reference shows one filled, rounded-square icon button.
 - Hover colours switch in one frame in `SidebarItem`, `HeaderAction`, `TabItem` (+ and ×), `ContextMenuItemRow`, `EntryRow`, `GridCell` and `MillerRow`.
 - `mouseGestures` (Gestures.kt) handles clicks with `pointerInput` and has no indication, so there's no ripple.
@@ -125,29 +125,29 @@ Choices made by the planner (tell the user if they want them changed):
 
 | File | What it holds |
 |---|---|
-| `data/BlockDevices.kt` | `BlockDevice` (one drive) and `BlockDevices` (`lsblk` parsing, `udisksctl` mount/unmount) |
-| `data/MatugenPalette.kt` | Reads Matugen's output, writes Wayfinder's Matugen template, builds the config snippet |
+| `data/fs/BlockDevices.kt` | `BlockDevice` (one drive) and `BlockDevices` (`lsblk` parsing, `udisksctl` mount/unmount) |
+| `data/settings/MatugenPalette.kt` | Reads Matugen's output, writes Wayfinder's Matugen template, builds the config snippet |
 | `ui/Motion.kt` | `LocalUiPrefs`, `animatedHoverColor()`, `Modifier.revealFraction()` |
-| `test/.../data/BlockDevicesTest.kt`, `data/MatugenPaletteTest.kt`, `data/UiPrefsTest.kt`, `ui/MatugenSchemeTest.kt` | Unit tests |
+| `test/.../data/BlockDevicesTest.kt`, `data/settings/MatugenPaletteTest.kt`, `data/UiPrefsTest.kt`, `ui/MatugenSchemeTest.kt` | Unit tests |
 
 ### 3.2 Changed files
 
 | File | Change |
 |---|---|
-| `data/Models.kt` | `MotionStyle`, `AnimationKind`, `UiPrefs` |
-| `data/Settings.kt` | `uiPrefs` property |
+| `data/browse/Models.kt` | `MotionStyle`, `AnimationKind`, `UiPrefs` |
+| `data/settings/Settings.kt` | `uiPrefs` property |
 | `ui/SharedUi.kt` | `uiPrefs` and `matugen` flows, Matugen file watcher |
 | `ui/theme/Theme.kt` | Matugen colour scheme, motion scheme selection, `windowBackground(scheme)` |
 | `Main.kt` | Provides `LocalUiPrefs`; passes scheme and motion to the theme; native background from the active scheme |
-| `ui/AppState.kt` | `unmountedDrives`, `mountingDrive` |
-| `ui/BrowserViewModel.kt` | Drive cache, `refreshDrives`, `mountDrive`, unmount through UDisks, fstab mounts as roots |
-| `ui/Sidebar.kt` | Unmounted drives, hover fade, ripple, tree grow, chevron rotation, wheel |
-| `ui/Gestures.kt` | `Modifier.wheelScroll()` |
-| `ui/SettingsDialog.kt` | Colors, Motion style and Animations cards (Appearance); Mouse wheel card (Files & view) |
-| `ui/Toolbar.kt` | Sort icon, `ViewModeButton` for narrow windows |
-| `ui/ContextMenus.kt` | New style, open animation, hover fade |
-| `ui/TitleBar.kt` | Chrome tab shape, divider, new-tab animation, hover fades |
-| `ui/FileList.kt` | Hover fades, folder fade, wheel |
+| `ui/browser/AppState.kt` | `unmountedDrives`, `mountingDrive` |
+| `ui/browser/BrowserViewModel.kt` | Drive cache, `refreshDrives`, `mountDrive`, unmount through UDisks, fstab mounts as roots |
+| `ui/chrome/Sidebar.kt` | Unmounted drives, hover fade, ripple, tree grow, chevron rotation, wheel |
+| `ui/list/Gestures.kt` | `Modifier.wheelScroll()` |
+| `ui/dialogs/SettingsDialog.kt` | Colors, Motion style and Animations cards (Appearance); Mouse wheel card (Files & view) |
+| `ui/chrome/Toolbar.kt` | Sort icon, `ViewModeButton` for narrow windows |
+| `ui/list/ContextMenus.kt` | New style, open animation, hover fade |
+| `ui/chrome/TitleBar.kt` | Chrome tab shape, divider, new-tab animation, hover fades |
+| `ui/list/FileList.kt` | Hover fades, folder fade, wheel |
 
 ### 3.3 Control panel (every tuneable value)
 
@@ -178,7 +178,7 @@ Motion springs come from `MaterialTheme.motionScheme` (M3 tokens): `fastEffectsS
 
 ## 4. Phase 1 — Drives like Dolphin (request A)
 
-### Step 1.1 — `data/BlockDevices.kt` (new file)
+### Step 1.1 — `data/fs/BlockDevices.kt` (new file)
 
 ```kotlin
 // Copyright 2026 The Wayfinder Authors
@@ -311,7 +311,7 @@ object BlockDevices {
 }
 ```
 
-`formatSize` is in `data/Sorting.kt`, the same package, so no import is needed.
+`formatSize` is in `data/browse/Sorting.kt`, the same package, so no import is needed.
 
 ### Step 1.2 — `test/.../data/BlockDevicesTest.kt` (new file)
 
@@ -398,7 +398,7 @@ class BlockDevicesTest {
 }
 ```
 
-### Step 1.3 — `ui/AppState.kt`
+### Step 1.3 — `ui/browser/AppState.kt`
 
 Find `    val theme: ThemeMode = ThemeMode.System,` (inside `data class AppState`) and add two properties right after it:
 
@@ -410,7 +410,7 @@ Find `    val theme: ThemeMode = ThemeMode.System,` (inside `data class AppState
     val mountingDrive: String? = null,
 ```
 
-### Step 1.4 — `ui/BrowserViewModel.kt`
+### Step 1.4 — `ui/browser/BrowserViewModel.kt`
 
 **(a) Drive cache field.** Find:
 
@@ -531,7 +531,7 @@ Replace with the following. The new field **must** sit here, above the `init` bl
     }
 ```
 
-### Step 1.5 — `ui/Sidebar.kt`: unmounted drives under Locations
+### Step 1.5 — `ui/chrome/Sidebar.kt`: unmounted drives under Locations
 
 Find:
 
@@ -582,7 +582,7 @@ The drive rows appear about a second after the window, because `refreshDrives()`
 
 ## 5. Phase 2 — Preferences and Matugen data (B6, B7d, B7f)
 
-### Step 2.1 — `data/Models.kt`
+### Step 2.1 — `data/browse/Models.kt`
 
 Add after `enum class ThemeMode(...)`:
 
@@ -631,7 +631,7 @@ data class UiPrefs(
 }
 ```
 
-### Step 2.2 — `data/Settings.kt`
+### Step 2.2 — `data/settings/Settings.kt`
 
 Add before `/** Optional sidebar modules hidden by user preference …` (inside `class Settings`):
 
@@ -654,7 +654,7 @@ Add before `/** Optional sidebar modules hidden by user preference …` (inside 
             .apply()
 ```
 
-### Step 2.3 — `data/MatugenPalette.kt` (new file)
+### Step 2.3 — `data/settings/MatugenPalette.kt` (new file)
 
 ```kotlin
 // Copyright 2026 The Wayfinder Authors
@@ -1104,7 +1104,7 @@ fun Modifier.revealFraction(progress: () -> Float, vertical: Boolean): Modifier 
     }
 ```
 
-### Step 3.3 — `ui/Gestures.kt`: Dolphin-like wheel scrolling
+### Step 3.3 — `ui/list/Gestures.kt`: Dolphin-like wheel scrolling
 
 Imports to add (skip any that are already there):
 
@@ -1323,7 +1323,7 @@ class MatugenSchemeTest {
 
 ## 7. Phase 4 — Settings UI (B6, B7d, B7f)
 
-All in [SettingsDialog.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/SettingsDialog.kt). `LocalUiPrefs` and `SharedUi` are in the same package.
+All in [SettingsDialog.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/SettingsDialog.kt). `LocalUiPrefs` and `SharedUi` are in the same package.
 
 Imports to add:
 
@@ -1508,7 +1508,7 @@ In `FilesAndViewSettingsContent`, after the closing `}` of the "Browsing" card, 
 
 ## 8. Phase 5 — Toolbar: sort icon and view button (B3, B4)
 
-All in [Toolbar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/Toolbar.kt).
+All in [Toolbar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Toolbar.kt).
 
 Imports: add
 
@@ -1629,7 +1629,7 @@ The two compact branches (address editing and expanded search) keep `showViewIte
 
 ## 9. Phase 6 — Context menu: style and open animation (B1, B5, B7a)
 
-All in [ContextMenus.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/ContextMenus.kt).
+All in [ContextMenus.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/list/ContextMenus.kt).
 
 Imports to add:
 
@@ -1755,7 +1755,7 @@ This sets a plain array during layout. The `graphicsLayer` block runs when the c
 
 ## 10. Phase 7 — Tabs: Chrome shape, divider, open animation (B2, B7a)
 
-All in [TitleBar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/TitleBar.kt).
+All in [TitleBar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/TitleBar.kt).
 
 Imports to add:
 
@@ -1983,7 +1983,7 @@ private fun chromeTabPath(size: Size, flare: Float, top: Float): Path = Path().a
 
 ## 11. Phase 8 — Sidebar: hover fade, ripple, tree grow, wheel (B7a, B7b, B7d, B7e)
 
-All in [Sidebar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/Sidebar.kt).
+All in [Sidebar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Sidebar.kt).
 
 Imports to add:
 
@@ -2245,7 +2245,7 @@ Replace `.background(if (hovered) cs.onSurface.copy(alpha = 0.08f) else Color.Tr
 
 ## 12. Phase 9 — File list: hover fade, folder fade, wheel (B7a, B7c, B7d)
 
-All in [FileList.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt).
+All in [FileList.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt).
 
 Imports to add:
 

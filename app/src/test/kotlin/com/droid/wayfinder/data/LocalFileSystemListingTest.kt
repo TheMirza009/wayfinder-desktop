@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import com.droid.wayfinder.data.fs.LocalFileSystem
 
 class LocalFileSystemListingTest {
     @get:Rule val tmp = TemporaryFolder()

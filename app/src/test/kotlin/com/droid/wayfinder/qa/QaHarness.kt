@@ -12,11 +12,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.test.core.app.ApplicationProvider
-import com.droid.wayfinder.data.Marks
-import com.droid.wayfinder.ui.AppState
-import com.droid.wayfinder.ui.BrowserViewModel
+import com.droid.wayfinder.data.browse.Marks
+import com.droid.wayfinder.ui.browser.AppState
+import com.droid.wayfinder.ui.browser.BrowserViewModel
 import com.droid.wayfinder.ui.SharedUi
-import com.droid.wayfinder.ui.UiEvent
+import com.droid.wayfinder.ui.browser.UiEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,9 +43,9 @@ class VmHarness(private val startExtras: Map<String, Any?> = emptyMap()) {
         // SharedUi is a process-wide singleton: reset stars/tags and theme between tests.
         SharedUi.init(app)
         SharedUi.updateMarks { Marks() }
-        SharedUi.setTheme(com.droid.wayfinder.data.ThemeMode.System)
+        SharedUi.setTheme(com.droid.wayfinder.data.browse.ThemeMode.System)
         SharedUi.setHideStatusBar(false)
-        com.droid.wayfinder.data.Settings(app).statusBarVisible = true
+        com.droid.wayfinder.data.settings.Settings(app).statusBarVisible = true
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =

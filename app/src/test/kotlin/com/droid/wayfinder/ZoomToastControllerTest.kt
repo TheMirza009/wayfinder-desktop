@@ -4,7 +4,7 @@
 package com.droid.wayfinder
 
 import androidx.compose.material3.SnackbarHostState
-import com.droid.wayfinder.ui.TransientSnackbarController
+import com.droid.wayfinder.ui.browser.TransientSnackbarController
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent

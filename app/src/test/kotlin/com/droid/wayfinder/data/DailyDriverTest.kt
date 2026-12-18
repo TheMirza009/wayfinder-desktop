@@ -14,6 +14,9 @@ import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.droid.wayfinder.data.fs.FileUris
+import com.droid.wayfinder.data.fs.FolderWatcher
+import com.droid.wayfinder.data.recent.RecentlyUsedXbel
 
 class DailyDriverTest {
     @Test fun watcherReportsANewFileOnce() {

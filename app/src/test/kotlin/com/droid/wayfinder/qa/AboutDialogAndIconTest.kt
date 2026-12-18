@@ -15,9 +15,9 @@ import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.R
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.Dialog
-import com.droid.wayfinder.ui.paletteCommands
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.chrome.paletteCommands
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -62,7 +62,7 @@ class AboutDialogAndIconTest {
         rule.waitForIdle()
         rule.onNodeWithText("System & About").performClick()
         rule.waitForIdle()
-        assertEquals(Dialog.Settings(com.droid.wayfinder.data.SettingsSection.SystemAndAbout), harness.s.dialog)
+        assertEquals(Dialog.Settings(com.droid.wayfinder.data.browse.SettingsSection.SystemAndAbout), harness.s.dialog)
 
         // Version-agnostic: read the installed versionName the same way the About card does.
         val ctx = ApplicationProvider.getApplicationContext<Context>()

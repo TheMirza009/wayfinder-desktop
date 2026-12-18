@@ -46,8 +46,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.ViewMode
-import com.droid.wayfinder.ui.AppRoot
+import com.droid.wayfinder.data.browse.ViewMode
+import com.droid.wayfinder.ui.browser.AppRoot
 import com.droid.wayfinder.ui.HorizontalScrollbar
 import com.droid.wayfinder.ui.SCROLLBAR_THUMB_TAG_PREFIX
 import com.droid.wayfinder.ui.SCROLLBAR_TRACK_TAG_PREFIX

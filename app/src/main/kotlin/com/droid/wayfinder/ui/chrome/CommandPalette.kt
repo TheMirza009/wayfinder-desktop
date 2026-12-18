@@ -1,0 +1,479 @@
+// Copyright 2026 The Wayfinder Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.droid.wayfinder.ui.chrome
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.CopyAll
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SortByAlpha
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Tab
+import androidx.compose.material.icons.outlined.VerticalSplit
+import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.ViewHeadline
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLayoutDirection
+import com.droid.wayfinder.platform.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.droid.wayfinder.R
+import com.droid.wayfinder.data.browse.NewItemKind
+import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.outlined.AppRegistration
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.FindInPage
+import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Preview
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.Web
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
+import com.droid.wayfinder.data.browse.ColorTag
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.browse.RecentsFilter
+import com.droid.wayfinder.data.browse.SortKey
+import com.droid.wayfinder.data.browse.ViewMode
+import com.droid.wayfinder.data.browse.fuzzyScore
+import com.droid.wayfinder.data.browse.headerLabel
+import com.droid.wayfinder.ui.SharedUi
+import com.droid.wayfinder.ui.browser.AppState
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.browser.label
+import com.droid.wayfinder.ui.list.icon
+import com.droid.wayfinder.ui.list.tint
+
+/** One entry in the command palette: a command or a "jump to folder" target. */
+data class PaletteItem(
+    val name: String,
+    val description: String,
+    val shortcut: String? = null,
+    val icon: ImageVector,
+    val action: () -> Unit,
+)
+
+/** Every command the palette offers (labels mirror the menus and the F1 list). */
+fun paletteCommands(
+    vm: BrowserViewModel,
+    s: AppState,
+    isRtl: Boolean = false,
+): List<PaletteItem> {
+    val tab = s.active
+    val activeTabIdx = s.tabs.indexOfFirst { it.id == s.activeId }
+    val leftDelta = if (isRtl) 1 else -1
+    val rightDelta = if (isRtl) -1 else 1
+    val canMoveVisuallyLeft = activeTabIdx >= 0 && (activeTabIdx + leftDelta) in s.tabs.indices
+    val canMoveVisuallyRight = activeTabIdx >= 0 && (activeTabIdx + rightDelta) in s.tabs.indices
+    fun c(name: String, desc: String, shortcut: String?, icon: ImageVector, action: () -> Unit) = PaletteItem(name, desc, shortcut, icon, action)
+    return buildList {
+        add(c(vm.str(R.string.palette_new_tab), vm.str(R.string.palette_new_tab_desc), "Ctrl+T", Icons.Outlined.Tab) { vm.newTab() })
+        add(c(vm.str(R.string.action_duplicate_tab), vm.str(R.string.palette_duplicate_tab_desc), null, Icons.Outlined.CopyAll) { vm.duplicateTab(s.activeId) })
+        add(c(vm.str(R.string.action_close_tab), vm.str(R.string.palette_close_tab_desc), "Ctrl+W", Icons.Outlined.Tab) { vm.closeTab(tab.id) })
+        if (s.tabs.size > 1) {
+            add(c(vm.str(R.string.action_close_other_tabs), vm.str(R.string.palette_close_other_tabs_desc), null, Icons.Outlined.Close) { vm.closeOtherTabs(s.activeId) })
+        }
+        if (activeTabIdx in 0 until s.tabs.lastIndex) {
+            add(c(vm.str(R.string.action_close_tabs_right), vm.str(R.string.palette_close_tabs_right_desc), null, Icons.Outlined.Close) { vm.closeTabsToRight(s.activeId) })
+        }
+        add(c(vm.str(R.string.palette_reopen_closed_tab), vm.str(R.string.palette_reopen_closed_tab_desc), "Ctrl+Shift+T", Icons.Outlined.History) { vm.reopenClosedTab() })
+        if (canMoveVisuallyLeft) {
+            add(c(vm.str(R.string.action_move_tab_left), vm.str(R.string.palette_move_tab_left_desc), "Ctrl+Shift+PgUp", Icons.AutoMirrored.Outlined.ArrowBack) { vm.moveTabBy(s.activeId, leftDelta) })
+        }
+        if (activeTabIdx > 0 && s.tabs.size > 2) {
+            add(c(vm.str(R.string.action_move_tab_start), vm.str(R.string.palette_move_tab_start_desc), null, Icons.AutoMirrored.Outlined.ArrowBack) { vm.moveTabToEdge(s.activeId, toEnd = false) })
+        }
+        if (canMoveVisuallyRight) {
+            add(c(vm.str(R.string.action_move_tab_right), vm.str(R.string.palette_move_tab_right_desc), "Ctrl+Shift+PgDn", Icons.AutoMirrored.Outlined.ArrowForward) { vm.moveTabBy(s.activeId, rightDelta) })
+        }
+        if (activeTabIdx in 0 until s.tabs.lastIndex && s.tabs.size > 2) {
+            add(c(vm.str(R.string.action_move_tab_end), vm.str(R.string.palette_move_tab_end_desc), null, Icons.AutoMirrored.Outlined.ArrowForward) { vm.moveTabToEdge(s.activeId, toEnd = true) })
+        }
+        add(c(vm.str(R.string.action_new_folder), vm.str(R.string.palette_new_folder_desc), "Ctrl+Shift+N", Icons.Outlined.CreateNewFolder) { vm.requestNewItem(true) })
+        add(c(vm.str(R.string.action_new_text_file), vm.str(R.string.palette_new_text_file_desc), "Ctrl+Shift+M", Icons.AutoMirrored.Outlined.NoteAdd) { vm.requestNewItem(false) })
+        if (!FsPath.isReadOnly(tab.path)) {
+            add(c(vm.str(R.string.action_new_empty_file_ellipsis), "Create an empty file", null, Icons.Outlined.InsertDriveFile) { vm.requestNewItem(NewItemKind.EmptyFile) })
+            add(c(vm.str(R.string.action_new_html_file_ellipsis), "Create an HTML file", null, Icons.Outlined.Code) { vm.requestNewItem(NewItemKind.Html) })
+            if (FsPath.isLocalFile(tab.path)) {
+                vm.newTemplates.forEach { (t, _) ->
+                    add(c(vm.str(R.string.palette_new_from_template, t.name), "Create a file from this template", null, Icons.Outlined.Description) { vm.requestNewItem(NewItemKind.Template(t.source, t.ext, t.name)) })
+                }
+                add(c(vm.str(R.string.action_new_link_url_ellipsis), "Create a link to a web address", null, Icons.Outlined.Link) { vm.requestNewItem(NewItemKind.LinkUrl) })
+                add(c(vm.str(R.string.action_new_link_path_ellipsis), "Create a symbolic link", null, Icons.Outlined.FileOpen) { vm.requestNewItem(NewItemKind.LinkPath) })
+            }
+        }
+        add(c(vm.str(R.string.action_copy), vm.str(R.string.palette_copy_desc), "Ctrl+C", Icons.Outlined.ContentCopy) { vm.copy() })
+        add(c(vm.str(R.string.action_cut), vm.str(R.string.palette_cut_desc), "Ctrl+X", Icons.Outlined.ContentCut) { vm.cut() })
+        add(c(vm.str(R.string.action_paste), vm.str(R.string.palette_paste_desc), "Ctrl+V", Icons.Outlined.ContentPaste) { vm.paste() })
+        add(c(vm.str(R.string.action_duplicate), vm.str(R.string.palette_duplicate_desc), "Ctrl+D", Icons.Outlined.CopyAll) { vm.duplicate() })
+        add(c(vm.str(R.string.action_rename), vm.str(R.string.palette_rename_desc), "F2", Icons.Outlined.Edit) { vm.requestRename() })
+        add(c(vm.str(R.string.palette_batch_rename), vm.str(R.string.palette_batch_rename_desc), "Ctrl+Shift+R", Icons.Outlined.DriveFileRenameOutline) { vm.requestBatchRename() })
+        add(c(vm.str(R.string.palette_move_to_trash), vm.str(R.string.palette_move_to_trash_desc), "Del", Icons.Outlined.Delete) { vm.requestDelete() })
+        add(c(vm.str(R.string.action_delete_permanently), vm.str(R.string.palette_delete_permanently_desc), "Shift+Del", Icons.Outlined.DeleteForever) { vm.requestDelete(true) })
+        add(c(vm.str(R.string.action_compress_to_zip), vm.str(R.string.palette_compress_desc), null, Icons.Outlined.Archive) { vm.requestCompress() })
+        add(c(vm.str(R.string.action_copy_path), vm.str(R.string.palette_copy_path_desc), "Ctrl+Shift+C", Icons.Outlined.Link) { vm.copyPathToClipboard() })
+        add(c(vm.str(R.string.action_quick_look), vm.str(R.string.palette_quick_look_desc), "Space", Icons.Outlined.Preview) { vm.toggleQuickLook() })
+        add(c(vm.str(R.string.action_properties), vm.str(R.string.palette_properties_desc), "Ctrl+I", Icons.Outlined.Info) { vm.showProperties() })
+        add(c(vm.str(R.string.action_undo), vm.str(R.string.palette_undo_desc), "Ctrl+Z", Icons.AutoMirrored.Outlined.Undo) { vm.undo() })
+        add(c(vm.str(R.string.action_redo), vm.str(R.string.palette_redo_desc), "Ctrl+Y", Icons.AutoMirrored.Outlined.Redo) { vm.redo() })
+        add(c(vm.str(R.string.action_select_all), vm.str(R.string.palette_select_all_desc), "Ctrl+A", Icons.Outlined.SelectAll) { vm.selectAll() })
+        add(c(vm.str(R.string.palette_invert_selection), vm.str(R.string.palette_invert_selection_desc), "Ctrl+Shift+I", Icons.Outlined.SelectAll) { vm.invertSelection() })
+        add(c(vm.str(R.string.palette_clear_selection), vm.str(R.string.palette_clear_selection_desc), "Ctrl+Shift+A", Icons.Outlined.SelectAll) { vm.clearSelection() })
+        add(c(vm.str(R.string.action_details_view), vm.str(R.string.palette_details_view_desc), "Ctrl+1", Icons.AutoMirrored.Outlined.ViewList) { vm.setViewMode(ViewMode.Details) })
+        add(c(vm.str(R.string.action_grid_view), vm.str(R.string.palette_grid_view_desc), "Ctrl+2", Icons.Outlined.GridView) { vm.setViewMode(ViewMode.Grid) })
+        add(c(vm.str(R.string.action_columns_view), vm.str(R.string.palette_columns_view_desc), "Ctrl+3", Icons.Outlined.ViewColumn) { vm.setViewMode(ViewMode.Columns) })
+        add(c(vm.str(R.string.action_list_view), vm.str(R.string.palette_list_view_desc), null, Icons.Outlined.ViewHeadline) { vm.setViewMode(ViewMode.List) })
+        add(c(if (s.dualPane) vm.str(R.string.action_close_dual_pane) else vm.str(R.string.action_dual_pane), vm.str(R.string.palette_dual_pane_desc), "Ctrl+4 / F3", Icons.Outlined.VerticalSplit) { vm.toggleDualPane() })
+        if (s.dualPane) {
+            add(c(vm.str(R.string.palette_switch_pane), vm.str(R.string.palette_switch_pane_desc), "Tab", Icons.Outlined.SwapHoriz) { vm.switchPane() })
+            add(c(vm.str(R.string.action_copy_to_other_pane), vm.str(R.string.palette_copy_other_pane_desc), "F5", Icons.Outlined.ContentCopy) { vm.transferToOtherPane(false) })
+            add(c(vm.str(R.string.action_move_to_other_pane), vm.str(R.string.palette_move_other_pane_desc), "F6", Icons.AutoMirrored.Outlined.DriveFileMove) { vm.transferToOtherPane(true) })
+        }
+        add(c(vm.str(R.string.palette_show_hidden_files), if (s.showHidden) vm.str(R.string.palette_currently_shown) else vm.str(R.string.palette_currently_hidden), "Ctrl+H", Icons.Outlined.Visibility) { vm.toggleHidden() })
+        add(c(vm.str(R.string.palette_toggle_sidebar), vm.str(R.string.palette_toggle_sidebar_desc), "Ctrl+\\", Icons.AutoMirrored.Outlined.ViewSidebar) { vm.toggleSidebar() })
+        add(c(vm.str(R.string.palette_toggle_details_pane), vm.str(R.string.palette_toggle_details_pane_desc), "Alt+P", Icons.AutoMirrored.Outlined.ViewSidebar) { vm.togglePreview() })
+        add(c(vm.str(R.string.palette_toggle_app_status_bar), vm.str(R.string.palette_app_status_bar_desc), null, Icons.AutoMirrored.Outlined.ViewSidebar) { vm.toggleStatusBar() })
+        add(c(vm.str(R.string.action_back), vm.str(R.string.palette_back_desc), "Alt+←", Icons.AutoMirrored.Outlined.ArrowBack) { vm.back() })
+        add(c(vm.str(R.string.palette_forward), vm.str(R.string.palette_forward_desc), "Alt+→", Icons.AutoMirrored.Outlined.ArrowForward) { vm.forward() })
+        add(c(vm.str(R.string.palette_up_one_level), vm.str(R.string.palette_up_one_level_desc), "Alt+↑", Icons.Outlined.ArrowUpward) { vm.up() })
+        add(c(vm.str(R.string.action_refresh), vm.str(R.string.palette_refresh_desc), if (s.dualPane) "Ctrl+R" else "F5 / Ctrl+R", Icons.Outlined.Refresh) { vm.refresh() })
+        add(c(vm.str(R.string.palette_edit_address), vm.str(R.string.palette_edit_address_desc), "Ctrl+L", Icons.Outlined.Edit) { vm.setAddressEditing(true) })
+        add(c(vm.str(R.string.palette_search), vm.str(R.string.palette_search_desc), "Ctrl+F", Icons.Outlined.Search) { vm.requestSearchFocus() })
+        val pinTargets = tab.selectedEntries(s.showHidden).filter { !it.isServer && !it.isShare && !FsPath.isZip(it.path) && !FsPath.isVirtual(it.path) && !vm.isInTrash(it.path) }.map { it.path }
+        val effectivePinTargets = pinTargets.ifEmpty { listOf(tab.path).filter { !FsPath.isVirtual(it) && !FsPath.isZip(it) && !vm.isInTrash(it) } }
+        val pinned = effectivePinTargets.isNotEmpty() && effectivePinTargets.all { it in s.pins }
+        val pinLabel = when {
+            pinTargets.size > 1 -> if (pinned) vm.str(R.string.palette_unpin_selection) else vm.str(R.string.palette_pin_selection)
+            pinTargets.size == 1 && !tab.selectedEntries(s.showHidden).first().isDir -> if (pinned) vm.str(R.string.palette_unpin_file) else vm.str(R.string.palette_pin_file)
+            else -> if (pinned) vm.str(R.string.palette_unpin_folder) else vm.str(R.string.palette_pin_folder)
+        }
+        add(c(pinLabel, vm.str(R.string.palette_pin_desc), "Ctrl+B", Icons.Outlined.PushPin) { vm.togglePins(effectivePinTargets) })
+        val vis = s.sidebarVisibility
+        if (vis.networkAndCloud) {
+            add(c(vm.str(R.string.palette_connect_server), vm.str(R.string.palette_connect_server_desc), "Ctrl+Shift+K", Icons.Outlined.Dns) { vm.showConnectDialog() })
+        }
+        if (vis.oneDrive) {
+            add(c(vm.str(R.string.palette_connect_onedrive), vm.str(R.string.palette_connect_onedrive_desc), null, Icons.Outlined.Cloud) { vm.showConnectOneDriveDialog() })
+        }
+        if (vis.dropbox) {
+            add(c(vm.str(R.string.palette_connect_dropbox), vm.str(R.string.palette_connect_dropbox_desc), null, Icons.Outlined.Cloud) { vm.showConnectDropboxDialog() })
+        }
+        if (vis.networkAndCloud) {
+            add(c(vm.str(R.string.palette_network), vm.str(R.string.palette_network_desc), null, Icons.Outlined.Dns) { vm.navigate(FsPath.SMB_ROOT) })
+        }
+        add(c(vm.str(R.string.nav_trash), vm.str(R.string.palette_trash_desc), null, Icons.Outlined.Delete) { vm.navigate(FsPath.TRASH_ROOT) })
+        add(c(vm.str(R.string.action_empty_trash), vm.str(R.string.palette_empty_trash_desc), null, Icons.Outlined.DeleteForever) { vm.emptyTrash() })
+        listOf(
+            SortKey.Name to "name",
+            SortKey.Modified to "date modified",
+            SortKey.Type to "type",
+            SortKey.Size to "size",
+            SortKey.Tags to "tags",
+            SortKey.Permissions to "permissions",
+        ).filter { (k, _) -> s.isSortKeyAvailable(k, tab.viewMode) }.forEach { (k, l) ->
+            add(c("Sort by $l", "Order items by $l", null, Icons.Outlined.SortByAlpha) { vm.setSort(k, if (tab.sortKey == k) tab.sortAsc else true) })
+        }
+        add(c(vm.str(R.string.action_open_in_new_window), vm.str(R.string.palette_new_window_desc), "Ctrl+N", Icons.Outlined.Web) { vm.newWindow() })
+        add(c(vm.str(R.string.palette_zoom_in), vm.str(R.string.palette_zoom_in_desc), "Ctrl+=", Icons.Outlined.ZoomIn) { vm.zoomBy(1) })
+        add(c(vm.str(R.string.palette_zoom_out), vm.str(R.string.palette_zoom_out_desc), "Ctrl+-", Icons.Outlined.ZoomOut) { vm.zoomBy(-1) })
+        add(c(vm.str(R.string.palette_reset_zoom), vm.str(R.string.palette_reset_zoom_desc, (s.zoom * 100).toInt()), "Ctrl+0", Icons.Outlined.ZoomIn) { vm.zoomBy(0) })
+        add(c(vm.str(R.string.palette_cycle_theme), vm.str(R.string.palette_cycle_theme_desc, s.theme.label), null, Icons.Outlined.Contrast) { vm.cycleTheme() })
+        add(c(vm.str(R.string.palette_locate_folder), vm.str(R.string.palette_locate_folder_desc), "Alt+Shift+L", Icons.Outlined.MyLocation) { vm.locateInTree() })
+        add(c(vm.str(R.string.palette_collapse_tree), vm.str(R.string.palette_collapse_tree_desc), null, Icons.Outlined.UnfoldLess) { vm.collapseTree() })
+        add(c(vm.str(R.string.nav_recents), vm.str(R.string.palette_recents_desc), null, Icons.Outlined.History) { vm.navigate(FsPath.RECENTS_ROOT) })
+        if (tab.path == FsPath.RECENTS_ROOT) {
+            RecentsFilter.CATEGORIES.forEach { cat ->
+                val catLabel = vm.str(cat.labelRes())
+                add(
+                    c(
+                        vm.str(R.string.palette_filter_recents, catLabel),
+                        vm.str(R.string.palette_filter_recents_desc, catLabel),
+                        null,
+                        Icons.Outlined.History,
+                    ) { vm.setRecentsFilter(tab.recentsFilter.copy(category = cat), tab.id) },
+                )
+            }
+            if (!tab.recentsFilter.isDefault) {
+                add(
+                    c(
+                        vm.str(R.string.palette_clear_recents_filters),
+                        vm.str(R.string.palette_clear_recents_filters_desc),
+                        null,
+                        Icons.Outlined.Refresh,
+                    ) { vm.setRecentsFilter(RecentsFilter(), tab.id) },
+                )
+            }
+        }
+        add(c(vm.str(R.string.nav_starred), vm.str(R.string.palette_starred_desc), null, Icons.Outlined.StarOutline) { vm.navigate(FsPath.STARRED_ROOT) })
+        add(c(vm.str(R.string.palette_toggle_star), vm.str(R.string.palette_toggle_star_desc), null, Icons.Outlined.StarOutline) { vm.toggleStar() })
+        if (vis.colorTags) {
+            ColorTag.entries.forEach { t ->
+                add(c("Tag: ${t.label}", "Toggle the ${t.label} color tag on the selection", null, Icons.AutoMirrored.Outlined.Label) { vm.toggleTag(t) })
+                add(c("Show ${t.label} items", "Open the ${t.label} color tag view", null, Icons.Filled.Circle) { vm.navigate(FsPath.tagPath(t)) })
+            }
+        }
+        add(c(if (s.modifiedColumn) vm.str(R.string.palette_hide_modified_column) else vm.str(R.string.palette_show_modified_column), vm.str(R.string.palette_details_column_desc), null, Icons.Outlined.History) { vm.toggleModifiedColumn() })
+        add(c(if (s.typeColumn) vm.str(R.string.palette_hide_type_column) else vm.str(R.string.palette_show_type_column), vm.str(R.string.palette_details_column_desc), null, Icons.Outlined.ViewColumn) { vm.toggleTypeColumn() })
+        add(c(if (s.sizeColumn) vm.str(R.string.palette_hide_size_column) else vm.str(R.string.palette_show_size_column), vm.str(R.string.palette_details_column_desc), null, Icons.Outlined.ViewHeadline) { vm.toggleSizeColumn() })
+        add(c(if (s.tagsColumn) vm.str(R.string.palette_hide_tags_column) else vm.str(R.string.palette_show_tags_column), vm.str(R.string.palette_details_column_desc), null, Icons.AutoMirrored.Outlined.Label) { vm.toggleTagsColumn() })
+        add(c(if (s.permsColumn) vm.str(R.string.palette_hide_perms_column) else vm.str(R.string.palette_show_perms_column), vm.str(R.string.palette_details_column_desc), null, Icons.Outlined.Lock) { vm.togglePermsColumn() })
+        if (tab.viewMode == ViewMode.Details) {
+            val visibleCols = s.displayedMetadataColumns
+            visibleCols.forEachIndexed { idx, col ->
+                val label = col.headerLabel
+                if (idx > 0) {
+                    add(c(vm.str(R.string.palette_move_column_left, label), vm.str(R.string.palette_move_column_desc, label), null, Icons.AutoMirrored.Outlined.ArrowBack) { vm.moveColumn(col, -1) })
+                }
+                if (idx < visibleCols.lastIndex) {
+                    add(c(vm.str(R.string.palette_move_column_right, label), vm.str(R.string.palette_move_column_desc, label), null, Icons.AutoMirrored.Outlined.ArrowForward) { vm.moveColumn(col, 1) })
+                }
+            }
+        }
+        add(c(vm.str(R.string.action_reset_columns), vm.str(R.string.palette_reset_columns_desc), null, Icons.Outlined.Refresh) { vm.resetColumns() })
+        if (SharedUi.uiPrefs.value.openTerminalHere && FsPath.isLocalFile(tab.path) && !FsPath.isVirtual(tab.path) && !FsPath.isZip(tab.path)) {
+            add(c(vm.str(R.string.action_open_terminal_here), "Open a terminal in this folder", "Alt+Shift+F4", Icons.Outlined.Terminal) { vm.openTerminalHere() })
+        }
+        val one = tab.selectedEntries(s.showHidden).singleOrNull()
+        if (one != null && vm.canOpenWith(one)) add(c(vm.str(R.string.action_open_with), vm.str(R.string.palette_open_with_desc, one.name), null, Icons.Outlined.AppRegistration) { vm.openWith() })
+        if (one != null && vm.isBrowsableArchive(one)) {
+            add(c(vm.str(R.string.action_browse_archive), vm.str(R.string.palette_browse_archive_desc, one.name), null, Icons.Outlined.FolderZip) { vm.browseArchive(one.path) })
+            add(c(vm.str(R.string.action_extract_archive_here), vm.str(R.string.palette_extract_one_desc, one.name), null, Icons.Outlined.Unarchive) { vm.extractSelection() })
+        } else if (tab.selectedEntries(s.showHidden).any { vm.isBrowsableArchive(it) }) {
+            add(c(vm.str(R.string.action_extract_archive_here), vm.str(R.string.palette_extract_many_desc), null, Icons.Outlined.Unarchive) { vm.extractSelection() })
+        }
+        if (one != null && (tab.searchResults != null || FsPath.isCollection(tab.path))) {
+            add(c("Show in enclosing folder", "Go to the folder that contains ${one.name}", null, Icons.Outlined.FindInPage) { vm.showInEnclosingFolder(one.path) })
+        }
+        add(c(vm.str(R.string.action_settings), vm.str(R.string.palette_settings_desc), "Ctrl+,", Icons.Outlined.Settings) { vm.showSettings() })
+        add(c(vm.str(R.string.action_customize_sidebar), vm.str(R.string.palette_customize_sidebar_desc), null, Icons.Outlined.Settings) { vm.showSettings(com.droid.wayfinder.data.browse.SettingsSection.Integrations) })
+        add(c("Keyboard shortcuts", "Show all shortcuts", "F1", Icons.Outlined.Keyboard) { vm.showDialog(Dialog.Shortcuts) })
+        add(c("About Wayfinder", "Version and open-source licenses", null, Icons.Outlined.Info) { vm.showDialog(Dialog.About) })
+    }
+}
+
+/** "Jump to" targets: pinned, recent and storage roots, plus sub-folders of the current folder. */
+fun paletteFolders(vm: BrowserViewModel, s: AppState): List<PaletteItem> {
+    val seen = HashSet<String>()
+    val out = ArrayList<PaletteItem>()
+    fun add(path: String, kind: String) {
+        if (!seen.add(path)) return
+        out += PaletteItem(s.titleOf(path), "$kind • $path", null, Icons.Outlined.Folder) { vm.navigate(path) }
+    }
+    val vis = s.sidebarVisibility
+    s.pins.forEach { add(it, vm.str(R.string.pinned_section)) }
+    s.roots.forEach { add(it.path, vm.str(R.string.palette_kind_storage)) }
+    if (vis.oneDrive) s.oneDriveAccounts.forEach { add(it.rootPath, vm.str(R.string.palette_kind_onedrive)) }
+    if (vis.dropbox) s.dropboxAccounts.forEach { add(it.rootPath, vm.str(R.string.palette_kind_dropbox)) }
+    s.recentFolders.forEach { add(it, vm.str(R.string.nav_recents)) }
+    s.active.visible(s.showHidden).filter { it.isDir && !it.isServer }.forEach { add(it.path, vm.str(R.string.palette_kind_current_folder)) }
+    return out
+}
+
+@Composable
+fun CommandPalette(
+    vm: BrowserViewModel,
+    s: AppState,
+) {
+    val cs = MaterialTheme.colorScheme
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var query by remember { mutableStateOf("") }
+    var index by remember { mutableIntStateOf(0) }
+    val fr = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val commands = remember(
+        s.tabs,
+        s.activeId,
+        s.active.path,
+        s.active.entries,
+        s.active.recentsFilter,
+        s.active.selection,
+        s.active.viewMode,
+        s.active.sortKey,
+        s.active.sortAsc,
+        s.dualPane,
+        s.pins,
+        s.oneDriveAccounts,
+        s.dropboxAccounts,
+        s.recentFolders,
+        s.showHidden,
+        s.theme,
+        s.zoom,
+        s.modifiedColumn,
+        s.typeColumn,
+        s.sizeColumn,
+        s.tagsColumn,
+        s.permsColumn,
+        s.columnOrder,
+        s.columnWidths,
+        s.sidebarVisibility,
+        s.activeDetailsWidthDp,
+        s.activeFontScale,
+        s.statusBarVisible,
+        isRtl,
+    ) {
+        paletteCommands(vm, s, isRtl) to paletteFolders(vm, s)
+    }
+    val results = remember(query, commands) {
+        val (cmds, folders) = commands
+        if (query.isBlank()) cmds + folders.take(12)
+        else (cmds + folders).mapNotNull { item ->
+            val score = fuzzyScore(query, item.name)?.plus(100) ?: fuzzyScore(query, item.description)?.minus(200)
+            score?.let { item to it }
+        }.sortedByDescending { it.second }.map { it.first }.take(60)
+    }
+    LaunchedEffect(Unit) { fr.requestFocus() }
+    LaunchedEffect(Unit) { vm.prefetchTemplates() }
+    LaunchedEffect(results) { index = 0; if (results.isNotEmpty()) listState.scrollToItem(0) }
+    LaunchedEffect(index) {
+        val info = listState.layoutInfo.visibleItemsInfo
+        if (info.isNotEmpty() && (index <= info.first().index || index >= info.last().index)) listState.animateScrollToItem((index - 3).coerceAtLeast(0))
+    }
+    fun run(item: PaletteItem) { vm.closePalette(); item.action() }
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
+            .clickable(remember { MutableInteractionSource() }, indication = null) { vm.closePalette() },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Surface(
+            Modifier.padding(top = 72.dp, start = 24.dp, end = 24.dp).widthIn(max = 640.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh, shadowElevation = 12.dp,
+        ) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant)
+                    Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text(stringResource(R.string.palette_placeholder), style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
+                        BasicTextField(
+                            query, { query = it },
+                            Modifier.fillMaxWidth().focusRequester(fr)
+                                .onFocusChanged { vm.setTextFocus(it.isFocused) }
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (e.key) {
+                                        Key.DirectionDown -> { if (results.isNotEmpty()) index = (index + 1) % results.size; true }
+                                        Key.DirectionUp -> { if (results.isNotEmpty()) index = (index - 1).mod(results.size); true }
+                                        Key.PageDown -> { index = (index + 8).coerceAtMost((results.size - 1).coerceAtLeast(0)); true }
+                                        Key.PageUp -> { index = (index - 8).coerceAtLeast(0); true }
+                                        Key.Enter, Key.NumPadEnter -> { results.getOrNull(index)?.let { run(it) }; true }
+                                        Key.Escape -> { vm.closePalette(); true }
+                                        Key.Tab -> true
+                                        else -> false
+                                    }
+                                },
+                            singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                            cursorBrush = SolidColor(cs.primary),
+                        )
+                    }
+                }
+                HorizontalDivider(color = cs.outlineVariant)
+                if (results.isEmpty()) {
+                    Text(stringResource(R.string.palette_empty), Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                } else LazyColumn(Modifier.heightIn(max = 420.dp).fillMaxWidth(), listState) {
+                    itemsIndexed(results) { i, item ->
+                        val sel = i == index
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp).clip(RoundedCornerShape(12.dp))
+                                .background(if (sel) cs.secondaryContainer else Color.Transparent)
+                                .clickable { run(item) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(item.icon, null, Modifier.size(20.dp), tint = if (sel) cs.onSecondaryContainer else cs.onSurfaceVariant)
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (sel) cs.onSecondaryContainer else cs.onSurface)
+                                Text(item.description, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = cs.onSurfaceVariant)
+                            }
+                            if (item.shortcut != null) Text(item.shortcut, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

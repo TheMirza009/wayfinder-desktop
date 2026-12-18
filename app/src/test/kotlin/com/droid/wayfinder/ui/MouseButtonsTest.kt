@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.droid.wayfinder.ui.list.mouseGestures
 
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class MouseButtonsTest {

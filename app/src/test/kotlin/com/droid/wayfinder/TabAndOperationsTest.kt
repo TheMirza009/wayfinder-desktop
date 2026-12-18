@@ -3,14 +3,14 @@
 
 package com.droid.wayfinder
 
-import com.droid.wayfinder.data.Conflict
-import com.droid.wayfinder.data.FileEntry
-import com.droid.wayfinder.data.FileOperations
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.TrashManager
-import com.droid.wayfinder.data.Trashed
-import com.droid.wayfinder.ui.TabState
+import com.droid.wayfinder.data.fs.Conflict
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.fs.TrashManager
+import com.droid.wayfinder.data.fs.Trashed
+import com.droid.wayfinder.ui.browser.TabState
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking

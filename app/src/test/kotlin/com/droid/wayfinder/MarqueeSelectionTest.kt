@@ -3,11 +3,11 @@
 
 package com.droid.wayfinder
 
-import com.droid.wayfinder.data.MarqueeMode
-import com.droid.wayfinder.data.MarqueeRect
-import com.droid.wayfinder.data.MarqueeSession
-import com.droid.wayfinder.data.applyMarqueeMode
-import com.droid.wayfinder.data.marqueeAutoScrollSpeedPxPerSec
+import com.droid.wayfinder.data.browse.MarqueeMode
+import com.droid.wayfinder.data.browse.MarqueeRect
+import com.droid.wayfinder.data.browse.MarqueeSession
+import com.droid.wayfinder.data.browse.applyMarqueeMode
+import com.droid.wayfinder.data.browse.marqueeAutoScrollSpeedPxPerSec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

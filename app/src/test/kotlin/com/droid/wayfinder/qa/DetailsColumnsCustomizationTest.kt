@@ -31,23 +31,23 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.ColorTag
-import com.droid.wayfinder.data.DEFAULT_COLUMN_WIDTHS
-import com.droid.wayfinder.data.DEFAULT_METADATA_COLUMNS
-import com.droid.wayfinder.data.MAX_COLUMN_WIDTH_DP
-import com.droid.wayfinder.data.MIN_COLUMN_WIDTH_DP
-import com.droid.wayfinder.data.MIN_NAME_COLUMN_WIDTH_DP
-import com.droid.wayfinder.data.Settings
-import com.droid.wayfinder.data.SortKey
-import com.droid.wayfinder.data.ViewMode
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.ContentCard
-import com.droid.wayfinder.ui.MenuEntry
-import com.droid.wayfinder.ui.Toolbar
-import com.droid.wayfinder.ui.columnsMenu
-import com.droid.wayfinder.ui.paletteCommands
+import com.droid.wayfinder.data.browse.ColorTag
+import com.droid.wayfinder.data.browse.DEFAULT_COLUMN_WIDTHS
+import com.droid.wayfinder.data.browse.DEFAULT_METADATA_COLUMNS
+import com.droid.wayfinder.data.browse.MAX_COLUMN_WIDTH_DP
+import com.droid.wayfinder.data.browse.MIN_COLUMN_WIDTH_DP
+import com.droid.wayfinder.data.browse.MIN_NAME_COLUMN_WIDTH_DP
+import com.droid.wayfinder.data.settings.Settings
+import com.droid.wayfinder.data.browse.SortKey
+import com.droid.wayfinder.data.browse.ViewMode
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.list.ContentCard
+import com.droid.wayfinder.ui.list.MenuEntry
+import com.droid.wayfinder.ui.chrome.Toolbar
+import com.droid.wayfinder.ui.list.columnsMenu
+import com.droid.wayfinder.ui.chrome.paletteCommands
 import com.droid.wayfinder.ui.theme.WayfinderTheme
-import com.droid.wayfinder.ui.visibleColumnsForWidth
+import com.droid.wayfinder.ui.list.visibleColumnsForWidth
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -419,7 +419,7 @@ class DetailsColumnsCustomizationTest {
             WayfinderTheme(false) {
                 Box(Modifier.size(width = 960.dp, height = 640.dp)) {
                     Toolbar(harness.vm, s)
-                    com.droid.wayfinder.ui.Dialogs(harness.vm, s)
+                    com.droid.wayfinder.ui.dialogs.Dialogs(harness.vm, s)
                 }
             }
         }

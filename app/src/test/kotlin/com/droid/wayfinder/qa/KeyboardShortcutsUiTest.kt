@@ -15,10 +15,10 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeysDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.ViewMode
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.Dialog
-import com.droid.wayfinder.ui.UiEvent
+import com.droid.wayfinder.data.browse.ViewMode
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.browser.UiEvent
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -71,16 +71,16 @@ class KeyboardShortcutsUiTest {
         h.vm.navigate(h.pathOf("A")); idle()
         key(Key.T, ctrl = true); h.vm.navigate(h.pathOf("B")); idle()
         assertEquals(3, h.s.tabs.size)
-        key(Key.Tab, ctrl = true); assertEquals("Ctrl+Tab wraps", com.droid.wayfinder.data.FsPath.RECENTS_ROOT, h.s.active.path)
+        key(Key.Tab, ctrl = true); assertEquals("Ctrl+Tab wraps", com.droid.wayfinder.data.fs.FsPath.RECENTS_ROOT, h.s.active.path)
         key(Key.Tab, ctrl = true, shift = true); assertEquals("Ctrl+Shift+Tab", h.pathOf("B"), h.s.active.path)
         key(Key.PageUp, ctrl = true); assertEquals("Ctrl+PgUp", h.pathOf("A"), h.s.active.path)
         key(Key.PageDown, ctrl = true); assertEquals("Ctrl+PgDn", h.pathOf("B"), h.s.active.path)
-        key(Key.One, alt = true); assertEquals("Alt+1", com.droid.wayfinder.data.FsPath.RECENTS_ROOT, h.s.active.path)
+        key(Key.One, alt = true); assertEquals("Alt+1", com.droid.wayfinder.data.fs.FsPath.RECENTS_ROOT, h.s.active.path)
         key(Key.Nine, alt = true); assertEquals("Alt+9 = last", h.pathOf("B"), h.s.active.path)
         key(Key.W, ctrl = true); assertEquals("Ctrl+W", 2, h.s.tabs.size)
         key(Key.T, ctrl = true, shift = true); assertEquals("Ctrl+Shift+T", h.pathOf("B"), h.s.active.path)
         assertEquals(3, h.s.tabs.size)
-        key(Key.N, ctrl = true); assertEquals("Ctrl+N", com.droid.wayfinder.data.FsPath.RECENTS_ROOT, h.events.filterIsInstance<UiEvent.NewWindow>().single().path)
+        key(Key.N, ctrl = true); assertEquals("Ctrl+N", com.droid.wayfinder.data.fs.FsPath.RECENTS_ROOT, h.events.filterIsInstance<UiEvent.NewWindow>().single().path)
         key(Key.K, ctrl = true); assertTrue("Ctrl+K", h.s.paletteOpen)
         key(Key.K, ctrl = true); assertFalse("Ctrl+K toggles", h.s.paletteOpen)
     }

@@ -3,14 +3,14 @@
 
 package com.droid.wayfinder.security
 
-import com.droid.wayfinder.data.FileInfo
-import com.droid.wayfinder.data.FileOperations
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.TrashManager
-import com.droid.wayfinder.data.Trashed
-import com.droid.wayfinder.data.WebDavXml
+import com.droid.wayfinder.data.fs.FileInfo
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.fs.TrashManager
+import com.droid.wayfinder.data.fs.Trashed
+import com.droid.wayfinder.data.remote.WebDavXml
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -96,7 +96,7 @@ class FileSystemSecurityTest {
         val (bytes, _) = ops.measure(listOf(src.path))
         assertEquals("linked folders are not measured", 4L, bytes)
         val out = File(sandbox, "out").apply { mkdirs() }
-        ops.transfer(listOf(src.path), out.path, move = false, conflict = com.droid.wayfinder.data.Conflict.KeepBoth) {}
+        ops.transfer(listOf(src.path), out.path, move = false, conflict = com.droid.wayfinder.data.fs.Conflict.KeepBoth) {}
         assertEquals("data", File(out, "src/f.txt").readText())
         assertFalse("nested linked folder not copied", File(out, "src/victim/precious.txt").exists())
         // Moving (= copy + delete across file systems here is a rename, so force the copy path via duplicate).
@@ -119,7 +119,7 @@ class FileSystemSecurityTest {
     @Test
     fun uniqueNameIsBounded() {
         // A file system claiming every name exists (hostile server) must not hang the app.
-        val always = object : com.droid.wayfinder.data.FileSystem by local {
+        val always = object : com.droid.wayfinder.data.fs.FileSystem by local {
             override fun exists(path: String) = true
         }
         val o = FileOperations(FileRepository(always, always, null))

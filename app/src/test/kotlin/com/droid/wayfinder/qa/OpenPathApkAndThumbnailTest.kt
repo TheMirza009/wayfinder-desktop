@@ -16,12 +16,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.MainActivity
 import com.droid.wayfinder.R
-import com.droid.wayfinder.data.CacheJanitor
-import com.droid.wayfinder.data.FileEntry
-import com.droid.wayfinder.data.FsPath
+import com.droid.wayfinder.data.settings.CacheJanitor
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.data.fs.FsPath
 import com.droid.wayfinder.data.SystemDocumentsBridge
-import com.droid.wayfinder.data.ZipFileSystem
-import com.droid.wayfinder.ui.BrowserViewModel
+import com.droid.wayfinder.data.archive.ZipFileSystem
+import com.droid.wayfinder.ui.browser.BrowserViewModel
 import kotlinx.coroutines.runBlocking
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream

@@ -3,7 +3,7 @@
 
 package com.droid.wayfinder.qa
 
-import com.droid.wayfinder.data.CacheJanitor
+import com.droid.wayfinder.data.settings.CacheJanitor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

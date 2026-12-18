@@ -123,7 +123,7 @@ From the 1 ms sampler, for events over 12 ms, top 12 methods per phase (see §1,
 | Sidebar hover, marquee, click, Details wheel | ≤ 1 % | ≤ 12 % | ≤ 6 % | 81–95 % | – |
 
 **What this shows**
-- **Fast wheel in Details:** the rows that enter the view are composed and their text laid out inside the scroll frame, in the glide's `scrollBy` ([Gestures.kt:886](../app/src/main/kotlin/com/droid/wayfinder/ui/Gestures.kt#L886)). S5, S6 and S9 fix it.
+- **Fast wheel in Details:** the rows that enter the view are composed and their text laid out inside the scroll frame, in the glide's `scrollBy` ([Gestures.kt:886](../app/src/main/kotlin/com/droid/wayfinder/ui/list/Gestures.kt#L886)). S5, S6 and S9 fix it.
 - **Arrow keys:** each key recomposes the whole window (M3, M4), and the redraw that follows is expensive (M11). S4, S7 and S8 fix it.
 - **First menu:** classes load from the jar, and the GPU draws its shapes for the first time. S14 fixes it.
 - **Everything else:** the long events are mostly normal vsync waits, not work.
@@ -155,36 +155,36 @@ From the 1 ms sampler, for events over 12 ms, top 12 methods per phase (see §1,
 
 **M3. The whole app state reaches every region and every row.**
 - **The fan-out:**
-  - `AppRoot` collects `vm.state` ([AppRoot.kt:261](../app/src/main/kotlin/com/droid/wayfinder/ui/AppRoot.kt#L261)) and passes the whole `AppState` to `TitleBar`, `Toolbar`, `Sidebar`, `ContentCard`, `PreviewPane`, `QuickLook`, `CommandPalette` and `Dialogs`.
-  - `EntryRow` and `GridCell` take both `s` and `tab` ([FileList.kt:986](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L986), [FileList.kt:1074](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L1074)), as do `MillerRow`, `TreeItem` and `MarkBadges(s, …)`.
+  - `AppRoot` collects `vm.state` ([AppRoot.kt:261](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/AppRoot.kt#L261)) and passes the whole `AppState` to `TitleBar`, `Toolbar`, `Sidebar`, `ContentCard`, `PreviewPane`, `QuickLook`, `CommandPalette` and `Dialogs`.
+  - `EntryRow` and `GridCell` take both `s` and `tab` ([FileList.kt:986](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L986), [FileList.kt:1074](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L1074)), as do `MillerRow`, `TreeItem` and `MarkBadges(s, …)`.
 - **Why it all recomposes:** the Compose compiler report (strong skipping on) marks `AppState` and `TabState` as runtime-stable, so composables compare them with `equals`. Any change (selection, focus, a toast, progress) makes them unequal, so every region and every visible row recomposes.
 - **Correction to the first version:** the comparison is usually cheap, because `equals` stops at the first field that differs. It walks every entry only when an equal listing arrives as a new list, for example on a refresh; then each visible row compares the whole list.
 - **Evidence:** arrow keys keep the UI thread 70 % busy, and long frames contain `Toolbar` lambdas and `FileEntry.equals < TabState.equals < EntryRow`.
 
 **M4. Every selection change sorts the folder again.**
-- `TabState.visible()` ([TabState.kt:41](../app/src/main/kotlin/com/droid/wayfinder/ui/TabState.kt#L41)) filters and sorts on every call, and has 44 callers outside `TabState`.
+- `TabState.visible()` ([TabState.kt:41](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/TabState.kt#L41)) filters and sorts on every call, and has 44 callers outside `TabState`.
 - `moveFocus`, `clicked`, `selectAll`, `invertSelection` and `selectedEntries` each call it, then `.map { it.path }` and `indexOf`.
-- The toolbar runs it again on each selection change (`remember(…, tab.selection, …)`, [Toolbar.kt:209](../app/src/main/kotlin/com/droid/wayfinder/ui/Toolbar.kt#L209)), and so do the status bar and the drag checks in `entryInteractions`.
+- The toolbar runs it again on each selection change (`remember(…, tab.selection, …)`, [Toolbar.kt:209](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Toolbar.kt#L209)), and so do the status bar and the drag checks in `entryInteractions`.
 - So one arrow key in a 3,000-file folder costs at least four filters and sorts, plus several 3,000-element lists.
-- `naturalCompare` ([Sorting.kt:12](../app/src/main/kotlin/com/droid/wayfinder/data/Sorting.kt#L12)) allocates two substrings for every run of digits, on every comparison. Sorting by Type builds two `typeLabel` strings per comparison ([Models.kt:218](../app/src/main/kotlin/com/droid/wayfinder/data/Models.kt#L218)).
-- A new listing is sorted on the UI thread ([FileList.kt:212](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L212)).
+- `naturalCompare` ([Sorting.kt:12](../app/src/main/kotlin/com/droid/wayfinder/data/browse/Sorting.kt#L12)) allocates two substrings for every run of digits, on every comparison. Sorting by Type builds two `typeLabel` strings per comparison ([Models.kt:218](../app/src/main/kotlin/com/droid/wayfinder/data/browse/Models.kt#L218)).
+- A new listing is sorted on the UI thread ([FileList.kt:212](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L212)).
 
 **M5. A row costs too much to compose, and it's composed too often.**
 - **The cost, each time a row composes:**
-  - `formatDate` ([FileIcons.kt:134](../app/src/main/kotlin/com/droid/wayfinder/ui/FileIcons.kt#L134)) creates two `Calendar`s and an ICU date format; `DateFormatSymbols` and `GregorianCalendar` appear in the samples.
+  - `formatDate` ([FileIcons.kt:134](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileIcons.kt#L134)) creates two `Calendar`s and an ICU date format; `DateFormatSymbols` and `GregorianCalendar` appear in the samples.
   - `formatSize` creates `NumberFormat`s.
   - `typeLabel`, `kind` and `extension` are recomputed on every access.
   - `visibleColumnsForWidth` runs once per row.
   - A Details row lays out up to six `Text`s.
-  - The row's modifiers come from `@Composable` or `composed {}` factories: `entryInteractions` ([FileList.kt:866](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L866)), `mouseGestures` ([Gestures.kt:131](../app/src/main/kotlin/com/droid/wayfinder/ui/Gestures.kt#L131)), `keyboardFocusableItem` ([FocusCoordinator.kt:168](../app/src/main/kotlin/com/droid/wayfinder/ui/FocusCoordinator.kt#L168)) and `focusRing` ([FocusCoordinator.kt:146](../app/src/main/kotlin/com/droid/wayfinder/ui/FocusCoordinator.kt#L146)).
+  - The row's modifiers come from `@Composable` or `composed {}` factories: `entryInteractions` ([FileList.kt:866](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L866)), `mouseGestures` ([Gestures.kt:131](../app/src/main/kotlin/com/droid/wayfinder/ui/list/Gestures.kt#L131)), `keyboardFocusableItem` ([FocusCoordinator.kt:168](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/FocusCoordinator.kt#L168)) and `focusRing` ([FocusCoordinator.kt:146](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/FocusCoordinator.kt#L146)).
 - **The frequency:** because of M3 and M8, this happens on every state change and every hover frame, not only when a row appears.
 
 **M6. Lazy-list prefetch never runs on desktop.**
 - **Why:** Compose Desktop 1.13 provides `NoOpPlatformPrefetchScheduler` through `LocalPlatformPrefetchScheduler`. Foundation's `rememberDefaultPrefetchScheduler` uses whatever that local holds, so neither the classic prefetch nor the default cache window does anything.
-- **Effect:** every row that enters the view is composed, measured and laid out inside the scroll frame. In fast wheel in Details, 63 % of long-frame samples are text layout inside the glide's `scrollBy` ([Gestures.kt:886](../app/src/main/kotlin/com/droid/wayfinder/ui/Gestures.kt#L886)).
+- **Effect:** every row that enters the view is composed, measured and laid out inside the scroll frame. In fast wheel in Details, 63 % of long-frame samples are text layout inside the glide's `scrollBy` ([Gestures.kt:886](../app/src/main/kotlin/com/droid/wayfinder/ui/list/Gestures.kt#L886)).
 
 **M7. The wheel glide has no speed limit, and it amplifies hiccups.**
-- `wheelScroll` ([Gestures.kt:854](../app/src/main/kotlin/com/droid/wayfinder/ui/Gestures.kt#L854)) moves `pending × (1 − e^(−dt / 40 ms))` each frame, which is 34 % of the remaining distance at 16.7 ms.
+- `wheelScroll` ([Gestures.kt:854](../app/src/main/kotlin/com/droid/wayfinder/ui/list/Gestures.kt#L854)) moves `pending × (1 − e^(−dt / 40 ms))` each frame, which is 34 % of the remaining distance at 16.7 ms.
 - After a late 33 ms frame it moves 56 %, which brings even more new rows into the next frame: a feedback loop.
 - Fast wheel input can pull a viewport or more of new rows into a single frame.
 
@@ -192,16 +192,16 @@ From the 1 ms sampler, for events over 12 ms, top 12 methods per phase (see §1,
 - **Hover:** `animatedHoverColor` ([Motion.kt:42](../app/src/main/kotlin/com/droid/wayfinder/ui/Motion.kt#L42)) is used in 10 places:
   - `EntryRow`, `GridCell`, `MillerRow`;
   - `HeaderAction`, and `SidebarItem` (which the tree also uses);
-  - the menu rows ([ContextMenus.kt:327](../app/src/main/kotlin/com/droid/wayfinder/ui/ContextMenus.kt#L327));
-  - the tab, add and close buttons ([TitleBar.kt:319](../app/src/main/kotlin/com/droid/wayfinder/ui/TitleBar.kt#L319), [:398](../app/src/main/kotlin/com/droid/wayfinder/ui/TitleBar.kt#L398), [:748](../app/src/main/kotlin/com/droid/wayfinder/ui/TitleBar.kt#L748)).
+  - the menu rows ([ContextMenus.kt:327](../app/src/main/kotlin/com/droid/wayfinder/ui/list/ContextMenus.kt#L327));
+  - the tab, add and close buttons ([TitleBar.kt:319](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/TitleBar.kt#L319), [:398](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/TitleBar.kt#L398), [:748](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/TitleBar.kt#L748)).
 
   Every frame of a 60–110 ms fade recomposes the element; a sidebar sweep keeps the UI thread about 40 % busy.
-- **Tab width:** `animateDpAsState(...).value` ([TitleBar.kt:167](../app/src/main/kotlin/com/droid/wayfinder/ui/TitleBar.kt#L167)) recomposes the whole tab strip on every frame.
+- **Tab width:** `animateDpAsState(...).value` ([TitleBar.kt:167](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/TitleBar.kt#L167)) recomposes the whole tab strip on every frame.
 - **Also:**
-  - the sidebar chevron (`animateFloatAsState`, [Sidebar.kt:848](../app/src/main/kotlin/com/droid/wayfinder/ui/Sidebar.kt#L848));
+  - the sidebar chevron (`animateFloatAsState`, [Sidebar.kt:848](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Sidebar.kt#L848));
   - the scrollbar alpha ([AdaptiveHelpers.kt:439](../app/src/main/kotlin/com/droid/wayfinder/ui/AdaptiveHelpers.kt#L439), [:528](../app/src/main/kotlin/com/droid/wayfinder/ui/AdaptiveHelpers.kt#L528)).
 
-**M9. Position callbacks run on every scroll frame.** `entryInteractions` records each row's bounds with `onGloballyPositioned` ([FileList.kt:903](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L903)), and Details rows add three more ([FileList.kt:1016-1040](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L1016-L1040)). At full width that is about 160 callbacks per frame. Each one computes `boundsInRoot` and writes to a `HashMap`, and `HashMap.putVal` appears in the fast-wheel samples.
+**M9. Position callbacks run on every scroll frame.** `entryInteractions` records each row's bounds with `onGloballyPositioned` ([FileList.kt:903](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L903)), and Details rows add three more ([FileList.kt:1016-1040](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L1016-L1040)). At full width that is about 160 callbacks per frame. Each one computes `boundsInRoot` and writes to a `HashMap`, and `HashMap.putVal` appears in the fast-wheel samples.
 
 **M10. The scrollbar recomposes on every scroll frame.**
 - `VerticalScrollbarTrack` keys a `LaunchedEffect` on `offsetFraction` ([AdaptiveHelpers.kt:518](../app/src/main/kotlin/com/droid/wayfinder/ui/AdaptiveHelpers.kt#L518)), so it relaunches every frame.
@@ -214,8 +214,8 @@ From the 1 ms sampler, for events over 12 ms, top 12 methods per phase (see §1,
 - **What fixes it:** fixing M3 and M4 shrinks both the recomposition and the re-recording. What remains is the cost of drawing the scene (M16).
 
 **M12. First use stalls.**
-- **The stall:** the first context menu blocks for 110–165 ms. The samples show `Inflater` and `defineClass` inside `MenuHost`'s measure ([ContextMenus.kt:761-771](../app/src/main/kotlin/com/droid/wayfinder/ui/ContextMenus.kt#L761-L771)), then the first GPU use.
-- **Why the AOT cache doesn't help:** the training run ([Training.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/Training.kt)) never opens a menu, scrolls, hovers, changes folder, expands the tree, switches tabs or drags a marquee.
+- **The stall:** the first context menu blocks for 110–165 ms. The samples show `Inflater` and `defineClass` inside `MenuHost`'s measure ([ContextMenus.kt:761-771](../app/src/main/kotlin/com/droid/wayfinder/ui/list/ContextMenus.kt#L761-L771)), then the first GPU use.
+- **Why the AOT cache doesn't help:** the training run ([Training.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/Training.kt)) never opens a menu, scrolls, hovers, changes folder, expands the tree, switches tabs or drags a marquee.
 
 **M13. Correction: animations don't lose time on the heavy frame.**
 - **What the first version claimed:** its M10 said the folder fade loses its first third on the heavy frame.
@@ -223,18 +223,18 @@ From the 1 ms sampler, for events over 12 ms, top 12 methods per phase (see §1,
 - **What follows:** the first version's S7, "start animations one frame later", is dropped.
 
 **M14. Thumbnail decoding competes with the UI thread, and finished thumbnails arrive in bursts.**
-- **Decoding:** thumbnails are decoded on `max(2, cores / 2)` = 4 threads of `Dispatchers.IO` ([ThumbnailLoader.kt:50-56](../app/src/main/kotlin/com/droid/wayfinder/ui/ThumbnailLoader.kt#L50-L56)), at normal priority. `Thread.setPriority` does nothing on Linux without root.
-- **Arrival:** each finished thumbnail sets `loaded` ([Thumbnails.kt:61](../app/src/main/kotlin/com/droid/wayfinder/ui/Thumbnails.kt#L61), [:71](../app/src/main/kotlin/com/droid/wayfinder/ui/Thumbnails.kt#L71)). That recomposes its cell, and the first draw uploads a texture. Several can land in one frame.
+- **Decoding:** thumbnails are decoded on `max(2, cores / 2)` = 4 threads of `Dispatchers.IO` ([ThumbnailLoader.kt:50-56](../app/src/main/kotlin/com/droid/wayfinder/ui/list/ThumbnailLoader.kt#L50-L56)), at normal priority. `Thread.setPriority` does nothing on Linux without root.
+- **Arrival:** each finished thumbnail sets `loaded` ([Thumbnails.kt:61](../app/src/main/kotlin/com/droid/wayfinder/ui/list/Thumbnails.kt#L61), [:71](../app/src/main/kotlin/com/droid/wayfinder/ui/list/Thumbnails.kt#L71)). That recomposes its cell, and the first draw uploads a texture. Several can land in one frame.
 
 **M15. A resize recomposes everything on every frame.** Not measured yet; the harness phase didn't work.
-- `BoxWithConstraints`, which works through subcomposition, wraps `FolderView` ([FileList.kt:241](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L241)), `EntryList`, `StatusBar` and the tab strip.
-- `FolderView` writes the pane width into `AppState` on every pixel of a resize (`vm.setActiveDetailsViewport`, [FileList.kt:249-253](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L249-L253)), so M3 then recomposes everything.
+- `BoxWithConstraints`, which works through subcomposition, wraps `FolderView` ([FileList.kt:241](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L241)), `EntryList`, `StatusBar` and the tab strip.
+- `FolderView` writes the pane width into `AppState` on every pixel of a resize (`vm.setActiveDetailsViewport`, [FileList.kt:249-253](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L249-L253)), so M3 then recomposes everything.
 
 **M16. Every frame draws the whole scene again.**
 - **Every frame redraws the full window.**
 - **Layers and clips:** each row has its own layer and rounded clip (`clip(shape)`), and grid cells have two nested rounded clips.
 - **Offscreen drawing:** a layer with alpha below 1 is drawn offscreen.
-  - The folder fade does this for the whole pane on every frame of the fade ([FileList.kt:243](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L243), default compositing).
+  - The folder fade does this for the whole pane on every frame of the fade ([FileList.kt:243](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L243), default compositing).
   - Cut rows do it through `alpha(0.5f)`.
 - **Evidence:** full width misses about 4 times as many frames as half width when scrolling the grid, for similar CPU work per frame. That points at GPU or presentation cost.
 - **Not measured directly yet:** S0 adds an optional GPU timing probe.
@@ -587,11 +587,11 @@ This is still draw-only.
 **Fixes:** M4. **Risk:** L–M. **Needs:** S0.
 
 **Files**
-- `data/Sorting.kt` and `data/Models.kt`.
-- New `data/VisibleEntries.kt`, with `test/.../data/VisibleEntriesTest.kt`.
-- `ui/TabState.kt`.
-- `ui/BrowserViewModel.kt` (priming).
-- `ui/FileList.kt` (status bar).
+- `data/browse/Sorting.kt` and `data/browse/Models.kt`.
+- New `data/browse/VisibleEntries.kt`, with `test/.../data/VisibleEntriesTest.kt`.
+- `ui/browser/TabState.kt`.
+- `ui/browser/BrowserViewModel.kt` (priming).
+- `ui/list/FileList.kt` (status bar).
 
 **Do**
 1. **`naturalCompare` without allocation, and with the same ordering.** Keep the old code in the test as `naturalCompareReference`. Assert that both give the same sign on 10,000 random names, mixing letters, ASCII and non-ASCII digits, leading zeros and empty strings.
@@ -634,7 +634,7 @@ This is still draw-only.
    - Declare them in that order, with the same expressions.
    - Body properties aren't part of `equals`, `hashCode` or `copy`, so behaviour doesn't change.
    - Check that `FileKind.fromName` is pure.
-3. **The memo (`data/VisibleEntries.kt`):**
+3. **The memo (`data/browse/VisibleEntries.kt`):**
    ```kotlin
    /** A filtered, sorted listing and each path's position in it. Immutable. */
    class VisibleEntries(val entries: List<FileEntry>) {
@@ -688,7 +688,7 @@ This is still draw-only.
 
    fun visible(showHidden: Boolean, now: Long = recentsNowMs): List<FileEntry> = visibleEntries(showHidden, now).entries
    ```
-   `TagIndex.marks` is a `@Volatile var` holding an immutable `Marks` that's replaced on every change ([Marks.kt:81](../app/src/main/kotlin/com/droid/wayfinder/data/Marks.kt#L81)), so comparing it by identity is safe.
+   `TagIndex.marks` is a `@Volatile var` holding an immutable `Marks` that's replaced on every change ([Marks.kt:81](../app/src/main/kotlin/com/droid/wayfinder/data/browse/Marks.kt#L81)), so comparing it by identity is safe.
 5. **Rewrite the selection functions on top of `visibleEntries()`.**
    - `clicked`, `moveFocus`, `selectAll`, `invertSelection` and `selectedEntries` use `.paths`, and `.indexOf(path)` in place of `.map { it.path }` and `indexOf`.
    - With a small selection (`selection.size * 8 < entries.size`), `selectedEntries` maps the selected paths to their positions, sorts the positions and returns those entries. Otherwise it filters as it does now.
@@ -717,7 +717,7 @@ This is still draw-only.
 
 **Fixes:** M5 (formatting). **Risk:** L. **Needs:** S4.
 
-**Files:** `ui/FileIcons.kt` (`formatDate`), `data/Sorting.kt` (`formatSize`), `ui/FileList.kt` (the rows and `EntryList`).
+**Files:** `ui/list/FileIcons.kt` (`formatDate`), `data/browse/Sorting.kt` (`formatSize`), `ui/list/FileList.kt` (the rows and `EntryList`).
 
 **Do**
 1. **`formatDate`:** keep one set of formatters per thread and locale, in a `ThreadLocal`, and decide "same year" without creating `Calendar`s:
@@ -762,7 +762,7 @@ This is still draw-only.
 
 **Fixes:** M6. **Risk:** M (internal API, D5). **Needs:** S0; better after S5.
 
-**Files:** new `app/src/main/kotlin/com/droid/wayfinder/ui/FramePrefetch.kt`, `Main.kt`, `ui/FileList.kt` (`ScrollStates`).
+**Files:** new `app/src/main/kotlin/com/droid/wayfinder/ui/FramePrefetch.kt`, `Main.kt`, `ui/list/FileList.kt` (`ScrollStates`).
 
 **Checked in review for Compose 1.13**
 - `androidx.compose.ui.platform.PlatformPrefetchScheduler`, with `scheduleHighPriorityPrefetch(PlatformPrefetchRequest)` and `scheduleLowPriorityPrefetch(PlatformPrefetchRequest)`.
@@ -838,7 +838,7 @@ This is still draw-only.
 2. **Provide it in `Main.kt`, inside each window's content, next to `LocalUiPrefs provides uiPrefs`:** `LocalPlatformPrefetchScheduler provides FramePrefetchScheduler`, with `@OptIn(InternalComposeUiApi::class)`.
    - It must sit below the platform's own provider so that ours wins.
    - Popups inherit it.
-3. **Cache window, in `ScrollStates`** ([FileList.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt), where `LazyListState()` and `LazyGridState()` are created). Add `@OptIn(ExperimentalFoundationApi::class)` if the compiler asks for it.
+3. **Cache window, in `ScrollStates`** ([FileList.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt), where `LazyListState()` and `LazyGridState()` are created). Add `@OptIn(ExperimentalFoundationApi::class)` if the compiler asks for it.
    ```kotlin
    private val RowCacheWindow = LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 0.5f, isNonScrollCachingEnabled = true)
    // LazyListState(cacheWindow = RowCacheWindow), and LazyGridState(cacheWindow = RowCacheWindow)
@@ -869,8 +869,8 @@ This is still draw-only.
 **Fixes:** M3 (rows) and the frequency in M5. **Risk:** M. **Needs:** S1, S4, S5.
 
 **Files**
-- `ui/FileList.kt`: `EntryList`, `EntryRow`, `GridCell`, `MillerRow`, `MarkBadges`, `entryInteractions`, `StatusBar`.
-- `ui/Sidebar.kt`: `TreeItem`.
+- `ui/list/FileList.kt`: `EntryList`, `EntryRow`, `GridCell`, `MillerRow`, `MarkBadges`, `entryInteractions`, `StatusBar`.
+- `ui/chrome/Sidebar.kt`: `TreeItem`.
 - `app/build.gradle.kts`: `testsNotYetPorted`.
 - The five tests below.
 
@@ -927,9 +927,9 @@ This is still draw-only.
 **Fixes:** M3 (window chrome). **Risk:** M. **Needs:** S7.
 
 **Files:**
-- `ui/AppRoot.kt` (~870–924);
-- `ui/Toolbar.kt`, `ui/Sidebar.kt` and `ui/TitleBar.kt`;
-- `ui/FileList.kt` (`StatusBar`, `ContentCard`);
+- `ui/browser/AppRoot.kt` (~870–924);
+- `ui/chrome/Toolbar.kt`, `ui/chrome/Sidebar.kt` and `ui/chrome/TitleBar.kt`;
+- `ui/list/FileList.kt` (`StatusBar`, `ContentCard`);
 - the preview pane.
 
 **Do** one region at a time, with a build and a bench run after each:
@@ -955,7 +955,7 @@ Leave `Dialogs`, `CommandPalette`, `QuickLook` and `MenuHost` on `s`: they're co
 
 **Fixes:** M7. **Risk:** L. **Needs:** S6, so it's measured with prefetch on.
 
-**Files:** `ui/Gestures.kt` (`wheelScroll`, ~846–898).
+**Files:** `ui/list/Gestures.kt` (`wheelScroll`, ~846–898).
 
 **Do**
 ```kotlin
@@ -985,7 +985,7 @@ val step = (pending[0] * (1f - exp(-dtMs / WHEEL_GLIDE_MS))).coerceIn(-maxStep, 
 **Fixes:** M9. **Risk:** M. **Needs:** S7.
 
 **Files:**
-- `ui/FileList.kt`: `entryInteractions` (:903), `EntryRow` (:1016–1040), `RowHandleTracker`;
+- `ui/list/FileList.kt`: `entryInteractions` (:903), `EntryRow` (:1016–1040), `RowHandleTracker`;
 - the rubber-band code: `RubberBandState` and the marquee modifier in `Gestures.kt` (~572).
 
 **Do**
@@ -1032,7 +1032,7 @@ val step = (pending[0] * (1f - exp(-dtMs / WHEEL_GLIDE_MS))).coerceIn(-maxStep, 
 
 **Fixes:** M14. **Risk:** L for the pool, M for `SCHED_IDLE` (D4). **Needs:** S0.
 
-**Files:** `ui/ThumbnailLoader.kt` (`installImageLoader`) and `ui/Thumbnails.kt`. With D4, also a new `platform/ThreadPriority.kt` and `app/build.gradle.kts` (`jvmArgs`).
+**Files:** `ui/list/ThumbnailLoader.kt` (`installImageLoader`) and `ui/list/Thumbnails.kt`. With D4, also a new `platform/ThreadPriority.kt` and `app/build.gradle.kts` (`jvmArgs`).
 
 **Do**
 1. **Give decoding its own pool:** `Executors.newFixedThreadPool(DECODE_THREADS /* 2 */, factory).asCoroutineDispatcher()`.
@@ -1081,7 +1081,7 @@ val step = (pending[0] * (1f - exp(-dtMs / WHEEL_GLIDE_MS))).coerceIn(-maxStep, 
 **Fixes:** M16 and the rest of M11. **Risk:** M. **Needs:** S0–S8.
 
 **Do** each item on its own. Keep an item only if the bench improves and screenshots of the same state are identical (except under D6):
-1. **Folder fade (D6):** `graphicsLayer { alpha = …; compositingStrategy = CompositingStrategy.ModulateAlpha }` ([FileList.kt:243](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L243)). This avoids an offscreen buffer the size of the pane on each fade frame. Overlapping translucent content blends slightly differently mid-fade.
+1. **Folder fade (D6):** `graphicsLayer { alpha = …; compositingStrategy = CompositingStrategy.ModulateAlpha }` ([FileList.kt:243](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L243)). This avoids an offscreen buffer the size of the pane on each fade frame. Overlapping translucent content blends slightly differently mid-fade.
 2. **Cut rows (D6):** `alpha(0.5f)` becomes `graphicsLayer { alpha = 0.5f; compositingStrategy = CompositingStrategy.ModulateAlpha }`.
 3. **Rows:** `.clip(shape).background(bg)` becomes `.background(bg, shape)`, and the hover node draws its own shape (S1). This removes one layer and one clip per row. Do it only where nothing inside the row needs clipping: no ripple, and nothing drawn past the shape.
 4. **Grid cells:** the same for the outer `clip(RoundedCornerShape(16.dp))`. Keep the thumbnail box's own clip.
@@ -1099,7 +1099,7 @@ val step = (pending[0] * (1f - exp(-dtMs / WHEEL_GLIDE_MS))).coerceIn(-maxStep, 
 **Fixes:** M12. **Risk:** L for training, M for the warm-up.
 
 **Do**
-1. **AOT training.** Add to `runAotTraining` ([Training.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/Training.kt)):
+1. **AOT training.** Add to `runAotTraining` ([Training.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/Training.kt)):
    - open the file menu, the background menu and a submenu;
    - hover over rows;
    - scroll List, Details and Grid by a few pages;
@@ -1127,7 +1127,7 @@ val step = (pending[0] * (1f - exp(-dtMs / WHEEL_GLIDE_MS))).coerceIn(-maxStep, 
 
 **Do**
 1. **Take the pane width out of `AppState`.** Move `activeDetailsWidthDp` and `activeFontScale` into a plain field of the view model (`@Volatile var`). `setActiveDetailsViewport` sets it, and only the column-move actions read it. Find every reader with `grep -n "activeDetailsWidthDp\|activeFontScale"`.
-2. **Replace `BoxWithConstraints` on hot paths** where the size is used only for layout arithmetic or reported to the view model: `FolderView` ([FileList.kt:241](../app/src/main/kotlin/com/droid/wayfinder/ui/FileList.kt#L241)), `EntryList`, `StatusBar` and the tab strip in `TitleBar.kt` (~150).
+2. **Replace `BoxWithConstraints` on hot paths** where the size is used only for layout arithmetic or reported to the view model: `FolderView` ([FileList.kt:241](../app/src/main/kotlin/com/droid/wayfinder/ui/list/FileList.kt#L241)), `EntryList`, `StatusBar` and the tab strip in `TitleBar.kt` (~150).
    - Use `onSizeChanged` or `layout {}` instead.
    - Where the composition itself depends on the size (compact versus wide), derive a coarse class such as `derivedStateOf { width < 600.dp }`, so it recomposes only when the class changes.
 3. **Try one Skiko property:** in the resize phase, try `-Dskiko.rendering.linux.waitForFrameVsyncOnRedrawImmediately=true` (default false). Keep it only if it helps.
@@ -1255,7 +1255,7 @@ From `packaging/bench-motion.sh` (S0), vsync on, warm thumbnails unless noted. T
 - S9: the hiccup clamp only (D1 default). S12: own 2-thread decode pool; no `SCHED_IDLE` (D4 default) and no reveal budget (needs measurement).
 - Not done: S10 (marquee and drag geometry, no tests to protect it), S11 (only if measured), S13 (measured; D6 is "no"), S14's GPU warm-up (only if measured), S15 (needs S8), S16 (needs the user's decisions D2 and D3).
 
-**In-app benchmark (separate from S0).** Settings → System & About → Benchmark. `data/BenchmarkReport.kt` (pure: frame stats, score, JSON), `ui/AppBenchmark.kt` (the runner), `ui/BenchmarkUi.kt` (running card, result dialog with image and JSON export). `AppBenchmarkTest` runs it end to end. The scripted-input motion bench of S0 (Robot, hyprctl, `packaging/bench-motion.sh`) is still not written.
+**In-app benchmark (separate from S0).** Settings → System & About → Benchmark. `data/benchmark/BenchmarkReport.kt` (pure: frame stats, score, JSON), `ui/benchmark/AppBenchmark.kt` (the runner), `ui/benchmark/BenchmarkUi.kt` (running card, result dialog with image and JSON export). `AppBenchmarkTest` runs it end to end. The scripted-input motion bench of S0 (Robot, hyprctl, `packaging/bench-motion.sh`) is still not written.
 
 **Manual check after each step** (the user, on the installed app after `./packaging/install.sh`):
 - scroll Downloads in Grid, and a large folder in Details, both gently and fast;

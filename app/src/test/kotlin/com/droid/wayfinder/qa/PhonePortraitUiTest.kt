@@ -18,9 +18,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.BrowserViewModel
-import com.droid.wayfinder.ui.Dialog
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.Dialog
 import com.droid.wayfinder.ui.PhoneQuickAccessBanner
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After

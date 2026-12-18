@@ -27,13 +27,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.ConnectConfig
-import com.droid.wayfinder.data.Protocol
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.BrowserViewModel
-import com.droid.wayfinder.ui.Dialog
-import com.droid.wayfinder.ui.UiEvent
-import com.droid.wayfinder.ui.paletteCommands
+import com.droid.wayfinder.data.remote.ConnectConfig
+import com.droid.wayfinder.data.remote.Protocol
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.browser.UiEvent
+import com.droid.wayfinder.ui.chrome.paletteCommands
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -290,8 +290,8 @@ class DialogsUiTest {
             Dialog.Properties(
                 entries = listOf(entry),
                 bytes = 7L,
-                checksums = com.droid.wayfinder.data.Checksums(sha256 = sha, crc32 = "352441c2"),
-                imageInfo = com.droid.wayfinder.data.ImageInfo(
+                checksums = com.droid.wayfinder.data.fs.Checksums(sha256 = sha, crc32 = "352441c2"),
+                imageInfo = com.droid.wayfinder.data.media.ImageInfo(
                     exposureBias = "+0.3 EV",
                     whiteBalance = "Auto",
                     location = "37.42200° N, 122.08400° W",

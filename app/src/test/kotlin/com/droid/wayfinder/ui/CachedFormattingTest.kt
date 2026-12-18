@@ -3,7 +3,7 @@
 
 package com.droid.wayfinder.ui
 
-import com.droid.wayfinder.data.formatSize
+import com.droid.wayfinder.data.browse.formatSize
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Calendar
@@ -11,6 +11,7 @@ import java.util.Date
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.droid.wayfinder.ui.list.formatDate
 
 /** The cached formatters give the same text as creating them every time. */
 class CachedFormattingTest {

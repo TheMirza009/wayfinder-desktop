@@ -4,36 +4,36 @@
 package com.droid.wayfinder.security
 
 import com.droid.wayfinder.IntentGuard
-import com.droid.wayfinder.data.ColorTag
-import com.droid.wayfinder.data.FileEntry
-import com.droid.wayfinder.data.FileInfo
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.FtpMapping
-import com.droid.wayfinder.data.MAX_NAME_ATTEMPTS
-import com.droid.wayfinder.data.Marks
+import com.droid.wayfinder.data.browse.ColorTag
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.data.fs.FileInfo
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.remote.FtpMapping
+import com.droid.wayfinder.data.browse.MAX_NAME_ATTEMPTS
+import com.droid.wayfinder.data.browse.Marks
 import com.droid.wayfinder.data.MimeFilter
-import com.droid.wayfinder.data.ModifiedRange
-import com.droid.wayfinder.data.Protocol
-import com.droid.wayfinder.data.RecentFiles
-import com.droid.wayfinder.data.RecentsFilter
-import com.droid.wayfinder.data.RemoteUri
-import com.droid.wayfinder.data.RenameItem
-import com.droid.wayfinder.data.RenameRule
+import com.droid.wayfinder.data.browse.ModifiedRange
+import com.droid.wayfinder.data.remote.Protocol
+import com.droid.wayfinder.data.recent.RecentFiles
+import com.droid.wayfinder.data.browse.RecentsFilter
+import com.droid.wayfinder.data.remote.RemoteUri
+import com.droid.wayfinder.data.browse.RenameItem
+import com.droid.wayfinder.data.browse.RenameRule
 import com.droid.wayfinder.data.SafMount
-import com.droid.wayfinder.data.SavedServer
-import com.droid.wayfinder.data.SearchCategory
-import com.droid.wayfinder.data.SearchFilter
-import com.droid.wayfinder.data.SearchScope
-import com.droid.wayfinder.data.ServerEntryCodec
+import com.droid.wayfinder.data.remote.SavedServer
+import com.droid.wayfinder.data.browse.SearchCategory
+import com.droid.wayfinder.data.browse.SearchFilter
+import com.droid.wayfinder.data.browse.SearchScope
+import com.droid.wayfinder.data.remote.ServerEntryCodec
 import com.droid.wayfinder.data.SystemDocumentsBridge
-import com.droid.wayfinder.data.TrashManager
-import com.droid.wayfinder.data.WebDavXml
-import com.droid.wayfinder.data.duplicateName
-import com.droid.wayfinder.data.planBatchRename
+import com.droid.wayfinder.data.fs.TrashManager
+import com.droid.wayfinder.data.remote.WebDavXml
+import com.droid.wayfinder.data.browse.duplicateName
+import com.droid.wayfinder.data.browse.planBatchRename
 import com.droid.wayfinder.data.safeDisplayName
-import com.droid.wayfinder.ui.AppState
-import com.droid.wayfinder.ui.RootVolume
-import com.droid.wayfinder.ui.resolveAddress
+import com.droid.wayfinder.ui.browser.AppState
+import com.droid.wayfinder.ui.browser.RootVolume
+import com.droid.wayfinder.ui.browser.resolveAddress
 import org.apache.commons.net.ftp.FTPFile
 import org.kxml2.io.KXmlParser
 import org.junit.Assert.assertEquals
@@ -411,7 +411,7 @@ class ParserFuzzTest {
 
     @Test
     fun oneDriveGraphPathEncodingFuzz() = k.run("OneDriveRestFileSystem.encodeGraphSegment", 25_000, { r -> k.input(r, 40) }, k.corpus) { seg ->
-        val enc = com.droid.wayfinder.data.OneDriveRestFileSystem.encodeGraphSegment(seg)
+        val enc = com.droid.wayfinder.data.cloud.OneDriveRestFileSystem.encodeGraphSegment(seg)
         // Must never contain raw Graph path delimiter ':', query '?', fragment '#', slash '/', or whitespace
         assertTrue(
             "unsafe char in encoded Graph segment '${k.escape(enc)}'",
@@ -424,12 +424,12 @@ class ParserFuzzTest {
     @Test
     fun systemDocumentsBridgeAndFriendlyAddressResolution() {
         val quickAccessRoot = "doc://com.google.ambient.streaming.multidevicesync.quickaccess/pixel-8a-uuid"
-        val dirIndex = com.droid.wayfinder.data.DirectoryIndex.EMPTY.withEntries(
+        val dirIndex = com.droid.wayfinder.data.fs.DirectoryIndex.EMPTY.withEntries(
             listOf(
-                com.droid.wayfinder.data.IndexedDirectory("/storage/emulated/0", "Internal storage", depth = 0, source = com.droid.wayfinder.data.DirectorySource.ROOT),
-                com.droid.wayfinder.data.IndexedDirectory("/storage/emulated/0/Ringtones", "Ringtones", depth = 1, source = com.droid.wayfinder.data.DirectorySource.STANDARD),
-                com.droid.wayfinder.data.IndexedDirectory(quickAccessRoot, "Pixel 8a", depth = 0, source = com.droid.wayfinder.data.DirectorySource.ROOT),
-                com.droid.wayfinder.data.IndexedDirectory("doc://com.google.android.documents.linux/linux_root", "Linux files", depth = 0, source = com.droid.wayfinder.data.DirectorySource.ROOT),
+                com.droid.wayfinder.data.fs.IndexedDirectory("/storage/emulated/0", "Internal storage", depth = 0, source = com.droid.wayfinder.data.fs.DirectorySource.ROOT),
+                com.droid.wayfinder.data.fs.IndexedDirectory("/storage/emulated/0/Ringtones", "Ringtones", depth = 1, source = com.droid.wayfinder.data.fs.DirectorySource.STANDARD),
+                com.droid.wayfinder.data.fs.IndexedDirectory(quickAccessRoot, "Pixel 8a", depth = 0, source = com.droid.wayfinder.data.fs.DirectorySource.ROOT),
+                com.droid.wayfinder.data.fs.IndexedDirectory("doc://com.google.android.documents.linux/linux_root", "Linux files", depth = 0, source = com.droid.wayfinder.data.fs.DirectorySource.ROOT),
             ),
         )
         val state = AppState(
@@ -503,7 +503,7 @@ class ParserFuzzTest {
                     assertTrue("dot/trash segment in resolved: ${k.escape(resolved)}", segs.all { FsPath.isSafeName(it) && it != ".Wayfinder-Trash" })
                     assertFalse(
                         "forbidden local root in resolved: ${k.escape(resolved)}",
-                        com.droid.wayfinder.data.DirectoryIndex.FORBIDDEN_LOCAL_PREFIXES.any { FsPath.isWithin(it, localPart) },
+                        com.droid.wayfinder.data.fs.DirectoryIndex.FORBIDDEN_LOCAL_PREFIXES.any { FsPath.isWithin(it, localPart) },
                     )
                 }
             }
@@ -519,7 +519,7 @@ class ParserFuzzTest {
                 assertEquals(FsPath.normalize(sug.path), sug.path)
                 assertFalse(sug.displayPath.any { it < ' ' || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
                 assertFalse(sug.completionText.any { it < ' ' || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
-                val hint = com.droid.wayfinder.data.computeAddressInlineHint(raw, sug)
+                val hint = com.droid.wayfinder.data.fs.computeAddressInlineHint(raw, sug)
                 if (hint != null) {
                     assertFalse(hint.any { it < ' ' || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
                 }

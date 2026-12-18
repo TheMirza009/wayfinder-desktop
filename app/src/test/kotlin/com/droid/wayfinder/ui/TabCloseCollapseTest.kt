@@ -22,6 +22,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.LaunchOptions
+import com.droid.wayfinder.ui.chrome.TitleBar
 
 /** A closed tab's slot must shrink in layout, frame by frame (it used to keep its width, then vanish). */
 @OptIn(ExperimentalCoroutinesApi::class)

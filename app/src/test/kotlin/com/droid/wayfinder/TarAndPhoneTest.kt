@@ -3,11 +3,11 @@
 
 package com.droid.wayfinder
 
-import com.droid.wayfinder.data.FileOperations
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.ZipFileSystem
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.archive.ZipFileSystem
 import kotlinx.coroutines.runBlocking
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream

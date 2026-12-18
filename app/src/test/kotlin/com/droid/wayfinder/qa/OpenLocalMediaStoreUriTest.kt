@@ -16,8 +16,8 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.FileInfo
-import com.droid.wayfinder.ui.UiEvent
+import com.droid.wayfinder.data.fs.FileInfo
+import com.droid.wayfinder.ui.browser.UiEvent
 import com.droid.wayfinder.ui.buildOpenWithSystemIntent
 import org.junit.After
 import org.junit.Assert.assertEquals

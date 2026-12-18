@@ -3,14 +3,14 @@
 
 package com.droid.wayfinder.security
 
-import com.droid.wayfinder.data.DropboxAccount
-import com.droid.wayfinder.data.DropboxAccountStore
-import com.droid.wayfinder.data.DropboxAuthManager
-import com.droid.wayfinder.data.DropboxOAuthCallbackBus
-import com.droid.wayfinder.data.DropboxRestFileSystem
-import com.droid.wayfinder.data.DropboxTokens
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.TokenCipher
+import com.droid.wayfinder.data.cloud.DropboxAccount
+import com.droid.wayfinder.data.cloud.DropboxAccountStore
+import com.droid.wayfinder.data.cloud.DropboxAuthManager
+import com.droid.wayfinder.data.cloud.DropboxOAuthCallbackBus
+import com.droid.wayfinder.data.cloud.DropboxRestFileSystem
+import com.droid.wayfinder.data.cloud.DropboxTokens
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.cloud.TokenCipher
 import com.droid.wayfinder.platform.Prefs
 import com.sun.net.httpserver.HttpServer
 import okhttp3.OkHttpClient
@@ -136,10 +136,10 @@ class DropboxSecurityTest {
             .map { it.canonicalFile }
             .first { File(it, "app/build.gradle.kts").isFile }
         val dropboxSources = listOf(
-            File(root, "app/src/main/kotlin/com/droid/wayfinder/data/DropboxAccountStore.kt"),
-            File(root, "app/src/main/kotlin/com/droid/wayfinder/data/DropboxAuthManager.kt"),
-            File(root, "app/src/main/kotlin/com/droid/wayfinder/data/DropboxRestFileSystem.kt"),
-            File(root, "app/src/main/kotlin/com/droid/wayfinder/ui/DropboxDialog.kt"),
+            File(root, "app/src/main/kotlin/com/droid/wayfinder/data/cloud/DropboxAccountStore.kt"),
+            File(root, "app/src/main/kotlin/com/droid/wayfinder/data/cloud/DropboxAuthManager.kt"),
+            File(root, "app/src/main/kotlin/com/droid/wayfinder/data/cloud/DropboxRestFileSystem.kt"),
+            File(root, "app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/DropboxDialog.kt"),
         )
         for (src in dropboxSources) {
             val text = src.readText()

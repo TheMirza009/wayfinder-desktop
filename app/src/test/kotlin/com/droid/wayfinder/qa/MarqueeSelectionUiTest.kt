@@ -21,8 +21,8 @@ import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.ViewMode
-import com.droid.wayfinder.ui.AppRoot
+import com.droid.wayfinder.data.browse.ViewMode
+import com.droid.wayfinder.ui.browser.AppRoot
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -576,8 +576,8 @@ class MarqueeSelectionUiTest {
             source = android.view.InputDevice.SOURCE_TOUCHPAD
         }
         try {
-            com.droid.wayfinder.ui.PointerSource.update(mouseDown)
-            assertTrue(com.droid.wayfinder.ui.PointerSource.precise)
+            com.droid.wayfinder.ui.list.PointerSource.update(mouseDown)
+            assertTrue(com.droid.wayfinder.ui.list.PointerSource.precise)
         } finally {
             mouseDown.recycle()
         }
@@ -596,11 +596,11 @@ class MarqueeSelectionUiTest {
             android.view.InputDevice.SOURCE_TOUCHPAD, 0,
         )
         try {
-            com.droid.wayfinder.ui.PointerSource.update(multiMove)
-            assertFalse("Multi-finger trackpad gesture must clear PointerSource.precise", com.droid.wayfinder.ui.PointerSource.precise)
+            com.droid.wayfinder.ui.list.PointerSource.update(multiMove)
+            assertFalse("Multi-finger trackpad gesture must clear PointerSource.precise", com.droid.wayfinder.ui.list.PointerSource.precise)
         } finally {
             multiMove.recycle()
-            com.droid.wayfinder.ui.PointerSource.resetForTest()
+            com.droid.wayfinder.ui.list.PointerSource.resetForTest()
         }
     }
 }

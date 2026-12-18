@@ -64,7 +64,7 @@ flat list.
 
 ---
 
-## 3. Phase 1: tab close collapses horizontally (`ui/TitleBar.kt`)
+## 3. Phase 1: tab close collapses horizontally (`ui/chrome/TitleBar.kt`)
 
 Goal: closing a tab shrinks its slot from its width to 0 while content is clipped from the trailing edge and fades;
 following tabs and the `+` button slide continuously with it.
@@ -100,7 +100,7 @@ gives no ghost node; Close others produces N ghosts.
 
 ---
 
-## 4. Phase 2: submenu exits with the menu and fades on every close (`ui/ContextMenus.kt`)
+## 4. Phase 2: submenu exits with the menu and fades on every close (`ui/list/ContextMenus.kt`)
 
 Goal: the cascading card is present/absent with a fade+scale, follows the parent's exit in lock step, and swapping
 submenus cross-fades instead of cutting.
@@ -135,7 +135,7 @@ No existing test references `CONTEXT_SUBMENU_CARD_TAG`, so no test needs rewriti
 
 ---
 
-## 5. Phase 3: one password prompt for a dirty volume (`data/BlockDevices.kt`, `ui/BrowserViewModel.kt`, `data/Settings.kt`)
+## 5. Phase 3: one password prompt for a dirty volume (`data/fs/BlockDevices.kt`, `ui/browser/BrowserViewModel.kt`, `data/settings/Settings.kt`)
 
 What cannot be fixed: the first mount of a dirty NTFS volume needs a read-write attempt that fails and a read-only
 attempt, and those are two `udisksctl` processes (two Polkit callers). A single caller needs a D-Bus client, which is a
@@ -168,7 +168,7 @@ mount shows one).
 
 ---
 
-## 6. Phase 4: Create New submenu (`ui/ContextMenus.kt`, `data/NewTemplates.kt`, `ui/AppState.kt`, `ui/BrowserViewModel.kt`, `ui/SettingsDialog.kt`, `data/Models.kt`, `data/Settings.kt`, `ui/CommandPalette.kt`, `strings.xml`)
+## 6. Phase 4: Create New submenu (`ui/list/ContextMenus.kt`, `data/browse/NewTemplates.kt`, `ui/browser/AppState.kt`, `ui/browser/BrowserViewModel.kt`, `ui/dialogs/SettingsDialog.kt`, `data/browse/Models.kt`, `data/settings/Settings.kt`, `ui/chrome/CommandPalette.kt`, `strings.xml`)
 
 Target (from the screenshot), in the background menu, first row, replacing "New folder"/"New text file" when the
 setting is on:
@@ -196,7 +196,7 @@ notes, not silently).
   OneDrive) only expose `mkdir`/`createFile` in `FileSystem`; hide the rest there. Check `FileSystem` for a write API
   before deciding whether HTML can be offered remotely; default is no.
 
-### 6.2 Templates (`data/NewTemplates.kt`, pure + tested)
+### 6.2 Templates (`data/browse/NewTemplates.kt`, pure + tested)
 - Sources, in order, later ones do not override earlier ones with the same name: `XDG_TEMPLATES_DIR` from
   `~/.config/user-dirs.dirs` (expand `$HOME`), `~/.local/share/templates`, `$XDG_DATA_DIRS/templates`
   (default `/usr/share/templates`, `/usr/local/share/templates`).
@@ -247,7 +247,7 @@ menu and the palette; listed in the shortcuts help dialog (`Dialogs.kt` shortcut
 `KeyboardShortcutsUiTest`. Check `AppRoot.onKey` for a conflicting binding first. If the compositor swallows the key
 (Hyprland binds), nothing to do.
 
-## 7b. Phase 6: align the tree's collapse spec (`ui/Sidebar.kt`)
+## 7b. Phase 6: align the tree's collapse spec (`ui/chrome/Sidebar.kt`)
 
 `TreeReveal.shrinkSpec` uses `defaultEffectsSpec` for a **height**, the Settings tile uses `fastSpatialSpec`. Make
 the tree shrink `fastSpatialSpec` (fade stays `fastEffectsSpec`), clamped. One-line change; frames t=75.4..75.6 show the

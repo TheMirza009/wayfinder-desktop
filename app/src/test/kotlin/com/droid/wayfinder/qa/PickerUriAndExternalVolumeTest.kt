@@ -11,11 +11,11 @@ import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.FileInfo
+import com.droid.wayfinder.data.fs.FileInfo
 import com.droid.wayfinder.data.PickerMode
 import com.droid.wayfinder.data.SystemDocumentsBridge
-import com.droid.wayfinder.ui.BrowserViewModel
-import com.droid.wayfinder.ui.UiEvent
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.UiEvent
 import com.droid.wayfinder.ui.findActivity
 import com.droid.wayfinder.ui.resolveReturnUri
 import com.droid.wayfinder.ui.returnCreatedDocument

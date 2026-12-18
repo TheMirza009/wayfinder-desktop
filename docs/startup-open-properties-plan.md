@@ -31,7 +31,7 @@ Status: implemented 2026-12-08 except the measurements (B0, E2) and the manual c
 
 **Path in Wayfinder:**
 1. `BrowserViewModel.openSelection` → `open` → `openFile` emits `UiEvent.OpenFile(path)`.
-2. `AppRoot` collects it ([AppRoot.kt:359](../app/src/main/kotlin/com/droid/wayfinder/ui/AppRoot.kt#L359)) and calls `DesktopOpen.open`.
+2. `AppRoot` collects it ([AppRoot.kt:359](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/AppRoot.kt#L359)) and calls `DesktopOpen.open`.
 3. `DesktopOpen.open` runs `xdg-open <file>` on `Dispatchers.IO`.
 
 **Facts on this machine:**
@@ -55,26 +55,26 @@ Status: implemented 2026-12-08 except the measurements (B0, E2) and the manual c
 
 | Symptom | Cause |
 |---|---|
-| The dialog is almost as tall as the window, with an empty band above Close | `VerticalScrollbarTrack` uses `fillMaxHeight()` ([AdaptiveHelpers.kt:503](../app/src/main/kotlin/com/droid/wayfinder/ui/AdaptiveHelpers.kt#L503)). Inside the dialog's `BoxWithConstraints` ([Dialogs.kt:624](../app/src/main/kotlin/com/droid/wayfinder/ui/Dialogs.kt#L624)), which has no height of its own, this stretches the box, and the dialog with it, to the maximum height. |
-| Checksums shows a heading with nothing below it | The content column is capped at a fixed 520 dp ([Dialogs.kt:630](../app/src/main/kotlin/com/droid/wayfinder/ui/Dialogs.kt#L630)), so the SHA-256 and CRC32 rows sit just below the fold |
+| The dialog is almost as tall as the window, with an empty band above Close | `VerticalScrollbarTrack` uses `fillMaxHeight()` ([AdaptiveHelpers.kt:503](../app/src/main/kotlin/com/droid/wayfinder/ui/AdaptiveHelpers.kt#L503)). Inside the dialog's `BoxWithConstraints` ([Dialogs.kt:624](../app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/Dialogs.kt#L624)), which has no height of its own, this stretches the box, and the dialog with it, to the maximum height. |
+| Checksums shows a heading with nothing below it | The content column is capped at a fixed 520 dp ([Dialogs.kt:630](../app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/Dialogs.kt#L630)), so the SHA-256 and CRC32 rows sit just below the fold |
 | A scrollbar appears although the content nearly fits | The same 520 dp cap |
 | The Path box and the dividers run under the scrollbar | No space is reserved for the 12 dp track |
 | Uneven gaps between sections | "Image & EXIF" has a 48 dp header row with a copy button; "POSIX" and "Checksums" have a text line with 12 dp top padding |
 | The dialog grows while it is open | It opens first and fills in later, with no rows reserved, and `patch()` only updates a dialog that is already showing |
 
 **Other dialogs** (checked 2026-12-08):
-- Same fault: Compress ([Dialogs.kt:501](../app/src/main/kotlin/com/droid/wayfinder/ui/Dialogs.kt#L501), also capped at 520 dp), ZIP password ([Dialogs.kt:597](../app/src/main/kotlin/com/droid/wayfinder/ui/Dialogs.kt#L597)) and Dropbox ([DropboxDialog.kt:389](../app/src/main/kotlin/com/droid/wayfinder/ui/DropboxDialog.kt#L389)).
+- Same fault: Compress ([Dialogs.kt:501](../app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/Dialogs.kt#L501), also capped at 520 dp), ZIP password ([Dialogs.kt:597](../app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/Dialogs.kt#L597)) and Dropbox ([DropboxDialog.kt:389](../app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/DropboxDialog.kt#L389)).
 - Not affected: Settings. Its box is `weight(1f)` and deliberately fills its pane. **Don't change Settings.**
 
 ### 1.4 Open With (issue 3, second part)
 
-- The dialog ([Dialogs.kt:148](../app/src/main/kotlin/com/droid/wayfinder/ui/Dialogs.kt#L148)) lists apps and labels the default with a hardcoded `"Default"`. It offers no way to change the default.
+- The dialog ([Dialogs.kt:148](../app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/Dialogs.kt#L148)) lists apps and labels the default with a hardcoded `"Default"`. It offers no way to change the default.
 - `DesktopOpen.appsFor` looks only in `~/.local/share/applications` and `/usr/share/applications`. It misses `XDG_DATA_DIRS` folders (Flatpak exports on this machine) and desktop ids in subfolders (`kde/foo.desktop` has the id `kde-foo.desktop`).
 - `AppChoice` has no desktop **id**, only a file path, so it can't be passed to `gio mime`.
 - `gio info -a standard::description` is **empty** for local files. A type's readable name ("PNG image") comes from shared-mime-info: the first `<comment>` in `/usr/share/mime/<type>.xml`, with `xml:lang` variants for other languages.
 - `gio mime TYPE HANDLER` sets the default. `gio mime TYPE` prints either `Default application for “TYPE”: ID` or `No default applications for “TYPE”` as its first line, with `LC_ALL=C.UTF-8`, which `DesktopOpen.output` already sets.
 - Wayfinder's desktop entry is `wayfinder.desktop` with `MimeType=inode/directory`.
-- The view model already has undo for settings-like actions: `Undo.SidebarModuleToggle`, handled without an operation dialog in `replay()` ([BrowserViewModel.kt:2849](../app/src/main/kotlin/com/droid/wayfinder/ui/BrowserViewModel.kt#L2849)). A toast with `undo = true` shows an Undo action that calls `vm.undo()`.
+- The view model already has undo for settings-like actions: `Undo.SidebarModuleToggle`, handled without an operation dialog in `replay()` ([BrowserViewModel.kt:2849](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/BrowserViewModel.kt#L2849)). A toast with `undo = true` shows an Undo action that calls `vm.undo()`.
 
 ---
 
@@ -332,7 +332,7 @@ Risk L.
 
 ### Phase E. Training run and final check
 
-**E1.** In `runAotTraining` ([Training.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/Training.kt)), add steps that open and close Properties on the training image (`vm.showProperties()` and `vm.dismissDialog()`), and open and close Open With (`vm.showOpenWith(<training image>)` and `vm.dismissDialog()`). These only read (`gio info`, `gio mime`); never launch an app or write a default from training. The user re-runs `./packaging/install.sh` to rebuild the AOT cache. Risk L.
+**E1.** In `runAotTraining` ([Training.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/Training.kt)), add steps that open and close Properties on the training image (`vm.showProperties()` and `vm.dismissDialog()`), and open and close Open With (`vm.showOpenWith(<training image>)` and `vm.dismissDialog()`). These only read (`gio info`, `gio mime`); never launch an app or write a default from training. The user re-runs `./packaging/install.sh` to rebuild the AOT cache. Risk L.
 
 **E2.** Re-run `bench.sh` (M1, M2, M6, M7) and `bench-open.sh`, fill in the final rows of section 6, and log each phase in the master plan's H.5 table. Report target by target what was met and what wasn't. Risk L.
 

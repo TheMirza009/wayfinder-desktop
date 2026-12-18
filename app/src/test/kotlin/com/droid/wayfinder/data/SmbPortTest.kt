@@ -11,6 +11,15 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.remote.CredentialProvider
+import com.droid.wayfinder.data.remote.Protocol
+import com.droid.wayfinder.data.remote.RemoteUri
+import com.droid.wayfinder.data.remote.SavedServer
+import com.droid.wayfinder.data.remote.ServerAddress
+import com.droid.wayfinder.data.remote.ServerEntryCodec
+import com.droid.wayfinder.data.remote.SmbFileSystem
+import com.droid.wayfinder.data.remote.ConnectConfig
 
 /** SMB servers on a non-default port: path shape, parsing, credential keys and the port reaching connect. */
 class SmbPortTest {

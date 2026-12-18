@@ -3,12 +3,12 @@
 
 package com.droid.wayfinder
 
-import com.droid.wayfinder.data.FileEntry
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.SortKey
-import com.droid.wayfinder.data.formatSize
-import com.droid.wayfinder.data.naturalCompare
-import com.droid.wayfinder.data.sortEntries
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.browse.SortKey
+import com.droid.wayfinder.data.browse.formatSize
+import com.droid.wayfinder.data.browse.naturalCompare
+import com.droid.wayfinder.data.browse.sortEntries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -90,13 +90,13 @@ class SortingTest {
     }
 
     @Test fun localizedDateFormattingRespectsLocaleAndZeroTimestamps() {
-        assertEquals("", com.droid.wayfinder.ui.formatDate(0L))
-        assertEquals("—", com.droid.wayfinder.ui.formatDateFull(0L))
+        assertEquals("", com.droid.wayfinder.ui.list.formatDate(0L))
+        assertEquals("—", com.droid.wayfinder.ui.list.formatDateFull(0L))
         val now = System.currentTimeMillis()
-        val usFormatted = com.droid.wayfinder.ui.formatDate(now, java.util.Locale.US)
-        val ukFormatted = com.droid.wayfinder.ui.formatDate(now, java.util.Locale.UK)
+        val usFormatted = com.droid.wayfinder.ui.list.formatDate(now, java.util.Locale.US)
+        val ukFormatted = com.droid.wayfinder.ui.list.formatDate(now, java.util.Locale.UK)
         assertTrue(usFormatted.isNotBlank())
         assertTrue(ukFormatted.isNotBlank())
-        assertTrue(com.droid.wayfinder.ui.formatDateFull(now, java.util.Locale.US).isNotBlank())
+        assertTrue(com.droid.wayfinder.ui.list.formatDateFull(now, java.util.Locale.US).isNotBlank())
     }
 }

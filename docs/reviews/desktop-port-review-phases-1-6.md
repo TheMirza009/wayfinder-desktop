@@ -49,12 +49,12 @@ Paths are relative to `app/src/main/kotlin/com/droid/wayfinder/`.
 
 | # | Risk | Where |
 |---|---|---|
-| R1 | Any failed `secret-tool lookup` leads to storing a new key, which can make saved passwords unreadable (code is verbatim from the plan) | `data/ServerStore.kt` |
-| R2 | Restore no longer rejects symlinked parent folders; restoring a trashed symlink is still refused, so undo fails for symlinks | `data/TrashManager.kt` |
-| R3 | Real `gio trash` is untested; if it records a resolved path, the item is missing from undo. A partial failure returns no undo entries | `data/TrashManager.kt` |
-| R4 | `refreshMounts` reads free space on the main thread; a hung mount can freeze the UI | `ui/BrowserViewModel.kt` |
-| R5 | The directory index walks GVfs network and phone mounts | `ui/BrowserViewModel.kt` |
-| R6 | `ffprobe` and metadata-extractor tested with synthetic input only; HEIF/AVIF may lack dimensions; colour names are raw | `data/MediaInfo.kt`, `data/ImageInfo.kt` |
-| R7 | The 40 dp tab strip may squeeze 48 dp tabs; drag-to-reorder was edited by hand | `ui/TitleBar.kt` |
-| R8 | Until Phase 8, Space opens an invisible Quick Look that takes the keyboard | `ui/AppRoot.kt` |
-| R9 | Dragging between windows or to other apps does not work until Phase 7 | `ui/FileList.kt` |
+| R1 | Any failed `secret-tool lookup` leads to storing a new key, which can make saved passwords unreadable (code is verbatim from the plan) | `data/remote/ServerStore.kt` |
+| R2 | Restore no longer rejects symlinked parent folders; restoring a trashed symlink is still refused, so undo fails for symlinks | `data/fs/TrashManager.kt` |
+| R3 | Real `gio trash` is untested; if it records a resolved path, the item is missing from undo. A partial failure returns no undo entries | `data/fs/TrashManager.kt` |
+| R4 | `refreshMounts` reads free space on the main thread; a hung mount can freeze the UI | `ui/browser/BrowserViewModel.kt` |
+| R5 | The directory index walks GVfs network and phone mounts | `ui/browser/BrowserViewModel.kt` |
+| R6 | `ffprobe` and metadata-extractor tested with synthetic input only; HEIF/AVIF may lack dimensions; colour names are raw | `data/media/MediaInfo.kt`, `data/media/ImageInfo.kt` |
+| R7 | The 40 dp tab strip may squeeze 48 dp tabs; drag-to-reorder was edited by hand | `ui/chrome/TitleBar.kt` |
+| R8 | Until Phase 8, Space opens an invisible Quick Look that takes the keyboard | `ui/browser/AppRoot.kt` |
+| R9 | Dragging between windows or to other apps does not work until Phase 7 | `ui/list/FileList.kt` |

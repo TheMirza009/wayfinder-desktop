@@ -53,7 +53,7 @@ About 8,500–9,000 classes load at startup, 435 of them lambda classes generate
 
 **Findings:**
 
-- **F1, the whole window repaints on every frame during the network scan.** The indeterminate `CircularProgressIndicator` next to "Network" ([Sidebar.kt:375](../app/src/main/kotlin/com/droid/wayfinder/ui/Sidebar.kt#L375)) runs while `NetworkDiscovery` scans. The profiler shows the UI thread swapping buffers continuously.
+- **F1, the whole window repaints on every frame during the network scan.** The indeterminate `CircularProgressIndicator` next to "Network" ([Sidebar.kt:375](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Sidebar.kt#L375)) runs while `NetworkDiscovery` scans. The profiler shows the UI thread swapping buffers continuously.
 - **F2, a network scan at every launch, in every window.** The scan probes TCP port 445 on all 254 addresses of the subnet, 8 at a time, with a 250 ms timeout and a 15 ms pause each: up to about 8.5 s.
 - **F3, work on the UI thread at startup.** The `BrowserViewModel` constructor runs inside the first composition and calls `loadRoots()`, which reads free space for each root (`statvfs`; a hung mount freezes it, open risk R4). It also reads the settings and account stores and checks the saved tabs with `File.isDirectory`. `main` waits for a `gsettings` process before creating the window.
 - **F4, background work competing at startup:** the directory index walk of Home (up to 1,500 folders), cache cleanup, and the drive and folder watchers all start together with the first folder load.
@@ -65,7 +65,7 @@ About 8,500–9,000 classes load at startup, 435 of them lambda classes generate
 
 ### 1.3 Animations
 
-The original Android app had the same 5 animation calls as the port: the scrollbar fade ([AdaptiveHelpers.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/AdaptiveHelpers.kt)) and the tab-drag spring ([TitleBar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/TitleBar.kt)). The port lost none. On Android, the motion came from the system (activity transitions, the overscroll stretch, ripples). Adding motion is a separate design task and not part of this plan. Any animation must stop when it has finished; nothing may animate while the app is idle.
+The original Android app had the same 5 animation calls as the port: the scrollbar fade ([AdaptiveHelpers.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/AdaptiveHelpers.kt)) and the tab-drag spring ([TitleBar.kt](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/TitleBar.kt)). The port lost none. On Android, the motion came from the system (activity transitions, the overscroll stretch, ripples). Adding motion is a separate design task and not part of this plan. Any animation must stop when it has finished; nothing may animate while the app is idle.
 
 ### 1.4 Other observations
 

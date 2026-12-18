@@ -9,6 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import com.droid.wayfinder.ui.dialogs.loadAppIcon
+import com.droid.wayfinder.ui.list.icon
 
 class AppIconTest {
     @get:Rule val tmp = TemporaryFolder()

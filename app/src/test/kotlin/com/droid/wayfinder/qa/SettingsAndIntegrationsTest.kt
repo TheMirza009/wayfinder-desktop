@@ -32,27 +32,27 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.MainActivity
-import com.droid.wayfinder.data.DropboxAccount
-import com.droid.wayfinder.data.DropboxAccountStore
-import com.droid.wayfinder.data.DropboxTokens
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.OneDriveAccount
-import com.droid.wayfinder.data.OneDriveAccountStore
-import com.droid.wayfinder.data.OneDriveTokens
-import com.droid.wayfinder.data.Settings
-import com.droid.wayfinder.data.SettingsSection
-import com.droid.wayfinder.data.SidebarModule
-import com.droid.wayfinder.data.SortKey
-import com.droid.wayfinder.data.TokenCipher
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.BrowserViewModel
-import com.droid.wayfinder.ui.Dialog
-import com.droid.wayfinder.ui.SettingsDialog
+import com.droid.wayfinder.data.cloud.DropboxAccount
+import com.droid.wayfinder.data.cloud.DropboxAccountStore
+import com.droid.wayfinder.data.cloud.DropboxTokens
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.cloud.OneDriveAccount
+import com.droid.wayfinder.data.cloud.OneDriveAccountStore
+import com.droid.wayfinder.data.cloud.OneDriveTokens
+import com.droid.wayfinder.data.settings.Settings
+import com.droid.wayfinder.data.browse.SettingsSection
+import com.droid.wayfinder.data.browse.SidebarModule
+import com.droid.wayfinder.data.browse.SortKey
+import com.droid.wayfinder.data.cloud.TokenCipher
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.dialogs.SettingsDialog
 import com.droid.wayfinder.ui.SharedUi
-import com.droid.wayfinder.ui.Sidebar
-import com.droid.wayfinder.ui.paletteCommands
-import com.droid.wayfinder.ui.paletteFolders
-import com.droid.wayfinder.ui.sidebarSectionMenu
+import com.droid.wayfinder.ui.chrome.Sidebar
+import com.droid.wayfinder.ui.chrome.paletteCommands
+import com.droid.wayfinder.ui.chrome.paletteFolders
+import com.droid.wayfinder.ui.list.sidebarSectionMenu
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -116,7 +116,7 @@ class SettingsAndIntegrationsTest {
         assertTrue("Network discovery starts enabled by default", vm.isNetworkDiscoveryRunning)
 
         // Hide Dropbox via Sidebar section context menu -> triggers Undoable snackbar & records Undo/Redo
-        val sectionItems = sidebarSectionMenu(vm, SidebarModule.Dropbox).filterIsInstance<com.droid.wayfinder.ui.MenuEntry.Item>()
+        val sectionItems = sidebarSectionMenu(vm, SidebarModule.Dropbox).filterIsInstance<com.droid.wayfinder.ui.list.MenuEntry.Item>()
         assertEquals(listOf("Hide Dropbox in sidebar", "Customize sidebar…"), sectionItems.map { it.label })
         sectionItems.first().action()
         harness.settle()

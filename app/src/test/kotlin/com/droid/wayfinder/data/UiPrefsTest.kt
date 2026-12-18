@@ -9,6 +9,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.io.path.createTempDirectory
+import com.droid.wayfinder.data.browse.AnimationKind
+import com.droid.wayfinder.data.browse.MotionStyle
+import com.droid.wayfinder.data.browse.UiPrefs
+import com.droid.wayfinder.data.settings.Settings
 
 class UiPrefsTest {
     @Test
@@ -31,9 +35,11 @@ class UiPrefsTest {
         assertEquals(UiPrefs(), settings.uiPrefs)
         assertTrue(UiPrefs().openTerminalHere)
         assertFalse(UiPrefs().createNewAsSubmenu)
+        assertFalse(UiPrefs().lowMemory)
         val changed = UiPrefs(
             matugenColors = true, motionStyle = MotionStyle.Standard, animations = false,
             animationsOff = setOf(AnimationKind.Ripple), wheelRows = 5, openTerminalHere = false, createNewAsSubmenu = true,
+            lowMemory = true,
         )
         settings.uiPrefs = changed
         assertEquals(changed, settings.uiPrefs)

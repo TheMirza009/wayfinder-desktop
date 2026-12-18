@@ -67,15 +67,15 @@ Decisions already made (do not re-litigate):
 |----------|-------|------|---------|
 | `HOVER_IN_MS` | 60 | `ui/Motion.kt` | highlight fade-in |
 | `HOVER_OUT_MS` | 110 | `ui/Motion.kt` | highlight fade-out (a short trail reads as feedback) |
-| `MENU_OPEN_FROM_SCALE` | 0.7f | `ui/ContextMenus.kt` | card scale at open start (was 0.8) |
-| `MENU_EXIT_TO_SCALE` | 0.9f | `ui/ContextMenus.kt` | card scale at exit end |
-| `TREE_GHOST_SAFETY_MS` | 600 | `ui/Sidebar.kt` | ghost rows are dropped after this even if an animation never completes |
-| `TAB_GHOST_SAFETY_MS` | 600 | `ui/TitleBar.kt` | same for tabs |
-| `RECENT_APPS_MAX` | 5 | `data/RecentApps.kt` | remembered apps per MIME type |
-| `SUBMENU_APPS_MAX` | 8 | `ui/ContextMenus.kt` | apps listed in "Open with ▸" before "Choose another…" |
-| `OPEN_WITH_DIALOG_WIDTH` | 400.dp | `ui/Dialogs.kt` | |
-| `OPEN_WITH_LIST_MAX_HEIGHT` | 280.dp | `ui/Dialogs.kt` | list height cap |
-| `MOUNT_TOAST_MS` | 9000 | `ui/BrowserViewModel.kt` | mount failure/read-only toast stays long enough to read |
+| `MENU_OPEN_FROM_SCALE` | 0.7f | `ui/list/ContextMenus.kt` | card scale at open start (was 0.8) |
+| `MENU_EXIT_TO_SCALE` | 0.9f | `ui/list/ContextMenus.kt` | card scale at exit end |
+| `TREE_GHOST_SAFETY_MS` | 600 | `ui/chrome/Sidebar.kt` | ghost rows are dropped after this even if an animation never completes |
+| `TAB_GHOST_SAFETY_MS` | 600 | `ui/chrome/TitleBar.kt` | same for tabs |
+| `RECENT_APPS_MAX` | 5 | `data/recent/RecentApps.kt` | remembered apps per MIME type |
+| `SUBMENU_APPS_MAX` | 8 | `ui/list/ContextMenus.kt` | apps listed in "Open with ▸" before "Choose another…" |
+| `OPEN_WITH_DIALOG_WIDTH` | 400.dp | `ui/dialogs/Dialogs.kt` | |
+| `OPEN_WITH_LIST_MAX_HEIGHT` | 280.dp | `ui/dialogs/Dialogs.kt` | list height cap |
+| `MOUNT_TOAST_MS` | 9000 | `ui/browser/BrowserViewModel.kt` | mount failure/read-only toast stays long enough to read |
 
 ---
 
@@ -83,7 +83,7 @@ Decisions already made (do not re-litigate):
 
 1. `./gradlew :app:build` on the untouched tree; note any pre-existing failures (the working tree already has the previous round's uncommitted changes).
 2. `grep -rn "menu.offset\|\.offset == null\|menu.dismiss" app/src` and keep the list; Phase 4 changes `MenuController` semantics.
-3. Read `ui/FocusCoordinator.kt` fully (Phase 6) and `platform/DesktopOpen.kt` fully (Phase 7).
+3. Read `ui/browser/FocusCoordinator.kt` fully (Phase 6) and `platform/DesktopOpen.kt` fully (Phase 7).
 
 | Step | Status |
 |------|--------|
@@ -141,7 +141,7 @@ Notes:
 
 ## 5. Phase 2: sidebar tree expands and collapses as one block (items 3, 4)
 
-### 5.1 New generic helper `data/GhostTracker.kt` (+ `GhostTrackerTest`)
+### 5.1 New generic helper `data/browse/GhostTracker.kt` (+ `GhostTrackerTest`)
 
 Keeps rows that just disappeared in their old place so an exit animation can play. Pure, testable.
 
@@ -199,7 +199,7 @@ fun Modifier.revealFraction(progress: () -> Float, vertical: Boolean, fade: () -
 ```
 Existing tab call `revealFraction({ appear.value }, vertical = false)` keeps working.
 
-### 5.3 `ui/Sidebar.kt`: replace `TreeReveal`
+### 5.3 `ui/chrome/Sidebar.kt`: replace `TreeReveal`
 
 Anchor: the `TreeReveal` class (~l.124–150), `treeRevealState` (~l.237–242), `TreeItem` (~l.536). Re-read l.225–250 first: today `update(...)` is called inside a `remember`; it must become a plain call in composition.
 
@@ -286,7 +286,7 @@ Edge cases (accepted): a second expand/collapse while a group runs replaces the 
 
 ## 6. Phase 3: tab close animation (item 4)
 
-**File:** `ui/TitleBar.kt`. Anchors: `TitleBar` (`tabW`, `initialTabIds`, the `s.tabs.forEachIndexed` loop), `TabItem` (`appear`, `slideTracker`).
+**File:** `ui/chrome/TitleBar.kt`. Anchors: `TitleBar` (`tabW`, `initialTabIds`, the `s.tabs.forEachIndexed` loop), `TabItem` (`appear`, `slideTracker`).
 
 1. Ghost source: `val ghosts = remember { GhostTracker<TabState> { it.id.toString() } }` and `val version = remember { mutableIntStateOf(0) }` (read `version.intValue` in composition).
    `val woven = ghosts.sync(s.tabs, keepGone = animateTabs)` where `animateTabs = LocalUiPrefs.current.animates(AnimationKind.Tabs)`.
@@ -340,7 +340,7 @@ val tabW by animateDpAsState(tabWTarget, if (animateTabs) MaterialTheme.motionSc
 
 ## 7. Phase 4: context menu open and close (item 4)
 
-**File:** `ui/ContextMenus.kt`. Anchors: `MenuController` (~l.60), `MenuHost` (~l.282), the `menu.dismiss(); action()` sites (~l.451, 465, 533, 628), `activeSubmenuItems` (~l.320).
+**File:** `ui/list/ContextMenus.kt`. Anchors: `MenuController` (~l.60), `MenuHost` (~l.282), the `menu.dismiss(); action()` sites (~l.451, 465, 533, 628), `activeSubmenuItems` (~l.320).
 
 ### 7.1 Controller
 
@@ -410,7 +410,7 @@ Replace each `menu.dismiss(); action()` with `menu.dismiss { action() }` (about 
 
 **Do not mount anything to test.** Unit tests only; the user verifies on hardware.
 
-### 8.1 `data/BlockDevices.kt`
+### 8.1 `data/fs/BlockDevices.kt`
 
 ```kotlin
 data class Mounted(val mountPoint: String, val readOnly: Boolean)
@@ -434,7 +434,7 @@ fun mount(device: String, readOnly: Boolean = false): Result<String>   // existi
 - If `mountPointIn(output)` is null after a success, fall back to `list().firstOrNull { it.device == device }?.mountPoint` before failing.
 - Tests (`BlockDevicesTest`, add): `shouldRetryReadOnly` for the six no-retry phrases and for "volume is dirty"/"wrong fs type"; `alreadyMountedAt` with the real quoting and with no match; `runUdisks` argument building if you extract it (`internal fun udisksCommand(verb, device, readOnly): List<String>`).
 
-### 8.2 `ui/BrowserViewModel.kt` `mountDrive` (~l.392)
+### 8.2 `ui/browser/BrowserViewModel.kt` `mountDrive` (~l.392)
 
 ```kotlin
 val result = withContext(Dispatchers.IO) { BlockDevices.mountWithFallback(drive.device) }
@@ -475,7 +475,7 @@ Not reproduced; do this **test-first**.
    - g) after a context-menu action ran (e.g. Copy);
    - h) in the folder with a **folder** selected (Quick Look overlay supports folders).
 2. Any failing case shows the cause. The expected failures are "focus stayed in a non-list zone" (`FocusCoordinator.nonListZoneFocused`, the early return in `AppRoot.onKey` ~l.728–746). Fix at the source, not in `onKey`:
-   - In `ui/FileList.kt`, where a row/background receives a primary pointer press (the row `mouseGestures` `onClick` and the empty-area click path; ~l.895–935 and the call sites at ~344–384), call the coordinator's "focus the list" function (`focusFileList()`; read `FocusCoordinator.kt` for the exact name and make sure it does not scroll or change selection).
+   - In `ui/list/FileList.kt`, where a row/background receives a primary pointer press (the row `mouseGestures` `onClick` and the empty-area click path; ~l.895–935 and the call sites at ~344–384), call the coordinator's "focus the list" function (`focusFileList()`; read `FocusCoordinator.kt` for the exact name and make sure it does not scroll or change selection).
    - After a dialog closes (`dismissDialog`) and after `menu.finishExit()`: call `reclaimFocus()` that `AppRoot` already has (read it).
    - Do **not** make Space activate Quick Look while a text field or button genuinely has focus (Space must keep activating buttons there).
 3. Keep `Ctrl+Space` (toggle selection) and `Key.Spacebar -> vm.toggleQuickLook()` as they are (`AppRoot.kt` ~l.698, ~l.761).
@@ -492,7 +492,7 @@ Not reproduced; do this **test-first**.
 
 ## 10. Phase 7: Open With (item 7)
 
-### 10.1 Dialog layout (`ui/Dialogs.kt` `OpenWithDialog`, ~l.163)
+### 10.1 Dialog layout (`ui/dialogs/Dialogs.kt` `OpenWithDialog`, ~l.163)
 
 Replace `AlertDialog` with `BasicAlertDialog` + `Surface` so no empty confirm slot is reserved:
 
@@ -523,10 +523,10 @@ BasicAlertDialog(onDismissRequest = onDismiss) {
 
 - `BrowserViewModel.openWith()` (~l.1358): allow directories: `selectedEntries(hidden).singleOrNull()?.takeIf { !it.isServer && !it.isShare && (!it.isDir || FsPath.isLocalFile(it.path)) }`.
 - `fileMenu` (~l.767): condition becomes `single && !entry.isServer && !entry.isShare && (!entry.isDir || FsPath.isLocalFile(entry.path))`.
-- `ui/CommandPalette.kt` (~l.296): drop `!one.isDir` the same way.
+- `ui/chrome/CommandPalette.kt` (~l.296): drop `!one.isDir` the same way.
 - `DesktopOpen.appsFor` already works for directories (`gio info` → `inode/directory`; `gio mime inode/directory` lists file managers and editors; `gio launch <app>.desktop <dir>` opens it). No change. Add a unit test for `typeDescription("inode/directory", …)` fallback if it is missing.
 
-### 10.3 Recent apps (`data/RecentApps.kt`, new, + `RecentAppsTest`)
+### 10.3 Recent apps (`data/recent/RecentApps.kt`, new, + `RecentAppsTest`)
 
 ```kotlin
 object RecentApps {
@@ -583,10 +583,10 @@ add(MenuEntry.Item(
 
 ### 11.1 Setting
 
-- `data/Models.kt` `UiPrefs`: `val openTerminalHere: Boolean = true,` (documented: "Offer Open Terminal here in right-click menus").
-- `data/Settings.kt` `uiPrefs`: read `p.getBoolean("openTerminalHere", true)`, write `.putBoolean("openTerminalHere", v.openTerminalHere)`.
+- `data/browse/Models.kt` `UiPrefs`: `val openTerminalHere: Boolean = true,` (documented: "Offer Open Terminal here in right-click menus").
+- `data/settings/Settings.kt` `uiPrefs`: read `p.getBoolean("openTerminalHere", true)`, write `.putBoolean("openTerminalHere", v.openTerminalHere)`.
 - `data/UiPrefsTest.kt`: default is true; round trip through Settings.
-- `ui/SettingsDialog.kt`, `FilesAndViewSettingsContent` (~l.753): new card after "Browsing":
+- `ui/dialogs/SettingsDialog.kt`, `FilesAndViewSettingsContent` (~l.753): new card after "Browsing":
 ```kotlin
 SettingsCard(title = "Context menu options") {
     SettingsToggleRow(
@@ -676,8 +676,8 @@ Only after `./gradlew :app:build` passes. Use the scratchpad; never the real scr
 
 ## 13. Files touched (summary)
 
-New: `data/GhostTracker.kt`, `data/RecentApps.kt`, `platform/DesktopTerminal.kt`, tests `GhostTrackerTest`, `RecentAppsTest`, `DesktopTerminalTest`, `MotionHoverTest`.
-Modified: `ui/Motion.kt`, `ui/Sidebar.kt`, `ui/TitleBar.kt`, `ui/ContextMenus.kt`, `ui/Dialogs.kt`, `ui/BrowserViewModel.kt`, `ui/FileList.kt`, `ui/AppRoot.kt` (only if Phase 6 needs it), `ui/CommandPalette.kt`, `ui/SettingsDialog.kt`, `data/BlockDevices.kt`, `data/Models.kt`, `data/Settings.kt`, `res/values/strings.xml`, existing tests named in the phases.
+New: `data/browse/GhostTracker.kt`, `data/recent/RecentApps.kt`, `platform/DesktopTerminal.kt`, tests `GhostTrackerTest`, `RecentAppsTest`, `DesktopTerminalTest`, `MotionHoverTest`.
+Modified: `ui/Motion.kt`, `ui/chrome/Sidebar.kt`, `ui/chrome/TitleBar.kt`, `ui/list/ContextMenus.kt`, `ui/dialogs/Dialogs.kt`, `ui/browser/BrowserViewModel.kt`, `ui/list/FileList.kt`, `ui/browser/AppRoot.kt` (only if Phase 6 needs it), `ui/chrome/CommandPalette.kt`, `ui/dialogs/SettingsDialog.kt`, `data/fs/BlockDevices.kt`, `data/browse/Models.kt`, `data/settings/Settings.kt`, `res/values/strings.xml`, existing tests named in the phases.
 
 ---
 

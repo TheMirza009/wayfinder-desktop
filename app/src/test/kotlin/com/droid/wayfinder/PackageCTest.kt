@@ -3,13 +3,13 @@
 
 package com.droid.wayfinder
 
-import com.droid.wayfinder.data.ConnectConfig
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.FtpMapping
-import com.droid.wayfinder.data.Protocol
-import com.droid.wayfinder.data.RemoteUri
-import com.droid.wayfinder.data.ServerAddress
-import com.droid.wayfinder.data.WebDavXml
+import com.droid.wayfinder.data.remote.ConnectConfig
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.remote.FtpMapping
+import com.droid.wayfinder.data.remote.Protocol
+import com.droid.wayfinder.data.remote.RemoteUri
+import com.droid.wayfinder.data.remote.ServerAddress
+import com.droid.wayfinder.data.remote.WebDavXml
 import org.apache.commons.net.ftp.parser.UnixFTPEntryParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

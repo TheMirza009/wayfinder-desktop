@@ -19,11 +19,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.ViewMode
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.FocusCoordinator
-import com.droid.wayfinder.ui.LocalFocusCoordinator
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.browse.ViewMode
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.FocusCoordinator
+import com.droid.wayfinder.ui.browser.LocalFocusCoordinator
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals

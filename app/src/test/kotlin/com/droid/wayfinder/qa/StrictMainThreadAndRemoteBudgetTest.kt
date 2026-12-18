@@ -22,14 +22,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.MainActivity
-import com.droid.wayfinder.data.FileEntry
-import com.droid.wayfinder.data.FileKind
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.FileSystem
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.MediaInspector
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.BrowserViewModel
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.data.browse.FileKind
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.FileSystem
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.media.MediaInspector
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.BrowserViewModel
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -401,7 +401,7 @@ class StrictMainThreadAndRemoteBudgetTest {
 
         // 5. Properties (checksums + lstat + space)
         harness.vm.showProperties()
-        harness.until(what = "checksums computed") { (harness.s.dialog as? com.droid.wayfinder.ui.Dialog.Properties)?.checksums != null }
+        harness.until(what = "checksums computed") { (harness.s.dialog as? com.droid.wayfinder.ui.browser.Dialog.Properties)?.checksums != null }
         idle(harness)
         harness.vm.dismissDialog()
         idle(harness)

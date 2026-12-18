@@ -76,6 +76,10 @@ import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.droid.wayfinder.ui.browser.label
+import com.droid.wayfinder.ui.list.DragController
+import com.droid.wayfinder.ui.list.PointerSource
+import com.droid.wayfinder.ui.list.icon
 
 internal const val TOOLTIP_TEST_TAG = "wayfinder_hover_tooltip"
 internal const val SCROLLBAR_THUMB_TAG_PREFIX = "wayfinder_scrollbar_"

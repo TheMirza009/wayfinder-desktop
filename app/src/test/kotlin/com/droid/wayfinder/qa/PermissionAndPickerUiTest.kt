@@ -16,7 +16,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.MainActivity
-import com.droid.wayfinder.data.Marks
+import com.droid.wayfinder.data.browse.Marks
 import com.droid.wayfinder.ui.SharedUi
 import org.junit.After
 import org.junit.Assert.assertEquals

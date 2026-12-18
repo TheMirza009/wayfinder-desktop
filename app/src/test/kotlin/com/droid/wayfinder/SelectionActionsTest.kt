@@ -3,11 +3,11 @@
 
 package com.droid.wayfinder
 
-import com.droid.wayfinder.data.ColorTag
-import com.droid.wayfinder.data.FileEntry
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.SelectionToolbarState
-import com.droid.wayfinder.data.selectionToolbarState
+import com.droid.wayfinder.data.browse.ColorTag
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.browse.SelectionToolbarState
+import com.droid.wayfinder.data.browse.selectionToolbarState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -4,14 +4,14 @@
 package com.droid.wayfinder.qa
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.Conflict
-import com.droid.wayfinder.data.CredentialProvider
-import com.droid.wayfinder.data.FileOperations
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.RemoteAuthException
-import com.droid.wayfinder.data.SmbCred
-import com.droid.wayfinder.data.WebDavFileSystem
+import com.droid.wayfinder.data.fs.Conflict
+import com.droid.wayfinder.data.remote.CredentialProvider
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.remote.RemoteAuthException
+import com.droid.wayfinder.data.remote.SmbCred
+import com.droid.wayfinder.data.remote.WebDavFileSystem
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse

@@ -43,26 +43,26 @@ Paths are relative to `app/src/main/kotlin/com/droid/wayfinder/`. "Direct" Andro
 
 | File | Waits on |
 |---|---|
-| `ui/FocusCoordinator.kt` | nothing |
-| `data/MarqueeSelection.kt` | nothing |
-| `data/WebDavXml.kt` | nothing (add `net.sf.kxml:kxml2` at runtime) |
-| `data/Models.kt` | `FsPath` |
-| `data/Marks.kt` | `Models` |
-| `data/SearchFilter.kt` | `Models` |
-| `data/SelectionActions.kt` | `FsPath` |
-| `data/BatchRename.kt` | `FsPath` |
-| `data/RemoteUri.kt` | `ServerStore` (`SmbCred`) |
-| `data/FileSystem.kt` | `FileInfo` |
-| `data/FileOperations.kt` | `FileInfo`, `Sorting` |
-| `data/ZipFileSystem.kt` | `FileInfo` |
-| `data/ZipWriter.kt` | `ZipCrypto` |
-| `data/ZipCrypto.kt` | `FileInfo` |
-| `data/CacheJanitor.kt` | `FileInfo` |
-| `data/SmbFileSystem.kt` | `ServerStore` |
-| `data/WebDavFileSystem.kt` | `ServerStore`, `FileInfo` |
-| `data/FtpFileSystem.kt` | `ServerStore` |
-| `data/OneDriveAuthManager.kt` | `OneDriveAccountStore` |
-| `ui/TabState.kt` | `Sorting` |
+| `ui/browser/FocusCoordinator.kt` | nothing |
+| `data/browse/MarqueeSelection.kt` | nothing |
+| `data/remote/WebDavXml.kt` | nothing (add `net.sf.kxml:kxml2` at runtime) |
+| `data/browse/Models.kt` | `FsPath` |
+| `data/browse/Marks.kt` | `Models` |
+| `data/browse/SearchFilter.kt` | `Models` |
+| `data/browse/SelectionActions.kt` | `FsPath` |
+| `data/browse/BatchRename.kt` | `FsPath` |
+| `data/remote/RemoteUri.kt` | `ServerStore` (`SmbCred`) |
+| `data/fs/FileSystem.kt` | `FileInfo` |
+| `data/fs/FileOperations.kt` | `FileInfo`, `Sorting` |
+| `data/archive/ZipFileSystem.kt` | `FileInfo` |
+| `data/archive/ZipWriter.kt` | `ZipCrypto` |
+| `data/archive/ZipCrypto.kt` | `FileInfo` |
+| `data/settings/CacheJanitor.kt` | `FileInfo` |
+| `data/remote/SmbFileSystem.kt` | `ServerStore` |
+| `data/remote/WebDavFileSystem.kt` | `ServerStore`, `FileInfo` |
+| `data/remote/FtpFileSystem.kt` | `ServerStore` |
+| `data/cloud/OneDriveAuthManager.kt` | `OneDriveAccountStore` |
+| `ui/browser/TabState.kt` | `Sorting` |
 
 ### 2. Needs changes
 
@@ -70,52 +70,52 @@ Paths are relative to `app/src/main/kotlin/com/droid/wayfinder/`. "Direct" Andro
 
 | File | Android dependency | Replacement | When |
 |---|---|---|---|
-| `data/FileInfo.kt` | `android.system.Os` `lstat`/`statvfs` (fully qualified, no import) | `Files.getAttribute(p, "unix:mode", NOFOLLOW_LINKS)` and `unix:*`; `FileStore` for space | M1 |
-| `data/Sorting.kt` | `android.icu.text.MessageFormat` | `com.ibm.icu:icu4j` (same API) | M1 |
-| `data/FsPath.kt` | calls `SystemDocumentsBridge` | remove the `doc://` branches | M1 |
-| `data/Settings.kt` | `Context`, `SharedPreferences`; `SafMount` type | small file-backed class with the same get/put methods, in `~/.config/wayfinder`; drop `safMounts` | M1 |
-| `data/DirectoryIndex.kt` | compiles, but holds Android path rules and uses `PickerMode` from the deleted `Picker.kt` | remove forbidden prefixes, `Android/data` rules and the picker parameter; use XDG folder names | M1 |
-| `data/TrashManager.kt` | compiles, but private `.Wayfinder-Trash` and forbidden roots | `gio trash`, with `--list` and `--restore` for the Trash view and undo. Keeping it as is is enough for M1 if rooted in `~`, but `allowedRoots` then defaults to `~`, so items trashed from `/run/media` or other volumes cannot be restored | daily driver |
+| `data/fs/FileInfo.kt` | `android.system.Os` `lstat`/`statvfs` (fully qualified, no import) | `Files.getAttribute(p, "unix:mode", NOFOLLOW_LINKS)` and `unix:*`; `FileStore` for space | M1 |
+| `data/browse/Sorting.kt` | `android.icu.text.MessageFormat` | `com.ibm.icu:icu4j` (same API) | M1 |
+| `data/fs/FsPath.kt` | calls `SystemDocumentsBridge` | remove the `doc://` branches | M1 |
+| `data/settings/Settings.kt` | `Context`, `SharedPreferences`; `SafMount` type | small file-backed class with the same get/put methods, in `~/.config/wayfinder`; drop `safMounts` | M1 |
+| `data/fs/DirectoryIndex.kt` | compiles, but holds Android path rules and uses `PickerMode` from the deleted `Picker.kt` | remove forbidden prefixes, `Android/data` rules and the picker parameter; use XDG folder names | M1 |
+| `data/fs/TrashManager.kt` | compiles, but private `.Wayfinder-Trash` and forbidden roots | `gio trash`, with `--list` and `--restore` for the Trash view and undo. Keeping it as is is enough for M1 if rooted in `~`, but `allowedRoots` then defaults to `~`, so items trashed from `/run/media` or other volumes cannot be restored | daily driver |
 | `data/KeyboardShortcuts.kt` | `KeyEvent` codes, `KeyboardShortcutGroup`, `Context` strings | Compose `Key`; delete the system shortcut-group export | M1 |
-| `data/RecentFiles.kt` | `MediaStore`, `DocumentsContract` | keep the filter logic; read `~/.local/share/recently-used.xbel`. Stub for M1 | later |
-| `data/ServerStore.kt` | `SharedPreferences`, Android Keystore, `android.util.Base64` | `secret-tool` (libsecret and gnome-keyring are installed), `java.util.Base64` | network |
-| `data/NetworkDiscovery.kt` | `NsdManager`, `ConnectivityManager` | `avahi-browse` (installed) or GVfs `network://`. Stub for M1 | network |
-| `data/OneDriveAccountStore.kt` | `Context`, `SharedPreferences` | same prefs class, same secret storage | cloud |
-| `data/OneDriveRestFileSystem.kt` | `Context.cacheDir` only | pass a `File` | cloud |
-| `data/DropboxAccountStore.kt` | `Context`, `SharedPreferences` | as OneDrive | cloud |
-| `data/DropboxRestFileSystem.kt` | `Context.cacheDir` only | pass a `File` | cloud |
-| `data/DropboxAuthManager.kt` | `android.net.Uri` | `java.net.URI`; redirect via loopback or the existing code-paste flow, not the custom scheme | cloud |
-| `data/TabTransfer.kt` | `Display`, `ActivityManager`, `Intent`, `Rect` | keep `TabStripDragMath` and `TransferredTab`; delete window/display transfer | M1 |
+| `data/recent/RecentFiles.kt` | `MediaStore`, `DocumentsContract` | keep the filter logic; read `~/.local/share/recently-used.xbel`. Stub for M1 | later |
+| `data/remote/ServerStore.kt` | `SharedPreferences`, Android Keystore, `android.util.Base64` | `secret-tool` (libsecret and gnome-keyring are installed), `java.util.Base64` | network |
+| `data/remote/NetworkDiscovery.kt` | `NsdManager`, `ConnectivityManager` | `avahi-browse` (installed) or GVfs `network://`. Stub for M1 | network |
+| `data/cloud/OneDriveAccountStore.kt` | `Context`, `SharedPreferences` | same prefs class, same secret storage | cloud |
+| `data/cloud/OneDriveRestFileSystem.kt` | `Context.cacheDir` only | pass a `File` | cloud |
+| `data/cloud/DropboxAccountStore.kt` | `Context`, `SharedPreferences` | as OneDrive | cloud |
+| `data/cloud/DropboxRestFileSystem.kt` | `Context.cacheDir` only | pass a `File` | cloud |
+| `data/cloud/DropboxAuthManager.kt` | `android.net.Uri` | `java.net.URI`; redirect via loopback or the existing code-paste flow, not the custom scheme | cloud |
+| `data/browse/TabTransfer.kt` | `Display`, `ActivityManager`, `Intent`, `Rect` | keep `TabStripDragMath` and `TransferredTab`; delete window/display transfer | M1 |
 | `data/MediaPreview.kt` | `ImageDecoder`, `MediaMetadataRetriever`, `Drawable` | Coil for images, `ffprobe` for media | Quick Look |
-| `data/MediaInfo.kt` | media3 (heavily) | rewrite the extractor over `ffprobe` JSON; keep `MediaFormatters` | later |
-| `data/ImageInfo.kt` | `ExifInterface`, `BitmapFactory` | `com.drewnoakes:metadata-extractor` | later |
+| `data/media/MediaInfo.kt` | media3 (heavily) | rewrite the extractor over `ffprobe` JSON; keep `MediaFormatters` | later |
+| `data/media/ImageInfo.kt` | `ExifInterface`, `BitmapFactory` | `com.drewnoakes:metadata-extractor` | later |
 
 #### UI layer
 
 | File | Android dependency | Replacement | When |
 |---|---|---|---|
-| `ui/BrowserViewModel.kt` | see [below](#browserviewmodelkt) | | M1 |
-| `ui/AppState.kt` | `android.net.Uri` in `UiEvent` | `java.io.File`/path; delete picker and share events | M1 |
-| `ui/AppRoot.kt` | `Intent`, `Activity` result launchers, `FileProvider`, `Toast`, clipboard, `BackHandler`, `LocalContext`/`LocalView`, `nativeKeyEvent.repeatCount` (line 640) | most of lines 1294–1886 is intent code: delete, and use `xdg-open`; AWT clipboard; snackbar for toasts. Key handling already uses Compose `Key` | M1 |
-| `ui/Toolbar.kt` | `BackHandler`, `LocalConfiguration`, phone path helpers | Esc key handling, `LocalWindowInfo` | M1 |
-| `ui/TitleBar.kt` | window insets, `View`, gesture exclusion | keep the tab strip as a plain row under the system title bar; delete caption metrics | M1 |
-| `ui/FileList.kt` | Android drag and drop, `PointerIcon`, `Canvas` drag shadow, `LocalContext` | Compose `PointerIcon`; disable external drag for M1 | M1 |
-| `ui/Gestures.kt` | `MotionEvent` source detection, `View.startDragAndDrop` | treat the pointer as a mouse; keep selection and rubber band | M1 |
+| `ui/browser/BrowserViewModel.kt` | see [below](#browserviewmodelkt) | | M1 |
+| `ui/browser/AppState.kt` | `android.net.Uri` in `UiEvent` | `java.io.File`/path; delete picker and share events | M1 |
+| `ui/browser/AppRoot.kt` | `Intent`, `Activity` result launchers, `FileProvider`, `Toast`, clipboard, `BackHandler`, `LocalContext`/`LocalView`, `nativeKeyEvent.repeatCount` (line 640) | most of lines 1294–1886 is intent code: delete, and use `xdg-open`; AWT clipboard; snackbar for toasts. Key handling already uses Compose `Key` | M1 |
+| `ui/chrome/Toolbar.kt` | `BackHandler`, `LocalConfiguration`, phone path helpers | Esc key handling, `LocalWindowInfo` | M1 |
+| `ui/chrome/TitleBar.kt` | window insets, `View`, gesture exclusion | keep the tab strip as a plain row under the system title bar; delete caption metrics | M1 |
+| `ui/list/FileList.kt` | Android drag and drop, `PointerIcon`, `Canvas` drag shadow, `LocalContext` | Compose `PointerIcon`; disable external drag for M1 | M1 |
+| `ui/list/Gestures.kt` | `MotionEvent` source detection, `View.startDragAndDrop` | treat the pointer as a mouse; keep selection and rubber band | M1 |
 | `ui/AdaptiveHelpers.kt` | `ClipData`, `FileProvider`, drag shadow | keep tooltips and scrollbars; delete or stub the cross-app drag half | M1 |
-| `ui/Sidebar.kt` | `PointerIcon`, `LocalContext` | Compose equivalents; remove phone, SAF, Drive sections | M1 |
-| `ui/Dialogs.kt` | `Window` secure flag, settings intents, `LocalConfiguration` | drop secure flag and Android settings links | M1 |
-| `ui/SettingsDialog.kt` | `LocalContext` | remove Android integrations | M1 |
-| `ui/ContextMenus.kt`, `ui/CommandPalette.kt` | `android.view.Display.DEFAULT_DISPLAY` | delete the parameter and display actions | M1 |
-| `ui/ConnectDialog.kt` | `LocalConfiguration` | `LocalWindowInfo` | M1 |
-| `ui/FileIcons.kt` | `android.icu.text.DateFormat` | icu4j | M1 |
-| `ui/DropboxDialog.kt`, `ui/OneDriveDialog.kt` | none found directly, but never compiled (blocked by the view model), so unconfirmed | probably none; check when the cloud stage compiles | cloud |
+| `ui/chrome/Sidebar.kt` | `PointerIcon`, `LocalContext` | Compose equivalents; remove phone, SAF, Drive sections | M1 |
+| `ui/dialogs/Dialogs.kt` | `Window` secure flag, settings intents, `LocalConfiguration` | drop secure flag and Android settings links | M1 |
+| `ui/dialogs/SettingsDialog.kt` | `LocalContext` | remove Android integrations | M1 |
+| `ui/list/ContextMenus.kt`, `ui/chrome/CommandPalette.kt` | `android.view.Display.DEFAULT_DISPLAY` | delete the parameter and display actions | M1 |
+| `ui/dialogs/ConnectDialog.kt` | `LocalConfiguration` | `LocalWindowInfo` | M1 |
+| `ui/list/FileIcons.kt` | `android.icu.text.DateFormat` | icu4j | M1 |
+| `ui/dialogs/DropboxDialog.kt`, `ui/dialogs/OneDriveDialog.kt` | none found directly, but never compiled (blocked by the view model), so unconfirmed | probably none; check when the cloud stage compiles | cloud |
 | `ui/I18n.kt` | ICU, `Context`, `LocalConfiguration` | icu4j and the string loader | M1 |
 | `ui/SharedUi.kt` | `Context` | pass the prefs class | M1 |
 | `ui/theme/Theme.kt` | dynamic color, `Build` | the existing static light/dark schemes | M1 |
-| `ui/Thumbnails.kt` | `LocalContext` for Coil | `LocalPlatformContext` | M1 |
-| `ui/PreviewPane.kt` | `Uri`, `LocalContext` | `File`, `LocalPlatformContext`. Stub for M1 | Quick Look |
-| `ui/QuickLook.kt` | `PdfRenderer`, `Uri`, `BackHandler` | Apache PDFBox. Stub for M1 | Quick Look |
-| `ui/QuickLookMedia.kt` | media3 player, `AndroidView`, animated drawables | open media in an external player. Embedding VLC (vlcj) is GPL, so decide the licence question first. Stub for M1 | Quick Look |
+| `ui/list/Thumbnails.kt` | `LocalContext` for Coil | `LocalPlatformContext` | M1 |
+| `ui/preview/PreviewPane.kt` | `Uri`, `LocalContext` | `File`, `LocalPlatformContext`. Stub for M1 | Quick Look |
+| `ui/preview/QuickLook.kt` | `PdfRenderer`, `Uri`, `BackHandler` | Apache PDFBox. Stub for M1 | Quick Look |
+| `ui/preview/QuickLookMedia.kt` | media3 player, `AndroidView`, animated drawables | open media in an external player. Embedding VLC (vlcj) is GPL, so decide the licence question first. Stub for M1 | Quick Look |
 
 ### 3. Delete
 

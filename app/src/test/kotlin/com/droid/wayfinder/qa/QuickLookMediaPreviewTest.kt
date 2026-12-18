@@ -48,15 +48,15 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.FileEntry
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.Dialog
-import com.droid.wayfinder.ui.MenuEntry
-import com.droid.wayfinder.ui.PreviewPane
-import com.droid.wayfinder.ui.QuickLook
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.list.MenuEntry
+import com.droid.wayfinder.ui.preview.PreviewPane
+import com.droid.wayfinder.ui.preview.QuickLook
 import com.droid.wayfinder.ui.createLocalOnlyDataSourceFactory
-import com.droid.wayfinder.ui.fileMenu
-import com.droid.wayfinder.ui.paletteCommands
+import com.droid.wayfinder.ui.list.fileMenu
+import com.droid.wayfinder.ui.chrome.paletteCommands
 import com.droid.wayfinder.ui.quickLookAnimatedDrawableFactory
 import com.droid.wayfinder.ui.quickLookMediaPlayerFactory
 import com.droid.wayfinder.ui.theme.WayfinderTheme
@@ -580,7 +580,7 @@ class QuickLookMediaPreviewTest {
             harness.app,
             android.net.Uri.fromFile(gifFile),
         )
-        assertTrue(com.droid.wayfinder.data.MediaPreviewSupport.isGifHeader(uriPrefix))
+        assertTrue(com.droid.wayfinder.data.media.MediaPreviewSupport.isGifHeader(uriPrefix))
 
         val pngBytes = createTestArtworkPng()
         val decoded = com.droid.wayfinder.data.MediaPreviewLoader.decodeArtworkBitmap(pngBytes, maxEdgePx = 720)
@@ -684,7 +684,7 @@ class QuickLookMediaPreviewTest {
 
             rule.setContent {
                 val s by harness.vm.state.collectAsState()
-                resolvedThumbFile = com.droid.wayfinder.ui.rememberThumbnailFile(harness.vm, syntheticImgEntry)
+                resolvedThumbFile = com.droid.wayfinder.ui.list.rememberThumbnailFile(harness.vm, syntheticImgEntry)
                 WayfinderTheme(false) {
                     PreviewPane(harness.vm, s, Modifier.size(width = 300.dp, height = 600.dp))
                     QuickLook(harness.vm, s)

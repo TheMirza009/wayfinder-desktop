@@ -14,20 +14,23 @@ import androidx.compose.ui.unit.dp
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
-import com.droid.wayfinder.data.LocalFileSystem
+import com.droid.wayfinder.data.fs.LocalFileSystem
 import java.nio.file.Files
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.list.EntryThumbnail
+import com.droid.wayfinder.ui.list.installImageLoader
 
 class ThumbnailFirstFrameTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
     fun loadedThumbnailStaysInMemoryForTheNextCell() {
-        installImageLoader()
+        installImageLoader(lowMemory = false)
         val folder = Files.createTempDirectory("wayfinder-thumb").toFile()
         val file = folder.resolve("picture.png")
         file.writeBytes(Surface.makeRasterN32Premul(600, 300).makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes)

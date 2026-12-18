@@ -22,10 +22,10 @@ import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.ui.AppRoot
+import com.droid.wayfinder.ui.browser.AppRoot
 import com.droid.wayfinder.ui.CaptionMetrics
 import com.droid.wayfinder.ui.DESKTOP_CAPTION_DRAG_RESERVE
-import com.droid.wayfinder.ui.TitleBar
+import com.droid.wayfinder.ui.chrome.TitleBar
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals

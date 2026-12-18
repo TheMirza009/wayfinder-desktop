@@ -3,17 +3,17 @@
 
 package com.droid.wayfinder.security
 
-import com.droid.wayfinder.data.ExtractLimits
-import com.droid.wayfinder.data.FileInfo
-import com.droid.wayfinder.data.FileOperations
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.ZipCompressOptions
-import com.droid.wayfinder.data.ZipCompressionLevel
-import com.droid.wayfinder.data.ZipCrypto
-import com.droid.wayfinder.data.ZipFileSystem
-import com.droid.wayfinder.data.ZipWriter
+import com.droid.wayfinder.data.fs.ExtractLimits
+import com.droid.wayfinder.data.fs.FileInfo
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.archive.ZipCompressOptions
+import com.droid.wayfinder.data.archive.ZipCompressionLevel
+import com.droid.wayfinder.data.archive.ZipCrypto
+import com.droid.wayfinder.data.archive.ZipFileSystem
+import com.droid.wayfinder.data.archive.ZipWriter
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -486,7 +486,7 @@ class ZipFuzzTest {
             val comp = deflateRaw(plain)
             val checkByte = ((crc ushr 24) and 0xFF).toInt()
             val hdr = ByteArray(12) { i -> if (i == 11) checkByte.toByte() else (0x21 + i).toByte() }
-            val eng = com.droid.wayfinder.data.ZipCryptoEngine(pw.toByteArray(Charsets.UTF_8))
+            val eng = com.droid.wayfinder.data.archive.ZipCryptoEngine(pw.toByteArray(Charsets.UTF_8))
             eng.encryptInPlace(hdr, 0, hdr.size)
             eng.encryptInPlace(comp, 0, comp.size)
             val payload = hdr + comp

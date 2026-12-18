@@ -3,7 +3,7 @@
 
 package com.droid.wayfinder.platform
 
-import com.droid.wayfinder.data.FileUris
+import com.droid.wayfinder.data.fs.FileUris
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection

@@ -10,9 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelStore
-import com.droid.wayfinder.data.BenchmarkReport
-import com.droid.wayfinder.data.BenchmarkScenario
-import com.droid.wayfinder.data.FrameSummary
+import com.droid.wayfinder.data.benchmark.BenchmarkReport
+import com.droid.wayfinder.data.benchmark.BenchmarkScenario
+import com.droid.wayfinder.data.benchmark.FrameSummary
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +26,11 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import com.droid.wayfinder.ui.benchmark.BenchmarkResultDialog
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.LaunchOptions
+import com.droid.wayfinder.ui.dialogs.SAVE_CONFIRM_TAG
+import com.droid.wayfinder.ui.dialogs.SAVE_NAME_TAG
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BenchmarkResultDialogTest {

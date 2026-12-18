@@ -95,7 +95,7 @@ compose.desktop.application {
   nativeDistributions {
     targetFormats(TargetFormat.AppImage)
     packageName = "wayfinder"
-    packageVersion = "3.2.0"
+    packageVersion = "3.3.0"
     // `./gradlew :app:suggestRuntimeModules` plus what is only loaded through reflection or service lookup.
     // A missing module fails at run time, so check every protocol and preview after changing this.
     modules(
@@ -131,7 +131,7 @@ tasks.matching { it.name == "proguardReleaseJars" }.configureEach {
 val notYetPorted = emptyList<String>()
 val testsNotYetPorted = listOf(
   "com/droid/wayfinder/data/CloudAndSmbCoverageTest.kt",
-  "com/droid/wayfinder/data/RecentFilesAndFilterTest.kt",
+  "com/droid/wayfinder/data/recent/RecentFilesAndFilterTest.kt",
   "com/droid/wayfinder/qa/AboutDialogAndIconTest.kt",
   "com/droid/wayfinder/qa/AdaptiveCertificationTest.kt",
   "com/droid/wayfinder/qa/AddressBarAutocompleteUiTest.kt",
@@ -178,7 +178,7 @@ val testsNotYetPorted = listOf(
   "com/droid/wayfinder/security/OpenPrsFuzzTest.kt",
   "com/droid/wayfinder/security/ParserFuzzTest.kt",
   "com/droid/wayfinder/ServerStoreAndActivityCoverageTest.kt",
-  "com/droid/wayfinder/ui/QuickLookAndMenusCoverageTest.kt",
+  "com/droid/wayfinder/ui/preview/QuickLookAndMenusCoverageTest.kt",
 )
 sourceSets {
   main { kotlin.exclude(notYetPorted) }

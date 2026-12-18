@@ -3,12 +3,12 @@
 
 package com.droid.wayfinder
 
-import com.droid.wayfinder.data.RenameItem
-import com.droid.wayfinder.data.RenameRule
-import com.droid.wayfinder.data.duplicateName
-import com.droid.wayfinder.data.fuzzyScore
-import com.droid.wayfinder.data.planBatchRename
-import com.droid.wayfinder.data.splitExtension
+import com.droid.wayfinder.data.browse.RenameItem
+import com.droid.wayfinder.data.browse.RenameRule
+import com.droid.wayfinder.data.browse.duplicateName
+import com.droid.wayfinder.data.browse.fuzzyScore
+import com.droid.wayfinder.data.browse.planBatchRename
+import com.droid.wayfinder.data.browse.splitExtension
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

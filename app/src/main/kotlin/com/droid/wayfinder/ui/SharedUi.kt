@@ -3,16 +3,16 @@
 
 package com.droid.wayfinder.ui
 
-import com.droid.wayfinder.data.FolderWatcher
-import com.droid.wayfinder.data.Marks
-import com.droid.wayfinder.data.MatugenPalette
-import com.droid.wayfinder.data.NetworkDiscovery
-import com.droid.wayfinder.data.Settings
-import com.droid.wayfinder.data.SidebarModule
-import com.droid.wayfinder.data.SidebarVisibility
-import com.droid.wayfinder.data.TagIndex
-import com.droid.wayfinder.data.ThemeMode
-import com.droid.wayfinder.data.UiPrefs
+import com.droid.wayfinder.data.fs.FolderWatcher
+import com.droid.wayfinder.data.browse.Marks
+import com.droid.wayfinder.data.settings.MatugenPalette
+import com.droid.wayfinder.data.remote.NetworkDiscovery
+import com.droid.wayfinder.data.settings.Settings
+import com.droid.wayfinder.data.browse.SidebarModule
+import com.droid.wayfinder.data.browse.SidebarVisibility
+import com.droid.wayfinder.data.browse.TagIndex
+import com.droid.wayfinder.data.browse.ThemeMode
+import com.droid.wayfinder.data.browse.UiPrefs
 import com.droid.wayfinder.platform.AppDirs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +57,10 @@ object SharedUi {
     /** Matugen's palette while "Use system colors" is on and Matugen has written it; else null (default colors). */
     val matugen: StateFlow<MatugenPalette?> = _matugen.asStateFlow()
 
+    /** Lower memory mode as Wayfinder started with it. The mode changes only on restart; Settings compares against this. */
+    var lowMemoryAtStart = false
+        private set
+
     @Synchronized
     fun init() {
         if (settings != null) {
@@ -70,6 +74,7 @@ object SharedUi {
         _theme.value = s.themeMode
         _sidebarVisibility.value = s.sidebarVisibility
         _uiPrefs.value = s.uiPrefs
+        lowMemoryAtStart = s.uiPrefs.lowMemory
         syncMatugen()
     }
 

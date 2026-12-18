@@ -32,6 +32,21 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import com.droid.wayfinder.data.cloud.OneDriveAccount
+import com.droid.wayfinder.data.cloud.OneDriveAccountStore
+import com.droid.wayfinder.data.cloud.OneDriveAuthManager
+import com.droid.wayfinder.data.cloud.OneDriveRestFileSystem
+import com.droid.wayfinder.data.cloud.OneDriveTokens
+import com.droid.wayfinder.data.cloud.TokenCipher
+import com.droid.wayfinder.data.fs.Conflict
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.fs.TrashManager
+import com.droid.wayfinder.data.remote.CredentialProvider
+import com.droid.wayfinder.data.remote.RemoteUri
+import com.droid.wayfinder.data.remote.SmbFileSystem
+import com.droid.wayfinder.data.settings.CacheJanitor
 
 class OneDriveIntegrationTest {
 

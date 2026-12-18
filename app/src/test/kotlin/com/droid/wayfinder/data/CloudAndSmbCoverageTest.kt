@@ -77,6 +77,13 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Set as JavaSet
+import com.droid.wayfinder.data.remote.CredentialProvider
+import com.droid.wayfinder.data.remote.DiscoveredHost
+import com.droid.wayfinder.data.remote.NetworkDiscovery
+import com.droid.wayfinder.data.remote.Protocol
+import com.droid.wayfinder.data.remote.SmbAuthException
+import com.droid.wayfinder.data.remote.SmbCred
+import com.droid.wayfinder.data.remote.SmbFileSystem
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

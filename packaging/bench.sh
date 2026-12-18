@@ -61,7 +61,7 @@ for run in $(seq 0 "$runs"); do
     sleep 0.01
   done
   # Give focus back to the window that had it (the terminal), once start-up work is done.
-  if [ -n "$prev" ]; then sleep 10; hyprctl dispatch focuswindow "address:$prev" >/dev/null; fi
+  if [ -n "$prev" ]; then sleep 10; hyprctl dispatch "hl.dsp.focus({ window = \"address:$prev\" })" >/dev/null; fi
   sleep "${SETTLE_S:-15}"
   before=$(cpu_ticks); sleep 10; idle=$(( ($(cpu_ticks) - before) * 1000 / hz ))
   mem=$(rss_mb)

@@ -24,9 +24,9 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
-import com.droid.wayfinder.data.Checksums
-import com.droid.wayfinder.data.ImageInfo
-import com.droid.wayfinder.data.LocalFileSystem
+import com.droid.wayfinder.data.fs.Checksums
+import com.droid.wayfinder.data.media.ImageInfo
+import com.droid.wayfinder.data.fs.LocalFileSystem
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -35,6 +35,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.dialogs.PropertiesBody
+import com.droid.wayfinder.ui.dialogs.propertiesValueTextStyle
+import com.droid.wayfinder.ui.dialogs.shouldStackPropertiesRows
 
 class PropertiesLayoutTest {
     @get:Rule val compose = createComposeRule()

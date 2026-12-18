@@ -23,8 +23,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.droid.wayfinder.data.MatugenPalette
-import com.droid.wayfinder.data.MotionStyle
+import com.droid.wayfinder.data.settings.MatugenPalette
+import com.droid.wayfinder.data.browse.MotionStyle
 
 /** Indicates whether the active [WayfinderTheme] is rendering in dark mode (including manual in-app overrides). */
 val LocalIsDarkTheme = compositionLocalOf { false }

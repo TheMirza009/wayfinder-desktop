@@ -18,10 +18,10 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.SearchCategory
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.paletteCommands
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.browse.SearchCategory
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.chrome.paletteCommands
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -169,7 +169,7 @@ class RecentsFilterUiTest {
 
         // Keyboard path: in Grid view, Shift+Tab from Recents file list reaches the active 'Clear filters' button,
         // and Enter clears it while transferring focus onto the 'Last 30 days' ModifiedRange chip:
-        harness.vm.setViewMode(com.droid.wayfinder.data.ViewMode.Grid)
+        harness.vm.setViewMode(com.droid.wayfinder.data.browse.ViewMode.Grid)
         idle(harness)
         rule.onNode(isFocused()).performKeyInput {
             withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) }
@@ -274,7 +274,7 @@ class RecentsFilterUiTest {
         assertEquals(sunset.path, harness.s.quickLook)
 
         // Filtering to Videos hides sunset.jpg -> must prune invisible selection AND close Quick Look:
-        harness.vm.setRecentsFilter(com.droid.wayfinder.data.RecentsFilter(category = SearchCategory.Videos))
+        harness.vm.setRecentsFilter(com.droid.wayfinder.data.browse.RecentsFilter(category = SearchCategory.Videos))
         idle(harness)
         assertTrue("Filtered-out file must never remain invisibly selected", harness.s.active.selection.isEmpty())
         assertEquals(null, harness.s.active.focused)
@@ -287,7 +287,7 @@ class RecentsFilterUiTest {
         val secId = harness.s.secondary!!.id
         harness.vm.navigate(FsPath.RECENTS_ROOT, id = secId)
         idle(harness)
-        harness.vm.setRecentsFilter(com.droid.wayfinder.data.RecentsFilter(category = SearchCategory.Docs), tabId = secId)
+        harness.vm.setRecentsFilter(com.droid.wayfinder.data.browse.RecentsFilter(category = SearchCategory.Docs), tabId = secId)
         idle(harness)
 
         assertEquals(SearchCategory.Videos, harness.s.mainTab.recentsFilter.category)
@@ -312,7 +312,7 @@ class RecentsFilterUiTest {
         // 1. Selecting sunset.jpg in Recents and running an Everywhere search for "guide" prunes sunset.jpg:
         harness.vm.click(sunset.path, ctrl = false, shift = false)
         assertEquals(setOf(sunset.path), harness.s.active.selection)
-        harness.vm.setSearchFilter(com.droid.wayfinder.data.SearchFilter(scope = com.droid.wayfinder.data.SearchScope.Everywhere))
+        harness.vm.setSearchFilter(com.droid.wayfinder.data.browse.SearchFilter(scope = com.droid.wayfinder.data.browse.SearchScope.Everywhere))
         harness.vm.setQuery("guide")
         idle(harness)
         assertTrue("Prior Recents selection must be pruned when search excludes it", harness.s.active.selection.isEmpty())
@@ -321,8 +321,8 @@ class RecentsFilterUiTest {
         harness.vm.click(guide.path, ctrl = false, shift = false)
         assertEquals(setOf(guide.path), harness.s.active.selection)
         harness.vm.setSearchFilter(
-            com.droid.wayfinder.data.SearchFilter(
-                scope = com.droid.wayfinder.data.SearchScope.Everywhere,
+            com.droid.wayfinder.data.browse.SearchFilter(
+                scope = com.droid.wayfinder.data.browse.SearchScope.Everywhere,
                 category = SearchCategory.Images,
             ),
         )

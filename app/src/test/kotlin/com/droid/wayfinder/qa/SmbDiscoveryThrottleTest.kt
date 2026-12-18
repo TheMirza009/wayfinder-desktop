@@ -3,7 +3,7 @@
 
 package com.droid.wayfinder.qa
 
-import com.droid.wayfinder.data.NetworkDiscovery
+import com.droid.wayfinder.data.remote.NetworkDiscovery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

@@ -1,0 +1,608 @@
+// Copyright 2026 The Wayfinder Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.droid.wayfinder.ui.preview
+
+import com.droid.wayfinder.data.media.MediaPreviewSupport
+import com.droid.wayfinder.platform.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.droid.wayfinder.platform.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.compose.LocalPlatformContext
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.foundation.layout.aspectRatio
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.rendering.PDFRenderer
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import kotlin.concurrent.thread
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.droid.wayfinder.R
+import com.droid.wayfinder.data.fs.Checksums
+import com.droid.wayfinder.data.browse.FileEntry
+import com.droid.wayfinder.data.fs.FileInfo
+import com.droid.wayfinder.data.browse.FileKind
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.browse.formatSize
+import com.droid.wayfinder.data.browse.sortEntries
+import com.droid.wayfinder.data.browse.SortKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import com.droid.wayfinder.ui.ActionTooltip
+import com.droid.wayfinder.ui.ColumnScrollbar
+import com.droid.wayfinder.ui.HorizontalScrollbar
+import com.droid.wayfinder.ui.LazyListScrollbar
+import com.droid.wayfinder.ui.browser.AppState
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.LocalFocusCoordinator
+import com.droid.wayfinder.ui.browser.QuickLookMediaMode
+import com.droid.wayfinder.ui.icuStringResource
+import com.droid.wayfinder.ui.list.EntryThumbnail
+import com.droid.wayfinder.ui.list.formatDateFull
+import com.droid.wayfinder.ui.list.icon
+import com.droid.wayfinder.ui.list.rememberThumbnailFile
+import com.droid.wayfinder.ui.list.tint
+import com.droid.wayfinder.ui.browser.focusRing
+
+private const val TEXT_PREVIEW_BYTES = 256 * 1024
+private const val PDF_RENDER_DPI = 110f
+private val TEXT_EXTS = setOf("csv", "tsv", "srt", "properties", "toml", "env", "gitignore", "bat", "ps1", "sql", "ts", "tsx", "jsx", "swift", "rb", "php", "cs")
+
+/** Whether Quick Look shows [e]'s content, not just its file details. */
+internal fun hasQuickLookPreview(e: FileEntry): Boolean = !e.isDir && (
+    e.kind in setOf(FileKind.Image, FileKind.Video, FileKind.Audio, FileKind.Pdf, FileKind.Text, FileKind.Code) ||
+        e.name.substringAfterLast('.', "").lowercase() in TEXT_EXTS
+    )
+
+/** macOS-style Quick Look overlay: Space opens/closes, arrows step through items, Enter opens. */
+@Composable
+fun QuickLook(vm: BrowserViewModel, s: AppState) {
+    BackHandler(enabled = s.quickLook != null) { vm.closeQuickLook() }
+    val path = s.quickLook ?: return
+    val entry = (s.active.searchResults ?: s.active.entries).firstOrNull { it.path == path }
+    LaunchedEffect(entry == null) { if (entry == null) vm.closeQuickLook() }
+    if (entry == null) return
+    val cs = MaterialTheme.colorScheme
+    val noRipple = remember { MutableInteractionSource() }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+            .focusProperties { canFocus = false }
+            .clickable(noRipple, indication = null) { vm.closeQuickLook() }
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val compact = maxWidth < 720.dp || maxHeight < 520.dp
+        val hPad = if (compact) 12.dp else 64.dp
+        val vPad = if (compact) 12.dp else 40.dp
+        Surface(
+            Modifier.fillMaxSize().padding(horizontal = hPad, vertical = vPad)
+                .focusProperties { canFocus = false }
+                .clickable(noRipple, indication = null) {},
+            shape = RoundedCornerShape(if (compact) 16.dp else 24.dp), color = cs.surfaceContainerLowest, shadowElevation = 12.dp,
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Header(vm, entry)
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (compact) 8.dp else 16.dp)
+                        .clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerLow),
+                    contentAlignment = Alignment.Center,
+                ) { Body(vm, entry) }
+                val mediaMode = LocalFocusCoordinator.current.activeQuickLookMediaActions?.mode ?: QuickLookMediaMode.None
+                val footerHint = stringResource(
+                    when (mediaMode) {
+                        QuickLookMediaMode.Media -> R.string.quicklook_footer_media
+                        QuickLookMediaMode.AnimatedImage -> R.string.quicklook_footer_animated
+                        QuickLookMediaMode.None -> R.string.quicklook_footer_default
+                    },
+                )
+                Text(
+                    footerHint,
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(vm: BrowserViewModel, e: FileEntry) {
+    val cs = MaterialTheme.colorScheme
+    val focusCoord = LocalFocusCoordinator.current
+    val firstReq = remember { FocusRequester() }
+    val lastReq = remember { FocusRequester() }
+    DisposableEffect(firstReq, lastReq) {
+        focusCoord.activeQuickLookFirstRequester = firstReq
+        focusCoord.activeQuickLookLastRequester = lastReq
+        onDispose {
+            if (focusCoord.activeQuickLookFirstRequester === firstReq) {
+                focusCoord.activeQuickLookFirstRequester = null
+            }
+            if (focusCoord.activeQuickLookLastRequester === lastReq) {
+                focusCoord.activeQuickLookLastRequester = null
+            }
+        }
+    }
+    val facts = buildList {
+        add(e.typeLabel)
+        if (!e.isDir) add(formatSize(e.size))
+        if (e.modified > 0) add(formatDateFull(e.modified))
+    }
+    val closeTooltip = stringResource(R.string.tooltip_quicklook_close)
+    val closeDesc = stringResource(R.string.action_close)
+    val prevTooltip = stringResource(R.string.tooltip_quicklook_previous)
+    val prevDesc = stringResource(R.string.action_previous)
+    val nextTooltip = stringResource(R.string.tooltip_quicklook_next)
+    val nextDesc = stringResource(R.string.action_next)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 520.dp
+        if (compact) {
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(e.icon(), null, Modifier.size(24.dp), tint = e.tint())
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ActionTooltip(closeTooltip) {
+                        IconButton({ vm.closeQuickLook() }, Modifier.size(48.dp).focusRequester(firstReq).focusRing(CircleShape)) {
+                            Icon(Icons.Outlined.Close, closeDesc)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    ActionTooltip(prevTooltip) {
+                        IconButton({ vm.quickLookMove(-1) }, Modifier.size(48.dp).focusRing(CircleShape)) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, prevDesc)
+                        }
+                    }
+                    ActionTooltip(nextTooltip) {
+                        IconButton({ vm.quickLookMove(1) }, Modifier.size(48.dp).focusRing(CircleShape)) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, nextDesc)
+                        }
+                    }
+                    FilledTonalButton(
+                        { vm.closeQuickLook(); vm.openSelection() },
+                        Modifier.padding(start = 4.dp, end = 4.dp).sizeIn(minWidth = 48.dp, minHeight = 48.dp).focusRequester(lastReq).focusRing(RoundedCornerShape(20.dp)),
+                    ) {
+                        Text(if (e.isDir) "Open folder" else "Open", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(e.icon(), null, Modifier.size(28.dp), tint = e.tint())
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                ActionTooltip(prevTooltip) {
+                    IconButton({ vm.quickLookMove(-1) }, Modifier.size(48.dp).focusRequester(firstReq).focusRing(CircleShape)) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, prevDesc)
+                    }
+                }
+                ActionTooltip(nextTooltip) {
+                    IconButton({ vm.quickLookMove(1) }, Modifier.size(48.dp).focusRing(CircleShape)) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, nextDesc)
+                    }
+                }
+                FilledTonalButton(
+                    { vm.closeQuickLook(); vm.openSelection() },
+                    Modifier.padding(horizontal = 8.dp).sizeIn(minWidth = 48.dp, minHeight = 48.dp).focusRing(RoundedCornerShape(20.dp)),
+                ) {
+                    Text(if (e.isDir) "Open folder" else "Open", maxLines = 1, softWrap = false)
+                }
+                ActionTooltip(closeTooltip) {
+                    IconButton({ vm.closeQuickLook() }, Modifier.size(48.dp).focusRequester(lastReq).focusRing(CircleShape)) {
+                        Icon(Icons.Outlined.Close, closeDesc)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class LocalPreviewSafety {
+    Checking,
+    Safe,
+    Blocked,
+}
+
+@Composable
+private fun Body(vm: BrowserViewModel, e: FileEntry) {
+    if (e.isDir && !e.isServer) {
+        if (FsPath.isLocalFile(e.path) && (e.isLink || (e.mode != 0 && FileInfo.typeChar(e.mode) != 'd'))) {
+            Placeholder(e, stringResource(R.string.quicklook_unsafe_local_file))
+            return
+        }
+        FolderPreview(vm, e)
+        return
+    }
+    if (!FsPath.isLocalFile(e.path)) {
+        if (vm.canThumbnail(e)) { RemoteMediaPreview(vm, e); return }
+        Placeholder(e, if (FsPath.isZip(e.path)) "Preview isn't available inside archives. Press Enter to open." else "Preview isn't available for network and cloud files yet. Press Enter to open.")
+        return
+    }
+    if (e.isLink || (e.mode != 0 && FileInfo.typeChar(e.mode) != '-')) {
+        Placeholder(e, stringResource(R.string.quicklook_unsafe_local_file))
+        return
+    }
+    val safety by produceState(LocalPreviewSafety.Checking, e.path, e.modified, e.isLink, e.mode) {
+        value = withContext(Dispatchers.IO) {
+            if (FileInfo.isRegularFileNoFollow(e.path)) LocalPreviewSafety.Safe else LocalPreviewSafety.Blocked
+        }
+    }
+    when (safety) {
+        LocalPreviewSafety.Checking -> CircularProgressIndicator()
+        LocalPreviewSafety.Blocked -> Placeholder(e, stringResource(R.string.quicklook_unsafe_local_file))
+        LocalPreviewSafety.Safe -> {
+            val ext = e.extension.lowercase()
+            when {
+                e.kind == FileKind.Image ->
+                    if (MediaPreviewSupport.isAnimatedImageExtension(e.extension)) AnimatedImagePreview(e, File(e.path))
+                    else ImagePreview(e)
+                e.kind == FileKind.Video -> MediaFilePreview(vm, e)
+                e.kind == FileKind.Pdf -> PdfPreview(e)
+                e.kind == FileKind.Audio -> MediaFilePreview(vm, e)
+                e.kind == FileKind.Text || e.kind == FileKind.Code || ext in TEXT_EXTS -> TextPreview(e)
+                ext == "zip" || ext == "tar" || ext == "tgz" || e.name.endsWith(".tar.gz", true) -> ZipPreview(e)
+                else -> BinaryPreview(e)
+            }
+        }
+    }
+}
+
+private sealed interface FolderPreviewState {
+    data object Loading : FolderPreviewState
+    data object Blocked : FolderPreviewState
+    data class Ready(val kids: List<FileEntry>) : FolderPreviewState
+}
+
+/** Folders list their children (works for local, network and archive folders). */
+@Composable
+private fun FolderPreview(vm: BrowserViewModel, e: FileEntry) {
+    val cs = MaterialTheme.colorScheme
+    val state by produceState<FolderPreviewState>(FolderPreviewState.Loading, e.path, e.modified, e.isLink, e.mode) {
+        value = withContext(Dispatchers.IO) {
+            if (FsPath.isLocalFile(e.path) && !Files.isDirectory(File(e.path).toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                FolderPreviewState.Blocked
+            } else {
+                val entries = sortEntries(
+                    vm.listForColumn(e.path).filter { vm.state.value.showHidden || !it.isHidden },
+                    SortKey.Name,
+                    true,
+                )
+                FolderPreviewState.Ready(entries)
+            }
+        }
+    }
+    when (val s = state) {
+        FolderPreviewState.Loading -> CircularProgressIndicator()
+        FolderPreviewState.Blocked -> Placeholder(e, stringResource(R.string.quicklook_unsafe_local_file))
+        is FolderPreviewState.Ready -> {
+            val k = s.kids
+            if (k.isEmpty()) {
+                Placeholder(e, stringResource(R.string.quicklook_empty_folder))
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    Text(
+                        stringResource(
+                            R.string.quicklook_folder_summary,
+                            icuStringResource(R.string.item_count_plural, k.size),
+                            icuStringResource(R.string.folder_count_plural, k.count { it.isDir }),
+                        ),
+                        Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant,
+                    )
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                        items(k.take(2000)) { c -> ListingRow(c.icon(), c.tint(), c.name, if (c.isDir) "—" else formatSize(c.size)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class ZipListing(val entries: List<Triple<String, Long, Boolean>>, val total: Int, val bytes: Long, val encrypted: Boolean)
+
+/** Zip archives show their entry list (name, uncompressed size). */
+@Composable
+private fun ZipPreview(e: FileEntry) {
+    val cs = MaterialTheme.colorScheme
+    val listing by produceState<Result<ZipListing>?>(null, e.path) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val s = com.droid.wayfinder.data.archive.ZipFileSystem.summary(File(e.path))
+                ZipListing(s.entries, s.total, s.bytes, s.encrypted)
+            }
+        }
+    }
+    val r = listing ?: run { CircularProgressIndicator(); return }
+    val l = r.getOrNull() ?: run { BinaryPreview(e, "Couldn't read this archive: ${r.exceptionOrNull()?.message}"); return }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                com.droid.wayfinder.platform.stringResource(
+                    R.string.quicklook_archive_summary,
+                    icuStringResource(R.string.archive_entry_count_plural, l.total),
+                    formatSize(l.bytes),
+                ),
+                style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant,
+            )
+            if (l.encrypted) {
+                Icon(Icons.Outlined.Lock, null, Modifier.size(15.dp), tint = cs.primary)
+                Text(
+                    com.droid.wayfinder.platform.stringResource(R.string.archive_password_protected),
+                    style = MaterialTheme.typography.labelLarge, color = cs.primary,
+                )
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            items(l.entries) { (name, size, dir) ->
+                val k = if (dir) FileKind.Folder else FileKind.fromName(name)
+                ListingRow(k.icon(), k.tint(), name, if (dir) "—" else formatSize(size.coerceAtLeast(0)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListingRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, name: String, size: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(18.dp), tint = tint)
+        Text(name, Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(size, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Unknown/binary files: size plus SHA-256 and CRC32 computed in the background. */
+@Composable
+private fun BinaryPreview(e: FileEntry, message: String = "No preview available for this file type.") {
+    val cs = MaterialTheme.colorScheme
+    var done by remember(e.path) { mutableStateOf(0L) }
+    val sums by produceState<Result<Checksums>?>(null, e.path) {
+        value = withContext(Dispatchers.IO) { runCatching { FileInfo.checksums(File(e.path).inputStream()) { done = it } } }
+    }
+    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(e.icon(), null, Modifier.size(96.dp), tint = e.tint())
+        Text(message, style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
+        Text("${formatSize(e.size)}  (${icuStringResource(R.string.byte_count_plural, e.size)})", style = MaterialTheme.typography.bodyMedium)
+        val r = sums
+        when {
+            r == null -> Text(
+                "Computing SHA-256 & CRC32…" + if (e.size > 0) " ${(done * 100 / e.size).coerceIn(0, 100)}%" else "",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
+            r.isFailure -> Text("Couldn't read file: ${r.exceptionOrNull()?.message}", style = MaterialTheme.typography.bodySmall, color = cs.error)
+            else -> SelectionContainer {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("SHA-256  ${r.getOrThrow().sha256}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text("CRC32  ${r.getOrThrow().crc32}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Placeholder(e: FileEntry, message: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Icon(e.icon(), null, Modifier.size(120.dp), tint = e.tint())
+        Text(message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun rememberQuickLookBodyLastRequester(): FocusRequester {
+    val focusCoord = LocalFocusCoordinator.current
+    val req = remember { FocusRequester() }
+    DisposableEffect(req) {
+        focusCoord.activeQuickLookBodyLastRequester = req
+        onDispose {
+            if (focusCoord.activeQuickLookBodyLastRequester === req) {
+                focusCoord.activeQuickLookBodyLastRequester = null
+            }
+        }
+    }
+    return req
+}
+
+/** Images and videos on network/cloud storage (SMB, NAS, WebDAV, FTP, cloud), fetched into the thumbnail cache. */
+@Composable
+private fun RemoteMediaPreview(vm: BrowserViewModel, e: FileEntry) {
+    if (e.kind == FileKind.Image && MediaPreviewSupport.isAnimatedImageExtension(e.extension)) {
+        val cached = rememberThumbnailFile(vm, e)
+        if (cached != null) {
+            AnimatedImagePreview(e, cached)
+            return
+        }
+    }
+    Box(contentAlignment = Alignment.Center) {
+        EntryThumbnail(
+            vm, e,
+            sizePx = if (e.kind == FileKind.Video) 1920 else 2048,
+            iconSize = 120.dp,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().padding(8.dp),
+        )
+        if (e.kind == FileKind.Video) {
+            val playLabel = stringResource(R.string.action_play)
+            val bodyReq = rememberQuickLookBodyLastRequester()
+            ActionTooltip(playLabel) {
+                FilledTonalIconButton(
+                    { vm.closeQuickLook(); vm.openSelection() },
+                    Modifier.size(72.dp).focusRequester(bodyReq).focusRing(CircleShape),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Outlined.PlayArrow, playLabel, Modifier.size(40.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImagePreview(e: FileEntry) {
+    val ctx = LocalPlatformContext.current
+    AsyncImage(
+        remember(e.path, e.modified) { ImageRequest.Builder(ctx).data(File(e.path)).size(2048).build() },
+        e.name, Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit,
+    )
+}
+
+/** Pages are rendered as they scroll into view. PDDocument is not thread safe, so renders take turns. */
+@Composable
+private fun PdfPreview(e: FileEntry) {
+    val opened by produceState<Result<PDDocument>?>(null, e.path) {
+        value = withContext(Dispatchers.IO) { runCatching { Loader.loadPDF(File(e.path)) } }
+    }
+    val result = opened ?: run { CircularProgressIndicator(); return }
+    val doc = result.getOrNull() ?: run { Placeholder(e, "Couldn't render this PDF."); return }
+    // Closed off the UI thread: a page may still be rendering.
+    DisposableEffect(doc) { onDispose { thread { synchronized(doc) { doc.close() } } } }
+    val renderer = remember(doc) { PDFRenderer(doc) }
+    val listState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = listState,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        ) {
+            items((0 until doc.numberOfPages).toList()) { page ->
+                val image by produceState<ImageBitmap?>(null, doc, page) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching {
+                            synchronized(doc) { renderer.renderImageWithDPI(page, PDF_RENDER_DPI).toComposeImageBitmap() }
+                        }.getOrNull()
+                    }
+                }
+                val shown = image
+                if (shown != null) {
+                    Image(shown, null, Modifier.fillMaxWidth(0.8f).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.FillWidth)
+                } else {
+                    Box(Modifier.fillMaxWidth(0.8f).aspectRatio(0.75f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
+            }
+        }
+        LazyListScrollbar(listState, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+@Composable
+private fun TextPreview(e: FileEntry) {
+    val text by produceState<String?>(null, e.path) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                File(e.path).inputStream().use { input ->
+                    val buf = ByteArray(TEXT_PREVIEW_BYTES)
+                    var n = 0
+                    while (n < buf.size) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+                    val s = String(buf, 0, n, Charsets.UTF_8)
+                    if (e.size > TEXT_PREVIEW_BYTES) "$s\n\n… (preview truncated)" else s
+                }
+            }.getOrElse { "Couldn't read file: ${it.message}" }
+        }
+    }
+    val t = text
+    if (t == null) { CircularProgressIndicator(); return }
+    // Line numbers in a dimmed gutter.
+    val numColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    val numbered = remember(t, numColor) {
+        val lines = t.split('\n')
+        val w = lines.size.toString().length
+        buildAnnotatedString {
+            lines.forEachIndexed { i, line ->
+                withStyle(SpanStyle(color = numColor)) { append((i + 1).toString().padStart(w)); append("  ") }
+                append(line)
+                if (i < lines.lastIndex) append('\n')
+            }
+        }
+    }
+    val vScroll = rememberScrollState()
+    val hScroll = rememberScrollState()
+    Box(Modifier.fillMaxSize()) {
+        SelectionContainer(Modifier.fillMaxSize()) {
+            Text(
+                numbered,
+                Modifier.fillMaxSize().verticalScroll(vScroll).horizontalScroll(hScroll).padding(16.dp),
+                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        ColumnScrollbar(vScroll, Modifier.align(Alignment.CenterEnd))
+        HorizontalScrollbar(hScroll, Modifier.align(Alignment.BottomCenter), tag = "quicklook_text_h")
+    }
+}

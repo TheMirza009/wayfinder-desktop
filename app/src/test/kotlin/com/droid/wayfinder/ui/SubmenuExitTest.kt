@@ -12,6 +12,10 @@ import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.droid.wayfinder.ui.list.CONTEXT_SUBMENU_CARD_TAG
+import com.droid.wayfinder.ui.list.MenuController
+import com.droid.wayfinder.ui.list.MenuEntry
+import com.droid.wayfinder.ui.list.MenuHost
 
 /** The cascading card leaves with its menu and fades on every close; it used to be cut in one frame. */
 class SubmenuExitTest {

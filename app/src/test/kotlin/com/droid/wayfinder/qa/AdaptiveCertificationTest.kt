@@ -26,8 +26,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.ui.AppRoot
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.ui.browser.AppRoot
 import com.droid.wayfinder.ui.buildCrossAppClipData
 import com.droid.wayfinder.ui.resolveCaptionHorizontalInsets
 import com.droid.wayfinder.ui.theme.WayfinderTheme

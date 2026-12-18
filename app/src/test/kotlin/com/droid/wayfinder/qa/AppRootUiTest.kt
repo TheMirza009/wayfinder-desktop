@@ -24,9 +24,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.ThemeMode
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.Dialog
+import com.droid.wayfinder.data.browse.ThemeMode
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.Dialog
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -238,14 +238,14 @@ class AppRootUiTest {
         val phone = com.droid.wayfinder.data.PairedPhone(
             name = "Pixel 9",
             subtitle = "Cross-Device · Browse or import",
-            path = com.droid.wayfinder.data.FsPath.PHONE_ROOT,
+            path = com.droid.wayfinder.data.fs.FsPath.PHONE_ROOT,
             isConnected = true,
             authority = com.droid.wayfinder.data.PhoneDetector.QUICK_ACCESS_AUTHORITY,
             isMounted = false,
             transport = com.droid.wayfinder.data.PhoneTransport.QUICK_ACCESS,
         )
         val sWithBeta = h.s.copy(
-            roots = h.s.roots + com.droid.wayfinder.ui.RootVolume(
+            roots = h.s.roots + com.droid.wayfinder.ui.browser.RootVolume(
                 path = linuxPath,
                 label = "Linux VM",
                 removable = false,
@@ -258,7 +258,7 @@ class AppRootUiTest {
         )
         rule.setContent {
             WayfinderTheme(false) {
-                com.droid.wayfinder.ui.Sidebar(h.vm, sWithBeta, androidx.compose.ui.Modifier)
+                com.droid.wayfinder.ui.chrome.Sidebar(h.vm, sWithBeta, androidx.compose.ui.Modifier)
             }
         }
         rule.waitForIdle()

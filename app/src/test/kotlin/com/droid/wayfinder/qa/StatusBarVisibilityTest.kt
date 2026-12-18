@@ -18,12 +18,12 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.MainActivity
-import com.droid.wayfinder.data.Settings
-import com.droid.wayfinder.ui.AppRoot
+import com.droid.wayfinder.data.settings.Settings
+import com.droid.wayfinder.ui.browser.AppRoot
 import com.droid.wayfinder.ui.SharedUi
-import com.droid.wayfinder.ui.Toolbar
+import com.droid.wayfinder.ui.chrome.Toolbar
 import com.droid.wayfinder.ui.computeCaptionMetrics
-import com.droid.wayfinder.ui.paletteCommands
+import com.droid.wayfinder.ui.chrome.paletteCommands
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -179,13 +179,13 @@ class StatusBarVisibilityTest {
     @Test
     fun desktopCaptionToolbarOmitsHideSystemStatusBarOption() {
         val harness = VmHarness().also { h = it }
-        harness.vm.showSettings(com.droid.wayfinder.data.SettingsSection.Appearance)
+        harness.vm.showSettings(com.droid.wayfinder.data.browse.SettingsSection.Appearance)
         rule.setContent {
             WayfinderTheme(false) {
-                com.droid.wayfinder.ui.SettingsDialog(
+                com.droid.wayfinder.ui.dialogs.SettingsDialog(
                     vm = harness.vm,
                     s = harness.s,
-                    initialSection = com.droid.wayfinder.data.SettingsSection.Appearance,
+                    initialSection = com.droid.wayfinder.data.browse.SettingsSection.Appearance,
                     hasDesktopCaption = true,
                 )
             }

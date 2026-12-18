@@ -113,17 +113,17 @@ GraalVM native image would remove most class metadata and JIT memory, but `perfo
 ## 2. Causes found by reading the code
 
 ### 2.1 F1 coroutine crash
-`BenchmarkResultDialog` ([BenchmarkUi.kt:126-137](../app/src/main/kotlin/com/droid/wayfinder/ui/BenchmarkUi.kt#L126-L137)) launches on `rememberCoroutineScope()`, whose dispatcher is Compose's `FlushCoroutineDispatcher`. `saveBytes` ([BenchmarkUi.kt:212](../app/src/main/kotlin/com/droid/wayfinder/ui/BenchmarkUi.kt#L212)) then shows a **modal** `java.awt.FileDialog` (`isVisible = true`). A modal dialog runs a nested AWT event loop inside Compose's flush, so Compose is re-entered while it is in the middle of dispatching the click. This matches the reported stack (`handlePressInteractionRelease`, `FlushCoroutineDispatcher`). A second fault: `layer.toImageBitmap()` runs on `Dispatchers.Default`, while the layer is recorded on the UI thread.
+`BenchmarkResultDialog` ([BenchmarkUi.kt:126-137](../app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/BenchmarkUi.kt#L126-L137)) launches on `rememberCoroutineScope()`, whose dispatcher is Compose's `FlushCoroutineDispatcher`. `saveBytes` ([BenchmarkUi.kt:212](../app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/BenchmarkUi.kt#L212)) then shows a **modal** `java.awt.FileDialog` (`isVisible = true`). A modal dialog runs a nested AWT event loop inside Compose's flush, so Compose is re-entered while it is in the middle of dispatching the click. This matches the reported stack (`handlePressInteractionRelease`, `FlushCoroutineDispatcher`). A second fault: `layer.toImageBitmap()` runs on `Dispatchers.Default`, while the layer is recorded on the UI thread.
 
 Phase 1 removes both: no modal AWT dialog (Wayfinder's own dialog instead), and the layer is read on the UI thread. No stack trace was captured, so the user confirms the fix by hand (step 1.4).
 
 ### 2.2 F4 sidebar Home stutter
-- The listing for a tree expansion already runs on `Dispatchers.IO` ([BrowserViewModel.kt:2309-2346](../app/src/main/kotlin/com/droid/wayfinder/ui/BrowserViewModel.kt#L2309-L2346)), so that suspect from plan 1 is cleared.
-- `TreeItem` takes the whole `AppState` ([Sidebar.kt:588](../app/src/main/kotlin/com/droid/wayfinder/ui/Sidebar.kt#L588)). Every state change (loading flag on, listing in, index updated) recomposes every visible tree row, not just the new ones.
-- On the UI thread, the `_state.update` that stores the children also runs `directoryIndex.withChildDirectories`, which copies a `LinkedHashMap` of up to 8,000 entries ([DirectoryIndex.kt:140-196](../app/src/main/kotlin/com/droid/wayfinder/data/DirectoryIndex.kt#L140-L196)).
-- First attempts are worst: the rows' code runs for the first time (interpreted, classes loading), and the training run never expands a tree row that is visible. It toggles a folder from the file list, which is not shown in the tree ([Training.kt:307-310](../app/src/main/kotlin/com/droid/wayfinder/ui/Training.kt#L307-L310)).
+- The listing for a tree expansion already runs on `Dispatchers.IO` ([BrowserViewModel.kt:2309-2346](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/BrowserViewModel.kt#L2309-L2346)), so that suspect from plan 1 is cleared.
+- `TreeItem` takes the whole `AppState` ([Sidebar.kt:588](../app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Sidebar.kt#L588)). Every state change (loading flag on, listing in, index updated) recomposes every visible tree row, not just the new ones.
+- On the UI thread, the `_state.update` that stores the children also runs `directoryIndex.withChildDirectories`, which copies a `LinkedHashMap` of up to 8,000 entries ([DirectoryIndex.kt:140-196](../app/src/main/kotlin/com/droid/wayfinder/data/fs/DirectoryIndex.kt#L140-L196)).
+- First attempts are worst: the rows' code runs for the first time (interpreted, classes loading), and the training run never expands a tree row that is visible. It toggles a folder from the file list, which is not shown in the tree ([Training.kt:307-310](../app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/Training.kt#L307-L310)).
 - The in-app benchmark has no tree scenario, so none of this is measured.
-- At start, `revealInTree` ([BrowserViewModel.kt:284](../app/src/main/kotlin/com/droid/wayfinder/ui/BrowserViewModel.kt#L284)) expands the tree down to the start folder. When that folder is under Home, Home is already expanded and its children are listed. So a benchmark run (always after start) can't see the cold first expansion; the first-use bench (6.1), which starts in `/tmp`, does.
+- At start, `revealInTree` ([BrowserViewModel.kt:284](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/BrowserViewModel.kt#L284)) expands the tree down to the start folder. When that folder is under Home, Home is already expanded and its children are listed. So a benchmark run (always after start) can't see the cold first expansion; the first-use bench (6.1), which starts in `/tmp`, does.
 
 ### 2.3 First-use costs
 - **The user's runs had no AOT cache.** `:app:run` and the `build/compose/binaries` launchers never get one; only `packaging/install.sh` makes `wayfinder.aot`. Every first-use number must come from an installed build.
@@ -188,7 +188,7 @@ No questions are open.
 
 **Goal:** the pure rules of a save: what a typed name means, which subfolders to list, making a folder (Q2), and the write.
 
-**Files:** new `app/src/main/kotlin/com/droid/wayfinder/data/SaveTarget.kt`; new `app/src/test/kotlin/com/droid/wayfinder/data/SaveTargetTest.kt`.
+**Files:** new `app/src/main/kotlin/com/droid/wayfinder/data/benchmark/SaveTarget.kt`; new `app/src/test/kotlin/com/droid/wayfinder/data/benchmark/SaveTargetTest.kt`.
 
 **Do:** create `SaveTarget.kt` exactly as below.
 
@@ -369,9 +369,9 @@ class SaveTargetTest {
 
 **Verify:** `./gradlew :app:build`.
 
-**Pass:** `SaveTargetTest` passes. If `listsVisibleSubfoldersInNaturalOrder` fails only on the order of "B" against "a2"/"a10", check `naturalCompare` in `data/Sorting.kt` and change the expected list to whatever `naturalCompare` defines (case rules belong to it, not to this step).
+**Pass:** `SaveTargetTest` passes. If `listsVisibleSubfoldersInNaturalOrder` fails only on the order of "B" against "a2"/"a10", check `naturalCompare` in `data/browse/Sorting.kt` and change the expected list to whatever `naturalCompare` defines (case rules belong to it, not to this step).
 
-**If it fails:** `naturalCompare` is the top-level function in `data/Sorting.kt` (same package). If its name or signature differs, stop and ask.
+**If it fails:** `naturalCompare` is the top-level function in `data/browse/Sorting.kt` (same package). If its name or signature differs, stop and ask.
 
 #### 1.2 The dialog
 
@@ -383,9 +383,9 @@ class SaveTargetTest {
 - Cancel and Save. Save becomes **Replace** after it found an existing file.
 
 **Files:**
-- new `app/src/main/kotlin/com/droid/wayfinder/ui/SaveAsDialog.kt`;
-- new `app/src/test/kotlin/com/droid/wayfinder/ui/SaveAsDialogTest.kt`;
-- `ui/Dialogs.kt`: `private fun NameDialog` becomes `internal fun NameDialog`. Nothing else changes; it's the name dialog Rename already uses.
+- new `app/src/main/kotlin/com/droid/wayfinder/ui/dialogs/SaveAsDialog.kt`;
+- new `app/src/test/kotlin/com/droid/wayfinder/ui/dialogs/SaveAsDialogTest.kt`;
+- `ui/dialogs/Dialogs.kt`: `private fun NameDialog` becomes `internal fun NameDialog`. Nothing else changes; it's the name dialog Rename already uses.
 
 **Behaviour**
 - Opens in `startFolder`, with `suggestedName` in the name field, focused, and the part before the last `.` selected.
@@ -751,7 +751,7 @@ class SaveAsDialogTest {
 
 **Goal:** both save buttons open `SaveAsDialog`. The image is captured on the UI thread. `saveBytes` and every `FileDialog` import are deleted.
 
-**Files:** `app/src/main/kotlin/com/droid/wayfinder/ui/BenchmarkUi.kt`; new `app/src/test/kotlin/com/droid/wayfinder/ui/BenchmarkResultDialogTest.kt`.
+**Files:** `app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/BenchmarkUi.kt`; new `app/src/test/kotlin/com/droid/wayfinder/ui/BenchmarkResultDialogTest.kt`.
 
 **Do**
 1. Add below `private const val IMAGE_NAME_STAMP = ...`:
@@ -899,7 +899,7 @@ class BenchmarkResultDialogTest {
 
 **If it fails**
 - If the image half fails only because `toImageBitmap()` can't render in the headless test (an exception from Skia or the layer), delete the image half of the test, keep the JSON half, and note it in the phase table. The user checks the image by hand in 1.4.
-- `FrameSummary`'s constructor order is `(frames, fps, p50Ms, p95Ms, p99Ms, longestMs, missesPerSecond)` ([BenchmarkReport.kt:48](../app/src/main/kotlin/com/droid/wayfinder/data/BenchmarkReport.kt#L48)). If it differs, match it.
+- `FrameSummary`'s constructor order is `(frames, fps, p50Ms, p95Ms, p99Ms, longestMs, missesPerSecond)` ([BenchmarkReport.kt:48](../app/src/main/kotlin/com/droid/wayfinder/data/benchmark/BenchmarkReport.kt#L48)). If it differs, match it.
 
 #### 1.4 Hand check by the user
 
@@ -917,9 +917,9 @@ The implementer asks the user to do this, from a terminal so a trace would be vi
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 1.1 | Save rules (with `createFolder`) + tests | `data/SaveTarget.kt`, `SaveTargetTest.kt` | – | Done |
-| 1.2 | `SaveAsDialog` with New folder + UI test | `ui/SaveAsDialog.kt`, `ui/Dialogs.kt`, `SaveAsDialogTest.kt` | – | Done |
-| 1.3 | Result dialog uses it; capture on UI thread; `FileDialog` gone | `ui/BenchmarkUi.kt`, `BenchmarkResultDialogTest.kt` | – | Done |
+| 1.1 | Save rules (with `createFolder`) + tests | `data/benchmark/SaveTarget.kt`, `SaveTargetTest.kt` | – | Done |
+| 1.2 | `SaveAsDialog` with New folder + UI test | `ui/dialogs/SaveAsDialog.kt`, `ui/dialogs/Dialogs.kt`, `SaveAsDialogTest.kt` | – | Done |
+| 1.3 | Result dialog uses it; capture on UI thread; `FileDialog` gone | `ui/benchmark/BenchmarkUi.kt`, `BenchmarkResultDialogTest.kt` | – | Done |
 | 1.4 | User's hand check | – | – | Done 2026-12-18. Follow-up: save dialog's place chips now scroll with the mouse wheel and by dragging |
 
 ---
@@ -930,7 +930,7 @@ The implementer asks the user to do this, from a terminal so a trace would be vi
 
 **Goal:** one place that decides whether a number reads as good, fair or poor, so the colours of chips, bars and ring agree.
 
-**Files:** `app/src/main/kotlin/com/droid/wayfinder/data/BenchmarkReport.kt`; `app/src/test/kotlin/com/droid/wayfinder/data/BenchmarkReportTest.kt`.
+**Files:** `app/src/main/kotlin/com/droid/wayfinder/data/benchmark/BenchmarkReport.kt`; `app/src/test/kotlin/com/droid/wayfinder/data/benchmark/BenchmarkReportTest.kt`.
 
 **Do**
 1. Add after `data class FrameSummary(...)`:
@@ -1040,7 +1040,7 @@ and in `companion object`:
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**Files:** `app/src/main/kotlin/com/droid/wayfinder/ui/BenchmarkUi.kt`.
+**Files:** `app/src/main/kotlin/com/droid/wayfinder/ui/benchmark/BenchmarkUi.kt`.
 
 **Do**
 1. Below `PendingSave`, add the Control Panel and the two colour mappings (plain functions: they're style constants, not widgets):
@@ -1304,8 +1304,8 @@ import com.droid.wayfinder.data.Grading
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 2.1 | `Grade`, `Grading`, `BenchmarkReport.grade` + tests | `data/BenchmarkReport.kt`, `BenchmarkReportTest.kt` | – | Done |
-| 2.2 | New result layout | `ui/BenchmarkUi.kt` | – | Done; awaiting the user's look at the result and the saved PNG |
+| 2.1 | `Grade`, `Grading`, `BenchmarkReport.grade` + tests | `data/benchmark/BenchmarkReport.kt`, `BenchmarkReportTest.kt` | – | Done |
+| 2.2 | New result layout | `ui/benchmark/BenchmarkUi.kt` | – | Done; awaiting the user's look at the result and the saved PNG |
 
 ---
 
@@ -1315,7 +1315,7 @@ import com.droid.wayfinder.data.Grading
 
 **Goal:** one new row, "Expand and collapse Home in the sidebar": three expand/collapse cycles through the real click path, with its animation. It measures the warm case (see §2.2); the cold first expansion is measured by 6.1.
 
-**Files:** `ui/AppBenchmark.kt`, `ui/Sidebar.kt`, `app/src/test/kotlin/com/droid/wayfinder/ui/AppBenchmarkTest.kt`.
+**Files:** `ui/benchmark/AppBenchmark.kt`, `ui/chrome/Sidebar.kt`, `app/src/test/kotlin/com/droid/wayfinder/ui/benchmark/AppBenchmarkTest.kt`.
 
 **Do**
 1. `AppBenchmark.kt`, `BenchmarkTargets`: change the doc comment and add two hooks.
@@ -1471,7 +1471,7 @@ private suspend fun treeScenario(vm: BrowserViewModel): BenchmarkScenario {
 
 **Goal:** `TreeItem` no longer takes `AppState`, so a state change recomposes only the rows whose own data changed.
 
-**Files:** `ui/Sidebar.kt`.
+**Files:** `ui/chrome/Sidebar.kt`.
 
 **Do**
 1. Mark `TreeRowData` immutable (all its fields are `val`s of immutable types), so Compose compares rows with `equals`:
@@ -1532,7 +1532,7 @@ items(woven[4], key = { "net${it.item.path}" }) { g ->
 **Don't:** change `SidebarItem`, the reveal animation or `TreeReveal.sync`; touch `SidebarItem` call sites outside `TreeItem`.
 
 **Verify**
-- `./gradlew :app:build`; `grep -n "TreeItem(vm, s," app/src/main/kotlin/com/droid/wayfinder/ui/Sidebar.kt` prints nothing.
+- `./gradlew :app:build`; `grep -n "TreeItem(vm, s," app/src/main/kotlin/com/droid/wayfinder/ui/chrome/Sidebar.kt` prints nothing.
 - By hand: expand and collapse Home and a subfolder (both animate as before), right-click a pinned folder (Unpin is offered), eject buttons still show on removable drives.
 - Benchmark: the tree row, 3 runs.
 
@@ -1544,7 +1544,7 @@ items(woven[4], key = { "net${it.item.path}" }) { g ->
 
 **Run only if** N6 still fails after 3.2 (the tree row misses > 0.3 frames per second, or its worst frame is > 25 ms).
 
-**Files:** `ui/BrowserViewModel.kt`, `ensureChildren` (~line 2304).
+**Files:** `ui/browser/BrowserViewModel.kt`, `ensureChildren` (~line 2304).
 
 **Do:** compute the index on `Dispatchers.Default` from the index of the moment, and use it if nothing changed it meanwhile:
 
@@ -1581,9 +1581,9 @@ items(woven[4], key = { "net${it.item.path}" }) { g ->
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 3.1 | Tree scenario + hooks + test update | `ui/AppBenchmark.kt`, `ui/Sidebar.kt`, `AppBenchmarkTest.kt` | – | Done; baseline run by the user pending |
-| 3.2 | `TreeItem` without `AppState` | `ui/Sidebar.kt` | – | Done; N6 to be measured by the user |
-| 3.3 | Index update off the UI thread | `ui/BrowserViewModel.kt` | N6 fails after 3.2 | Gate met (N6 still fails with animations and hidden files); not started. See 11.1 |
+| 3.1 | Tree scenario + hooks + test update | `ui/benchmark/AppBenchmark.kt`, `ui/chrome/Sidebar.kt`, `AppBenchmarkTest.kt` | – | Done; baseline run by the user pending |
+| 3.2 | `TreeItem` without `AppState` | `ui/chrome/Sidebar.kt` | – | Done; N6 to be measured by the user |
+| 3.3 | Index update off the UI thread | `ui/browser/BrowserViewModel.kt` | N6 fails after 3.2 | Gate met (N6 still fails with animations and hidden files); not started. See 11.1 |
 
 ---
 
@@ -1921,9 +1921,9 @@ grep -c -E 'libLLVM|libgallium' /proc/$p/maps
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 4.1 | PSS, `SETTLE_S`, `BLUR`, `LOW_MEMORY` in `bench.sh`; install time; baseline | `packaging/bench.sh`, `packaging/install.sh` | – | Scripts done; baseline run by the user pending |
+| 4.1 | PSS, `SETTLE_S`, `BLUR`, `LOW_MEMORY` in `bench.sh`; install time; baseline | `packaging/bench.sh`, `packaging/install.sh` | – | Scripts done. `BLUR` fixed for this Hyprland (Lua dispatch `hl.dsp.focus`). No pre-change baseline exists: N1 is judged against §1.2's 376–456 MB |
 | 4.2 | Heap ratios, compact headers | `app/build.gradle.kts` | – | Done; N5/N8 to be measured by the user after `install.sh --release` |
-| 4.3 | Return memory when unused | `platform/MemoryReturn.kt`, `Main.kt` | – | Done; Verify steps 2–6 by the user |
+| 4.3 | Return memory when unused | `platform/MemoryReturn.kt`, `Main.kt` | – | Done. Measured 2026-12-18 (installed `--release`, `RUNS=2 SETTLE_S=60`): RSS 274 MB / PSS 226 MB, memory returned 1×, idle CPU 10 ms, window 550 ms, first content frame 985 ms. With `BLUR=1`: RSS 270 MB, returned 1×. Dolphin: RSS 159 MB, PSS 75 MB. **Pending (manual):** N5 refocus run, N2 (`VmRSS` after use, ≤ 550 MB), 4.1 baseline not taken (flags were added first) |
 | 4.4 | Breakdown, then ask | – | N1, N1b or N2 fails | |
 
 ---
@@ -1947,7 +1947,7 @@ grep -c -E 'libLLVM|libgallium' /proc/$p/maps
 
 #### 5.1 The setting
 
-**Files:** `data/Models.kt`, `data/Settings.kt`, `ui/SharedUi.kt`, `app/src/test/kotlin/com/droid/wayfinder/data/UiPrefsTest.kt`.
+**Files:** `data/browse/Models.kt`, `data/settings/Settings.kt`, `ui/SharedUi.kt`, `app/src/test/kotlin/com/droid/wayfinder/data/UiPrefsTest.kt`.
 
 **Do**
 1. `Models.kt`, `UiPrefs`: add after `createNewAsSubmenu`:
@@ -1980,7 +1980,7 @@ grep -c -E 'libLLVM|libgallium' /proc/$p/maps
 
 #### 5.2 What the mode does at start
 
-**Files:** `Main.kt`, `ui/ThumbnailLoader.kt`, `app/src/test/kotlin/com/droid/wayfinder/ui/ThumbnailFirstFrameTest.kt`.
+**Files:** `Main.kt`, `ui/list/ThumbnailLoader.kt`, `app/src/test/kotlin/com/droid/wayfinder/ui/ThumbnailFirstFrameTest.kt`.
 
 **Do**
 1. `ThumbnailLoader.kt`, Control Panel: replace the three constants and `largeDecodes` with:
@@ -2047,9 +2047,9 @@ private var largeDecodes = Semaphore(LARGE_IMAGES_AT_ONCE)
 #### 5.3 The Performance section
 
 **Files:**
-- `data/Models.kt`;
+- `data/browse/Models.kt`;
 - `app/src/main/res/values/strings.xml`;
-- `ui/SettingsDialog.kt`.
+- `ui/dialogs/SettingsDialog.kt`.
 
 **Do**
 1. `Models.kt`, `enum class SettingsSection`: add `Performance,` between `FilesAndView,` and `SystemAndAbout`.
@@ -2219,10 +2219,10 @@ Record everything in §7 and report it to the user, including the worst motion r
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 5.1 | `UiPrefs.lowMemory`, `SharedUi.lowMemoryAtStart` | `data/Models.kt`, `data/Settings.kt`, `ui/SharedUi.kt`, `UiPrefsTest.kt` | – | |
-| 5.2 | CPU drawing, smaller cache, collect when idle | `Main.kt`, `ui/ThumbnailLoader.kt`, `ThumbnailFirstFrameTest.kt` | – | |
-| 5.3 | Performance section; Animations card moved, Motion style inside its tile | `data/Models.kt`, `strings.xml`, `ui/SettingsDialog.kt` | – | |
-| 5.4 | Lower memory mode measured | – | – | |
+| 5.1 | `UiPrefs.lowMemory`, `SharedUi.lowMemoryAtStart` | `data/browse/Models.kt`, `data/settings/Settings.kt`, `ui/SharedUi.kt`, `UiPrefsTest.kt` | – | Done; build passes |
+| 5.2 | CPU drawing, smaller cache, collect when idle | `Main.kt`, `ui/list/ThumbnailLoader.kt`, `ThumbnailFirstFrameTest.kt` | – | Done; build passes |
+| 5.3 | Performance section; Animations card moved, Motion style inside its tile | `data/browse/Models.kt`, `strings.xml`, `ui/dialogs/SettingsDialog.kt` | – | Done; build passes (incl. the 48 dp test). Hand check pending |
+| 5.4 | Lower memory mode measured | – | – | Pending (install, then `LOW_MEMORY=1` bench runs; user's own settings for the in-app run) |
 
 ---
 
@@ -2234,7 +2234,7 @@ The approach: measure first use per action on the installed build, make the trai
 
 **Goal:** for each action of the training script, the longest UI-thread event in a fresh process, on the installed build.
 
-**Files:** `ui/Training.kt` (named steps; full file in 6.2), new `packaging/bench-firstuse.sh`.
+**Files:** `ui/benchmark/Training.kt` (named steps; full file in 6.2), new `packaging/bench-firstuse.sh`.
 
 **Developer tool only:** `install.sh` never runs this script, so users never wait for it (Q8).
 
@@ -2291,7 +2291,7 @@ awk -F'\t' '{ if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 }; v[$1] = v[$1
 
 **Goal:** the AOT cache records classes, linked lambdas and method profiles for context menus, visible tree expansion, scrolling and common dialogs. **And the install waits less than today (Q8, N9):** today's training is 49 steps at 350 ms (≈ 18 s). The new one is 51 steps at 150 ms plus two short scrolls (≈ 10 s). Only `bench-firstuse.sh` runs it at 350 ms, for clean timing per step.
 
-**Files:** `ui/Training.kt` (replace the whole file), `Main.kt` (pass the pace), `ui/AppBenchmark.kt` (one more hook), `ui/AppRoot.kt` (set the hook), `packaging/install.sh` (300 files).
+**Files:** `ui/benchmark/Training.kt` (replace the whole file), `Main.kt` (pass the pace), `ui/benchmark/AppBenchmark.kt` (one more hook), `ui/browser/AppRoot.kt` (set the hook), `packaging/install.sh` (300 files).
 
 **Do**
 1. `AppBenchmark.kt`, `BenchmarkTargets`: add
@@ -2450,7 +2450,7 @@ internal suspend fun runAotTraining(vm: BrowserViewModel, stepMs: Long) {
 - `Trace.count` numbers repeated names (`move focus #1`, `#2`, …); the bench script strips the number and keeps the worst per name. That's intended.
 - The old training toggled a folder from the file list in the tree; that row isn't visible, so it trained nothing. It's replaced by the Home toggle.
 - `Dialog.Delete` is deliberately not in the training: a mistake there could delete a file.
-- If `Dialog.NewItem`'s constructor differs from `NewItem(kind: NewItemKind)` ([AppState.kt:46](../app/src/main/kotlin/com/droid/wayfinder/ui/AppState.kt#L46)), match it.
+- If `Dialog.NewItem`'s constructor differs from `NewItem(kind: NewItemKind)` ([AppState.kt:46](../app/src/main/kotlin/com/droid/wayfinder/ui/browser/AppState.kt#L46)), match it.
 
 **Don't:** move the pointer (`java.awt.Robot`) during training; confirm any dialog; add steps that write outside the training folder.
 
@@ -2467,7 +2467,7 @@ internal suspend fun runAotTraining(vm: BrowserViewModel, stepMs: Long) {
 
 **Run only if** `file menu` or `background menu` is still > 30 ms after 6.2.
 
-**Files:** `ui/ContextMenus.kt`, `Main.kt`.
+**Files:** `ui/list/ContextMenus.kt`, `Main.kt`.
 
 **Do**
 1. `ContextMenus.kt`, after `val LocalMenu = …`:
@@ -2495,7 +2495,7 @@ internal fun warmMenuIcons() {
 }
 ```
 
-   The list came from `sed -n 827,1153p ui/ContextMenus.kt | grep -oE "Icons\.(Outlined|Filled|AutoMirrored\.(Outlined|Filled))\.[A-Za-z0-9]+" | sort -u`. Re-run it; if the output differs, use the new output. Every icon is already imported in `ContextMenus.kt`; if one isn't, add its import.
+   The list came from `sed -n 827,1153p ui/list/ContextMenus.kt | grep -oE "Icons\.(Outlined|Filled|AutoMirrored\.(Outlined|Filled))\.[A-Za-z0-9]+" | sort -u`. Re-run it; if the output differs, use the new output. Every icon is already imported in `ContextMenus.kt`; if one isn't, add its import.
 
 2. `Main.kt`, in the `LaunchedEffect(vm)` that calls `vm.startBackgroundWork()`, directly after that call:
 
@@ -2538,11 +2538,11 @@ kotlin {
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 6.1 | First-use bench | `packaging/bench-firstuse.sh` | – | |
-| 6.2 | Training covers menus, tree, scrolling, dialogs, at a faster pace | `ui/Training.kt`, `Main.kt`, `ui/AppBenchmark.kt`, `ui/AppRoot.kt`, `packaging/install.sh` | Q8 | |
-| 6.3 | Menu icons off the UI thread | `ui/ContextMenus.kt`, `Main.kt` | menu > 30 ms | |
-| 6.4 | Menu card warm-up: ask | – | menu > 30 ms after 6.3 | |
-| 6.5 | Lambdas as classes | `app/build.gradle.kts` | Q9 | |
+| 6.1 | First-use bench | `packaging/bench-firstuse.sh` | – | Done; baseline run by the user pending |
+| 6.2 | Training covers menus, tree, scrolling, dialogs, at a faster pace | `ui/benchmark/Training.kt`, `Main.kt`, `ui/benchmark/AppBenchmark.kt`, `ui/browser/AppRoot.kt`, `packaging/install.sh` | Q8 | Done; install time (N9) and N7 pending. The last install took 88 s against 26 s before: recheck on a quiet machine |
+| 6.3 | Menu icons off the UI thread | `ui/list/ContextMenus.kt`, `Main.kt` | menu > 30 ms | Not started: needs `bench-firstuse.sh` numbers |
+| 6.4 | Menu card warm-up: ask | – | menu > 30 ms after 6.3 | Not started: needs 6.3's numbers |
+| 6.5 | Lambdas as classes | `app/build.gradle.kts` | Q9 | Not started: an A/B measurement without an AOT cache; nothing to change until it is run |
 
 ---
 
@@ -2600,7 +2600,10 @@ The user wants **fewer colours** than Dolphin, reusing Wayfinder's existing colo
 | 8.4 | Custom colour picker (deferred unless the user asks) | Deferred |
 | 8.5 | Tests and hand check | – |
 
-Status: not started. Needs design detail from step 8.1 and 8.2 before code.
+Status: **partly done (2026-12-18).** Decisions made without the user, to be reviewed:
+- 8.2: a folder's colour is stored as the existing colour tag (no new store); applied after creation (`createItem(…, folderColor)`).
+- 8.3: the dialog has a folder preview that takes the chosen colour, a clear (×) button, and an expander "Choose a colour" with Default plus the 8 tag colours. **Not done:** the icon row and "Choose icon…" (needs a folder-icon store and drawing in every list view).
+- 8.1 (dialog motion measurement) and 8.4 (custom colour picker) not started.
 
 ---
 
@@ -2620,7 +2623,10 @@ Status: not started. Needs design detail from step 8.1 and 8.2 before code.
 | 9.3 | Action row: real M3 buttons with icons (Open, Pin/Unpin, Rename, and Star), replacing the chip-looking ones. Which are filled/tonal/outlined: ask the user |
 | 9.4 | Tests and hand check |
 
-Status: not started. Needs the Details pane code read (search `properties_modified_label` and the Details composable) before the steps get code.
+Status: **done (2026-12-18); hand check pending.** The Details pane is `PreviewPane.kt` (the Properties dialog is separate and unchanged).
+- 9.1: `data/browse/ModifiedTime.kt` ("Just now" under 60 s, tolerant of small clock skew) with `ModifiedTimeTest`; used by the Modified row only.
+- 9.2: Tags now holds only the colour swatches.
+- 9.3: action row of real M3 buttons with icons. Choice made without the user: Open filled, Rename and the OneDrive/Dropbox web buttons outlined, Pin and Star tonal icon toggle buttons with tooltips.
 
 ---
 
@@ -2665,12 +2671,15 @@ Status: not started. Needs the Details pane code read (search `properties_modifi
 | 10.3 | Move `data/` files with `mv` (keeps history readable for the user's commit), change each `package` line, then fix imports. Kotlin has no automatic move: use a script that rewrites `import com.droid.wayfinder.data.X` for each moved top-level name, and add imports to files that used the old package implicitly (same-package callers) | `./gradlew :app:compileKotlin` |
 | 10.4 | Same for `ui/` | `./gradlew :app:compileKotlin` |
 | 10.5 | Move the tests to match; update their packages and imports | `./gradlew :app:build` passes, with the **same number of tests** as before the phase (record it in 10.1) |
-| 10.6 | Update paths in this plan, `AGENTS.md`, `docs/`, `packaging/` scripts and ProGuard rules, if the grep in 10.1 found any | `grep -rn "ui/BrowserViewModel.kt\|data/Settings.kt"` style checks find nothing stale |
+| 10.6 | Update paths in this plan, `AGENTS.md`, `docs/`, `packaging/` scripts and ProGuard rules, if the grep in 10.1 found any | `grep -rn "ui/browser/BrowserViewModel.kt\|data/settings/Settings.kt"` style checks find nothing stale |
 | 10.7 | List, for the user, dead code and oversized files noticed on the way (no deletion) | Reported |
 
 **Hand check:** launch the app, open a folder, open Settings and a dialog. Nothing should look or behave differently. Any visible change is a bug in this phase.
 
-Status: not started. Needs 10.1 and the user's answer at 10.2 first.
+Status: **done (2026-12-18).** The grouping table was applied as written. 107 files moved by script (backup in the session scratchpad), imports rewritten, 398 tests before and after.
+- Tests with no matching source file stayed where they were, with imports added: `CloudAndSmbCoverageTest`, `DailyDriverTest`, `DropboxAuthAndRestTest`, `LocalFileSystemListingTest`, `OneDriveAuthAndStoreTest`, `OneDriveIntegrationTest`, `SmbPortTest`, `UiPrefsTest`, and in `ui/`: `AnimatedImageTest`, `AppIconTest`, `BenchmarkResultDialogTest`, `CachedFormattingTest`, `MatugenSchemeTest`, `MotionHoverTest`, `MouseButtonsTest`, `PropertiesLayoutTest`, `ScrollbarThumbTest`, `SubmenuExitTest`, `TabCloseCollapseTest`, `ThumbnailFirstFrameTest`.
+- 10.7 dead code noticed: `data/media/AndroidMediaConstants.kt` has no users. Oversized: `BrowserViewModel.kt` (4,196 lines), `Toolbar.kt` (1,872), `FileList.kt` (1,580).
+- Old paths in earlier plans and audits (for example `desktop-port-audit.md`) describe Android files and were left alone.
 
 ---
 
@@ -2710,9 +2719,9 @@ Everything here was found while hand-checking Phases 1–3 and is **not fixed ye
 
 | Step | What | Status |
 |---|---|---|
-| 11.1a | Benchmark sees long frames in the tree row | |
+| 11.1a | Benchmark sees long frames in the tree row | Done: click-to-next-frame hang raises the row's worst frame (`FrameStats.withHang`, tested) |
 | 11.1b | JFR profile of the tree reveal | |
-| 11.1c | Fix from the profile | |
+| 11.1c | Fix from the profile | Hypothesis 1 applied without a profile: only the first 12 rows of a reveal animate (`TREE_ANIMATED_ROWS`, `Sidebar.kt`). To be measured; 11.1b and step 3.3 stay open if N6 still fails |
 | 11.2 | Drag-out experiment (manual or scripted), then decide | |
 | 11.3 | Clipboard picture check on the user's manager | Awaiting the user |
 | 11.4 | Copy icon in the header | Done; awaiting the user's look |
@@ -2748,7 +2757,7 @@ Fill in from the commands named in §4. "–" = not measured in that run.
 | After 6.5 lambdas | | | | | | | | | | | – |
 | Final | | | | | | | | | | | |
 
-**Checklist:** [x] 1.1 · [x] 1.2 · [x] 1.3 · [x] 1.4 · [x] 2.1 · [x] 2.2 · [x] 3.1 · [x] 3.2 · [ ] 3.3 (gate) · [x] 4.1 · [x] 4.2 · [x] 4.3 · [ ] 4.4 (gate) · [ ] 5.1 · [ ] 5.2 · [ ] 5.3 · [ ] 5.4 · [ ] 6.1 · [ ] 6.2 · [ ] 6.3 (gate) · [ ] 6.4 (gate: ask) · [ ] 6.5 · [ ] 7
+**Checklist:** [x] 1.1 · [x] 1.2 · [x] 1.3 · [x] 1.4 · [x] 2.1 · [x] 2.2 · [x] 3.1 · [x] 3.2 · [ ] 3.3 (gate) · [x] 4.1 · [x] 4.2 · [x] 4.3 · [ ] 4.4 (gate) · [x] 5.1 · [x] 5.2 · [x] 5.3 · [ ] 5.4 · [ ] 6.1 · [ ] 6.2 · [ ] 6.3 (gate) · [ ] 6.4 (gate: ask) · [ ] 6.5 · [ ] 7
 
 ---
 

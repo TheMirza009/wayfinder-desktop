@@ -7,7 +7,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material.ripple.RippleAlpha
-import com.droid.wayfinder.data.AnimationKind
+import com.droid.wayfinder.data.browse.AnimationKind
 import com.droid.wayfinder.platform.FileDragOut
 import com.droid.wayfinder.platform.MemoryReturn
 import androidx.compose.runtime.Composable
@@ -18,12 +18,13 @@ import kotlin.concurrent.thread
 import java.util.concurrent.FutureTask
 import kotlinx.coroutines.withTimeoutOrNull
 import com.droid.wayfinder.ui.icuString
-import com.droid.wayfinder.ui.installImageLoader
-import com.droid.wayfinder.ui.runAotTraining
+import com.droid.wayfinder.ui.benchmark.TRAINING_STEP_MS
+import com.droid.wayfinder.ui.list.installImageLoader
+import com.droid.wayfinder.ui.benchmark.runAotTraining
 import com.droid.wayfinder.platform.AppDirs
-import com.droid.wayfinder.data.StartupListing
-import com.droid.wayfinder.data.Settings
-import com.droid.wayfinder.data.FsPath
+import com.droid.wayfinder.data.fs.StartupListing
+import com.droid.wayfinder.data.settings.Settings
+import com.droid.wayfinder.data.fs.FsPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,15 +53,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.droid.wayfinder.data.FileUris
-import com.droid.wayfinder.data.ThemeMode
+import com.droid.wayfinder.data.fs.FileUris
+import com.droid.wayfinder.data.browse.ThemeMode
 import com.droid.wayfinder.platform.BackDispatcher
 import com.droid.wayfinder.platform.LocalBackDispatcher
 import com.droid.wayfinder.platform.Prefs
 import com.droid.wayfinder.platform.Trace
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.BrowserViewModel
-import com.droid.wayfinder.ui.LaunchOptions
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.BrowserViewModel
+import com.droid.wayfinder.ui.browser.LaunchOptions
 import com.droid.wayfinder.ui.SharedUi
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import com.droid.wayfinder.ui.theme.windowBackground
@@ -110,14 +111,17 @@ fun main(args: Array<String>) {
     }
     // ICU's data takes long to load: do it off the UI thread, before the status bar needs it.
     thread(isDaemon = true) { icuString(R.string.item_count_plural, 2) }
-    installImageLoader()
     Trace.timeUiThread()
     val prefs = prefsTask.get()
     SharedUi.init()
+    // Lower memory mode (Settings → Performance). Skiko reads the drawing method when the first window is made,
+    // so it's set here, before any window. CPU drawing never loads the OpenGL driver (Mesa, LLVM).
+    if (SharedUi.lowMemoryAtStart) System.setProperty("skiko.renderApi", "SOFTWARE_FAST")
+    installImageLoader(SharedUi.lowMemoryAtStart)
     // SharedUi.init() above already read the Matugen palette, so the first native colour is the final one.
     setNativeBackground(wayfinderColorScheme(isDark(SharedUi.theme.value, prefs.dark), SharedUi.matugen.value))
     nameWindowClass()
-    MemoryReturn.install(collectWhenIdle = false)
+    MemoryReturn.install(collectWhenIdle = SharedUi.lowMemoryAtStart)
     application {
         val windows = remember { mutableStateListOf(WindowSpec(0, LaunchOptions(startPath = startPath, deferBackgroundWork = true))) }
         val openWindow: (String?) -> Unit = { path ->
@@ -196,7 +200,7 @@ private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWin
             Trace.thumbnailsSettled()
         }
         if (java.lang.Boolean.getBoolean("wayfinder.training")) LaunchedEffect(vm) {
-            runAotTraining(vm)
+            runAotTraining(vm, java.lang.Long.getLong("wayfinder.trainingStepMs", TRAINING_STEP_MS))
             onClose()
         }
         val mode by SharedUi.theme.collectAsState()

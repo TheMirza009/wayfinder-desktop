@@ -39,6 +39,8 @@ build_aot_cache() {
   mkdir -p "$tree/Folder one" "$tree/Folder two"
   for i in 1 2 3 4 5 6; do cp "$here/wayfinder.png" "$tree/Picture $i.png"; done
   echo "Wayfinder" > "$tree/Notes.txt"
+  # Enough files to scroll, so the training records the list and grid scrolling code.
+  for i in $(seq 1 300); do : > "$tree/File $i.txt"; done
   if command -v ffmpeg >/dev/null; then
     ffmpeg -loglevel error -f lavfi -i testsrc=duration=1:size=320x240:rate=10 "$tree/Video.mp4" || true
   fi

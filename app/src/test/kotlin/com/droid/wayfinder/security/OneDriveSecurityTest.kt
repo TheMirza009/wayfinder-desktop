@@ -3,13 +3,13 @@
 
 package com.droid.wayfinder.security
 
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.OneDriveAccount
-import com.droid.wayfinder.data.OneDriveAccountStore
-import com.droid.wayfinder.data.OneDriveAuthManager
-import com.droid.wayfinder.data.OneDriveRestFileSystem
-import com.droid.wayfinder.data.OneDriveTokens
-import com.droid.wayfinder.data.TokenCipher
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.cloud.OneDriveAccount
+import com.droid.wayfinder.data.cloud.OneDriveAccountStore
+import com.droid.wayfinder.data.cloud.OneDriveAuthManager
+import com.droid.wayfinder.data.cloud.OneDriveRestFileSystem
+import com.droid.wayfinder.data.cloud.OneDriveTokens
+import com.droid.wayfinder.data.cloud.TokenCipher
 import com.droid.wayfinder.platform.Prefs
 import com.sun.net.httpserver.HttpServer
 import okhttp3.OkHttpClient

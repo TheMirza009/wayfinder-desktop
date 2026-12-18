@@ -29,19 +29,19 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.wayfinder.MainActivity
-import com.droid.wayfinder.data.AesStrength
-import com.droid.wayfinder.data.FileOperations
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.FsPath
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.WinZipAesCtrCipher
-import com.droid.wayfinder.data.ZipCompressOptions
-import com.droid.wayfinder.data.ZipCompressionLevel
-import com.droid.wayfinder.data.ZipCrypto
-import com.droid.wayfinder.data.ZipEntryEncryption
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.Dialog
-import com.droid.wayfinder.ui.UiEvent
+import com.droid.wayfinder.data.archive.AesStrength
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.fs.FsPath
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.archive.WinZipAesCtrCipher
+import com.droid.wayfinder.data.archive.ZipCompressOptions
+import com.droid.wayfinder.data.archive.ZipCompressionLevel
+import com.droid.wayfinder.data.archive.ZipCrypto
+import com.droid.wayfinder.data.archive.ZipEntryEncryption
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.browser.Dialog
+import com.droid.wayfinder.ui.browser.UiEvent
 import com.droid.wayfinder.ui.returnPicked
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import kotlinx.coroutines.runBlocking
@@ -283,8 +283,8 @@ class ZipAdvancedUiTest {
         val pw = "picker-secret-77"
         val harness = VmHarness(
             mapOf(
-                com.droid.wayfinder.ui.BrowserViewModel.EXTRA_PICKER to true,
-                com.droid.wayfinder.ui.BrowserViewModel.EXTRA_PICKER_MIME to arrayOf("*/*"),
+                com.droid.wayfinder.ui.browser.BrowserViewModel.EXTRA_PICKER to true,
+                com.droid.wayfinder.ui.browser.BrowserViewModel.EXTRA_PICKER_MIME to arrayOf("*/*"),
             ),
         ).also { h = it }
         val src = harness.dir("picker-src")

@@ -520,6 +520,7 @@
     <string name="settings_section_integrations" description="Navigation category label in Settings for managing sidebar sections and cloud/device integrations. [CHAR_LIMIT=30]">Sidebar &amp; Integrations</string>
     <string name="settings_section_appearance" description="Navigation category label in Settings for theme, zoom, and status bar options. [CHAR_LIMIT=25]">Appearance</string>
     <string name="settings_section_files_view" description="Navigation category label in Settings for hidden files, grid thumbnail size, and Details columns. [CHAR_LIMIT=25]">Files &amp; View</string>
+    <string name="settings_section_performance" description="Navigation category label in Settings for animations and memory use. [CHAR_LIMIT=25]">Performance</string>
     <string name="settings_section_system_about" description="Navigation category label in Settings for default file handler, keyboard shortcuts, and app info. [CHAR_LIMIT=25]">System &amp; About</string>
 
     <!-- System Keyboard Shortcuts Helper (Meta+/) -->

@@ -33,8 +33,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import com.droid.wayfinder.data.AnimationKind
-import com.droid.wayfinder.data.UiPrefs
+import com.droid.wayfinder.data.browse.AnimationKind
+import com.droid.wayfinder.data.browse.UiPrefs
 import kotlin.math.roundToInt
 
 /** Look-and-feel preferences of every window (SharedUi.uiPrefs), provided by Main.kt. Tests get the defaults. */

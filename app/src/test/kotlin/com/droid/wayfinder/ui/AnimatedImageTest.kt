@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import com.droid.wayfinder.ui.preview.openAnimation
 
 class AnimatedImageTest {
     private fun generate(frames: Int, name: String): File {

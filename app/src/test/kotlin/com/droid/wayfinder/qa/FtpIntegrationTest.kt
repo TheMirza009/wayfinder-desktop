@@ -3,14 +3,14 @@
 
 package com.droid.wayfinder.qa
 
-import com.droid.wayfinder.data.Conflict
-import com.droid.wayfinder.data.CredentialProvider
-import com.droid.wayfinder.data.FileOperations
-import com.droid.wayfinder.data.FileRepository
-import com.droid.wayfinder.data.FtpFileSystem
-import com.droid.wayfinder.data.LocalFileSystem
-import com.droid.wayfinder.data.RemoteAuthException
-import com.droid.wayfinder.data.SmbCred
+import com.droid.wayfinder.data.fs.Conflict
+import com.droid.wayfinder.data.remote.CredentialProvider
+import com.droid.wayfinder.data.fs.FileOperations
+import com.droid.wayfinder.data.fs.FileRepository
+import com.droid.wayfinder.data.remote.FtpFileSystem
+import com.droid.wayfinder.data.fs.LocalFileSystem
+import com.droid.wayfinder.data.remote.RemoteAuthException
+import com.droid.wayfinder.data.remote.SmbCred
 import kotlinx.coroutines.runBlocking
 import org.apache.ftpserver.FtpServer
 import org.apache.ftpserver.FtpServerFactory

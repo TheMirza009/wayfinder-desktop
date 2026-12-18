@@ -3,7 +3,7 @@
 
 package com.droid.wayfinder.security
 
-import com.droid.wayfinder.data.TabStripDragMath
+import com.droid.wayfinder.data.browse.TabStripDragMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

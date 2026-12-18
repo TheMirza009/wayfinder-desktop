@@ -14,9 +14,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.droid.wayfinder.data.FileKind
-import com.droid.wayfinder.ui.AppRoot
-import com.droid.wayfinder.ui.tintForTheme
+import com.droid.wayfinder.data.browse.FileKind
+import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.list.tintForTheme
 import com.droid.wayfinder.ui.theme.LocalIsDarkTheme
 import com.droid.wayfinder.ui.theme.WayfinderTheme
 import com.droid.wayfinder.ui.theme.wayfinderColorScheme

@@ -4,7 +4,7 @@
 package com.droid.wayfinder.ui
 
 import androidx.compose.ui.graphics.Color
-import com.droid.wayfinder.data.MatugenPalette
+import com.droid.wayfinder.data.settings.MatugenPalette
 import com.droid.wayfinder.ui.theme.wayfinderColorScheme
 import com.droid.wayfinder.ui.theme.windowBackground
 import org.junit.Assert.assertEquals
