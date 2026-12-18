@@ -1,10 +1,10 @@
 # Plan 2: own save dialog, result modal, sidebar stutter, first use and memory
 
-Status: written and reviewed in three rounds on 2026-12-18 (log in §9). Nothing is implemented yet.
+Status: written and reviewed in three rounds on 2026-12-18. Updated the same day with the user's answers (§3), with the update reviewed in round 4 and the second round of answers in round 5 (log in §9). No questions are open. Nothing is implemented yet.
 
 This plan follows [smooth-motion-plan.md](smooth-motion-plan.md) ("plan 1"). It covers items 1–4 of plan 1's "What is still open" list (F1 crash, F2 save dialog, F3 result modal, F4 sidebar stutter), and adds two goals the user set on 2026-12-18:
 - **First use:** reduce the cost of doing something for the first time after start (first menu, first tree expand, first folder change) as far as possible.
-- **Memory:** find out whether Dolphin's memory floor can be matched, and cut what can be cut.
+- **Memory:** find out whether Dolphin's memory floor can be matched, and cut what can be cut, **without making Wayfinder slower in use** (Q4). A Lower memory mode, opt-in, goes further (Q5).
 
 Plan 1's items 5–13 (S6 prefetch, S7 tests, rest of S8, S10, S11, S13, S15, S16, S0, research) stay in plan 1 and are out of scope here.
 
@@ -17,7 +17,7 @@ Line numbers refer to the working tree of 2026-12-18 (commit `7a9896d` plus unco
 **Read first:** `AGENTS.md`, `CONTRIBUTING.md`, `docs/workflows/claude.md`, `docs/workflows/clean_monolith.md` (for every composable you touch), `docs/workflows/class_refactor.md` (for every class or object you touch) and `docs/workflows/hardcut.md` (no fallback or compatibility code; the measurement ladders in "If it fails" are choices between settings, not fallbacks kept in the code).
 
 **Rules**
-- **Order:** do the phases in order (1 → 6) and the steps inside a phase in order. A step marked **Gate** runs only when its condition holds.
+- **Order:** do the phases in order (1 → 7) and the steps inside a phase in order. A step marked **Gate** runs only when its condition holds.
 - **Each step:** make the change; run `./gradlew :app:build` (it runs all tests and must pass); do the step's **Verify**; tick the step in §7. Each phase ends with a status table: fill it in.
 - **Git:** never run git commands that write. The user commits; messages are in §8.
 - **Code:** no new dependencies. New Kotlin files start with the Apache header from `CONTRIBUTING.md`. Pure logic goes in `data/`, with unit tests.
@@ -31,7 +31,7 @@ Line numbers refer to the working tree of 2026-12-18 (commit `7a9896d` plus unco
 - a Pass check fails twice, after one fix attempt;
 - an API named here doesn't exist with the stated signature (the plan gives a fallback only where it says so);
 - a change would alter look or behaviour and no step or question covers it;
-- a measurement contradicts this plan's numbers by more than 25 % (for example a fresh RSS above 450 MB with the Phase 4 flags);
+- a measurement contradicts this plan's numbers by more than 25 % (for example a fresh RSS above 450 MB after Phase 4);
 - a test that is not part of the step starts failing.
 
 **Each step lists:** Goal, Files, Do (with code), Don't, Verify, Pass, If it fails.
@@ -78,9 +78,10 @@ Each row is a fresh launch of the release build, with throwaway settings, openin
 | F2 | F1 + `-Xms16m`, read at 75 s | 331 MB | 170 MB | 60 MB |
 
 What the table says:
-- **Heap sizing and native trimming are the big wins** (V0 → V6: about −100 to −145 MB). Without `-Xms16m` the heap starts at 248 MB and stays large (F1), so `-Xms16m` matters. Longer trim/GC intervals (F2) keep more memory at the moment of reading than short ones (V6), so the interval is a trade-off with idle CPU (Q6).
+- **Heap sizing and native trimming are the big wins** (V0 → V6: about −100 to −145 MB). Without `-Xms16m` the heap starts at 248 MB and stays large until a collection shrinks it (F1). With longer trim and GC intervals (F2), more memory is still held at the moment of reading than with short ones (V6).
+- **What Phase 4 does with this (Q4: no cost while in use):** no `-Xms16m` and no timers. Both cost work while the user is working. Instead, the same collection and trim run once when every Wayfinder window loses focus, and a trim runs after 30 s without input (4.3). The memory comes back without touching the user's interaction.
 - **Not worth it:** `MALLOC_ARENA_MAX=2` (−7 MB, and it needs an environment variable in every launcher), SerialGC (−5 MB, and long full-collection pauses would hurt smoothness), C1-only (−18 MB, slower code everywhere). `-Xmx` changes nothing measurable.
-- **CPU rendering removes Mesa entirely** (no `libLLVM`/`libgallium` mapped): −120 MB RSS. Whether it can keep 60 fps is unknown (Q5, step 4.5).
+- **CPU rendering removes Mesa entirely** (no `libLLVM`/`libgallium` mapped): −120 MB RSS. Whether it can keep 60 fps on this machine is measured in step 5.4. It becomes the opt-in Lower memory mode (Q5).
 
 ### 1.3 The floor, and whether Dolphin's can be matched
 
@@ -92,12 +93,17 @@ Where the ≈ 300 MB of the best GPU run (V2/V8) goes:
 | `libjvm`, Skiko, fonts, other libraries | 40–50 MB (file-backed) | No |
 | Class metadata: metaspace, class space, symbols | ≈ 60 MB | No (the AOT cache maps part of it from a file instead) |
 | JIT code cache | ≈ 15 MB | No (C1-only saves a few MB at a large speed cost) |
-| Java heap (live data ≈ 18–30 MB) | 20–60 MB | Already near the floor with the Phase 4 flags |
+| Java heap (live data ≈ 18–30 MB) | 20–60 MB | Near the floor after a collection with Phase 4's ratios |
 | G1 structures, thread stacks, Skia and AWT native memory | ≈ 30–60 MB | Partly (trimming) |
 
 **Answer:** Dolphin's ≈ 130 MB is **not reachable** with a JVM and Skia. The JVM's class metadata, code and minimum heap alone are ≈ 100–130 MB before anything is drawn. Realistic floors:
-- **GPU rendering (today's path): ≈ 300–330 MB RSS fresh**, down from 376–456 MB, and ≤ 420 MB after heavy use instead of 709 MB (targets N1, N2).
-- **CPU rendering: ≈ 185 MB RSS**, if it stays smooth (Q5).
+- **GPU rendering (the default):**
+  - ≈ 310–330 MB RSS once memory has been returned (window unfocused);
+  - a few tens of MB more while focused and fresh, because no collection runs while the user might be working (Q4);
+  - ≈ 550 MB after heavy use and a focus loss, instead of 709 MB.
+
+  These are targets N1, N1b and N2. Up to 160 MB of the after-use figure is the thumbnail cache, which stays (Q4). Lower memory mode cuts it to 32 MB.
+- **CPU rendering, the opt-in Lower memory mode: ≈ 185–220 MB RSS** (N10).
 - **RSS overstates both apps.** RSS counts shared libraries in full. A fair comparison uses PSS (each shared page divided among the processes using it). Phase 4 adds PSS to `bench.sh` so both apps are compared the same way.
 
 GraalVM native image would remove most class metadata and JIT memory, but `performance-plan.md` rejected it as high risk (reflection in Compose, AWT, smbj, BouncyCastle and PDFBox). It stays out of scope.
@@ -117,7 +123,7 @@ Phase 1 removes both: no modal AWT dialog (Wayfinder's own dialog instead), and 
 - On the UI thread, the `_state.update` that stores the children also runs `directoryIndex.withChildDirectories`, which copies a `LinkedHashMap` of up to 8,000 entries ([DirectoryIndex.kt:140-196](../app/src/main/kotlin/com/droid/wayfinder/data/DirectoryIndex.kt#L140-L196)).
 - First attempts are worst: the rows' code runs for the first time (interpreted, classes loading), and the training run never expands a tree row that is visible. It toggles a folder from the file list, which is not shown in the tree ([Training.kt:307-310](../app/src/main/kotlin/com/droid/wayfinder/ui/Training.kt#L307-L310)).
 - The in-app benchmark has no tree scenario, so none of this is measured.
-- At start, `revealInTree` ([BrowserViewModel.kt:284](../app/src/main/kotlin/com/droid/wayfinder/ui/BrowserViewModel.kt#L284)) expands the tree down to the start folder. When that folder is under Home, Home is already expanded and its children are listed. So a benchmark run (always after start) can't see the cold first expansion; the first-use bench (5.1), which starts in `/tmp`, does.
+- At start, `revealInTree` ([BrowserViewModel.kt:284](../app/src/main/kotlin/com/droid/wayfinder/ui/BrowserViewModel.kt#L284)) expands the tree down to the start folder. When that folder is under Home, Home is already expanded and its children are listed. So a benchmark run (always after start) can't see the cold first expansion; the first-use bench (6.1), which starts in `/tmp`, does.
 
 ### 2.3 First-use costs
 - **The user's runs had no AOT cache.** `:app:run` and the `build/compose/binaries` launchers never get one; only `packaging/install.sh` makes `wayfinder.aot`. Every first-use number must come from an installed build.
@@ -127,21 +133,32 @@ Phase 1 removes both: no modal AWT dialog (Wayfinder's own dialog instead), and 
 
 ---
 
-## 3. Questions for the user
+## 3. Decisions and open questions
 
-Each has a default the implementer uses unless the user answers otherwise.
+### 3.1 The user's answers (2026-12-18)
 
-| # | Question | Default |
-|---|---|---|
-| Q1 | Which places should the save dialog offer as chips? | Home, then the sidebar's pinned folders (`AppState.pins`) that are local folders |
-| Q2 | Should the save dialog have a "New folder" button? | No (keeps it small) |
-| Q3 | The benchmark UI's text is hard-coded English, not in `strings.xml`. Should the save dialog follow it, or go into `strings.xml` for translation? | Hard-coded English, like `BenchmarkUi.kt` |
-| Q4 | Lower the thumbnail memory cache from 160 MB to 64 MB? Revisited folders may re-read thumbnails from the disk cache (a few ms each, off the UI thread). | Yes, 64 MB |
-| Q5 | If CPU rendering (`SOFTWARE_FAST`) scores ≥ 90 in the benchmark, offer a "Lower memory (CPU drawing)" setting? It saves ≈ 120 MB and costs CPU while anything moves. | No setting; measure and report only (step 4.5) |
-| Q6 | Accept two JVM housekeeping timers (a G1 collection when idle for 30 s, a native-memory trim every 15 s)? They cost a few ms of CPU per minute while idle. | Yes, if idle CPU (M6) rises by at most 5 ms per 10 s (step 4.2) |
-| Q7 | No stack trace was captured for F1. Proceed on the diagnosis in §2.1? | Yes. If the crash happens again after Phase 1, the user runs `./gradlew :app:run` in a terminal and sends the trace; the implementer stops |
-| Q8 | Let the startup training (`install.sh`) open context menus, scroll 300 generated files and expand Home in the sidebar? The training window stays open about 15 s longer. It only reads your Home folder. | Yes |
-| Q9 | Try compiling Kotlin lambdas as classes (`-Xlambdas=class`) to cut first-use cost outside the trained paths? It adds classes to the jar. | Yes, as a measured experiment (step 5.5) |
+| # | Question | Decision | Where |
+|---|---|---|---|
+| Q1 | Which places should the save dialog offer as chips? | Default kept: Home, then the sidebar's pinned folders (`AppState.pins`) that are local folders | 1.3 |
+| Q2 | "New folder" in the save dialog? | **Yes.** The dialog had no way to make a folder (a typed path into a missing folder is refused). A New folder icon button at the end of the path row, plus Ctrl+Shift+N, the shortcut the app already uses | 1.1, 1.2 |
+| Q3 | Save dialog text in `strings.xml`? | **No localisation for now:** hard-coded English. The one exception is the new Settings section's name, because its neighbours' names come from `strings.xml` (5.3) | 1.2, 5.3 |
+| Q4 | Smaller thumbnail memory cache (64 MB)? | **No. Performance must not be compromised.** This rule now applies to all of Phase 4: the cache stays at 160 MB, and `-Xms16m` and the periodic GC and trim are dropped. Memory is returned only when nobody is using Wayfinder | Phase 4 |
+| Q5 | A setting for CPU drawing? | **Yes, as Lower memory mode.** It also turns down other memory users: the thumbnail cache (32 MB) and parallel large-photo decodes (1), and it collects when idle. It goes in a new Settings section, **Performance**, together with the Animations card (and Motion style, Q11) | Phase 5 |
+| Q6 | Two JVM housekeeping timers? | **Superseded by Q4:** no timers. Memory is returned on focus loss and after a quiet spell (4.3) | 4.3 |
+| Q7 | Proceed on the crash diagnosis without a stack trace? | Default kept: yes. If the crash comes back after Phase 1, the user sends the trace and the implementer stops | 1.4 |
+| Q8 | Wider startup training? | **Yes, but users must not wait for testing.** The wider coverage stays in `install.sh`, at a faster pace (≈ 10 s instead of today's ≈ 18 s, N9). The slow, per-step timing runs only in the developer script `bench-firstuse.sh`. Confirmed in Q12 | 6.1, 6.2 |
+| Q9 | Lambdas as classes? | **Yes**, as a measured experiment | 6.5 |
+
+### 3.2 Second round of answers (2026-12-18)
+
+No questions are open.
+
+| # | Question | Decision | Where |
+|---|---|---|---|
+| Q10 | Move the **Benchmark** card to Performance? | Default kept: no, it stays in System & About | – |
+| Q11 | Where does **Motion style** go? | **Into the Animations card's "Choose animations" tile** (the expanding part), at the top, above the per-animation switches. Its own card in Appearance goes away. It shows only while Animations is on, which replaces today's greyed-out chips | 5.3 |
+| Q12 | How should Q8 be read? | **Keep the gains from the install-time training, without a long wait:** same coverage at install, faster pace. N9 requires the install to take no longer than today | 6.2 |
+| Q13 | Should Lower memory mode turn animations off? | Default kept: no | – |
 
 ---
 
@@ -149,14 +166,17 @@ Each has a default the implementer uses unless the user answers otherwise.
 
 | # | Measure | How | Now | Target |
 |---|---|---|---|---|
-| N1 | RSS, fresh, 60 s after launch, `~/Downloads` | `SETTLE_S=60 packaging/bench.sh wayfinder` (median of 5), installed `--release` build | 376–456 MB (§1.2, release without AOT; the real baseline comes from 4.1) | ≤ 330 MB |
-| N2 | RSS after the in-app benchmark plus 60 s idle | by hand: `grep VmRSS /proc/<pid>/status` | 709 MB (§1.1) | ≤ 420 MB |
-| N3 | PSS, fresh, 60 s | `bench.sh` (new PSS line) | – (measure in step 4.1) | ≤ 210 MB |
-| N4 | Idle CPU (M6) | `bench.sh` | 10 ms per 10 s (performance-plan) | ≤ baseline + 5 ms |
-| N5 | Benchmark score and missed frames | in-app benchmark, 3 runs, median | score 100, all motion rows ≤ 0.3 missed/s | score ≥ 95; no row's missed/s rises by more than 0.3 |
+| N1 | RSS, fresh, window focused, 60 s after launch, `~/Downloads` | `SETTLE_S=60 packaging/bench.sh wayfinder` (median of 5), installed `--release` build | 376–456 MB (§1.2, release without AOT; the real baseline comes from 4.1) | ≥ 30 MB below the 4.1 baseline (the quiet trim; no collection while focused, Q4) |
+| N1b | RSS, fresh, focus moved away 10 s after the window appears, read 60 s later | `BLUR=1 SETTLE_S=60 packaging/bench.sh wayfinder` | – (4.1) | ≤ 330 MB |
+| N2 | RSS after use: in-app benchmark, two image folders browsed in Grid, then 10 s in another window | by hand (4.3 Verify 6): `grep VmRSS /proc/<pid>/status` | 709 MB (§1.1) | ≤ 550 MB (§1.1's collection and trim gave 549 MB with the 160 MB cache kept; Q4) |
+| N3 | PSS, focused and after focus loss | `bench.sh` (M8) | – (4.1) | Recorded next to Dolphin's, for a fair comparison. No pass mark |
+| N4 | Idle CPU (M6) | `bench.sh` | 10 ms per 10 s (performance-plan) | ≤ baseline + 2 ms (no timers are added) |
+| N5 | Benchmark score and missed frames | in-app benchmark, 3 runs, median; plus one refocus run (4.3 Verify 5) | score 100, all motion rows ≤ 0.3 missed/s | Q4, no compromise: score ≥ baseline − 2, and no row's median missed/s above the baseline median plus that row's baseline spread (max − min of its 3 runs). The refocus run meets the same bound |
 | N6 | Sidebar tree, warm: expand and collapse Home three times | new benchmark row "Expand and collapse Home in the sidebar" | not measured | ≤ 0.3 missed/s; worst frame ≤ 25 ms |
-| N7 | First use: worst UI event for the first file menu, first tree expand, first folder change | `packaging/bench-firstuse.sh` (step 5.1), installed `--release` build, median of 3 | menu 110–165 ms, folder 40–109 ms (plan 1, without AOT) | each ≤ 30 ms |
+| N7 | First use: worst UI event for the first file menu, first tree expand, first folder change | `packaging/bench-firstuse.sh` (step 6.1), installed `--release` build, median of 3 | menu 110–165 ms, folder 40–109 ms (plan 1, without AOT) | each ≤ 30 ms |
 | N8 | Startup unchanged | `packaging/bench.sh wayfinder`: M1 and the "first content frame" trace | measure in step 4.1 | M1 within +5 %; first content frame within +15 ms |
+| N9 | Time the install spends on startup optimisation (training and cache) | `install.sh` prints "Startup optimisation took N s" (4.1) | – (4.1; today's training is ≈ 18 s of it) | ≤ the 4.1 baseline (Q8, Q12: keep the gains, don't make the user wait longer than today) |
+| N10 | Lower memory mode: RSS after focus loss; OpenGL driver not loaded | `LOW_MEMORY=1 BLUR=1 SETTLE_S=60 packaging/bench.sh wayfinder`; `grep -c -E 'libLLVM\|libgallium' /proc/<pid>/maps` (5.4) | 185 MB (§1.2 V4, other flags) | ≤ 220 MB and 0 mappings. The benchmark score in this mode is recorded and reported, not gated (opt-in) |
 
 ---
 
@@ -166,7 +186,7 @@ Each has a default the implementer uses unless the user answers otherwise.
 
 #### 1.1 Save rules in `data/`
 
-**Goal:** the pure rules of a save: what a typed name means, which subfolders to list, and the write.
+**Goal:** the pure rules of a save: what a typed name means, which subfolders to list, making a folder (Q2), and the write.
 
 **Files:** new `app/src/main/kotlin/com/droid/wayfinder/data/SaveTarget.kt`; new `app/src/test/kotlin/com/droid/wayfinder/data/SaveTargetTest.kt`.
 
@@ -245,6 +265,19 @@ object SaveTarget {
         }
     }
 
+    /** Makes the folder [target] (Q2). Returns why it couldn't, or null when it did. Reads the disk: off the UI thread. */
+    fun createFolder(target: File): String? {
+        val parent = target.parentFile
+        val problem = when {
+            parent == null || !parent.isDirectory -> "That folder doesn't exist"
+            target.exists() -> "“${target.name}” already exists"
+            !parent.canWrite() -> "You can't make a folder here"
+            else -> null
+        }
+        if (problem != null) return problem
+        return if (target.mkdir()) null else "Couldn't make “${target.name}”"
+    }
+
     /** The subfolders of [folder] that aren't hidden, in natural name order. Reads the disk: call it off the UI thread. */
     fun subfolders(folder: File): List<File> =
         folder.listFiles(FileFilter { it.isDirectory && !it.name.startsWith(".") }).orEmpty()
@@ -264,6 +297,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
@@ -314,6 +348,14 @@ class SaveTargetTest {
         assertEquals("two", target.readText())
     }
 
+    @Test fun makesAFolderOnce() {
+        val target = File(tmp.root, "New folder")
+        assertNull(SaveTarget.createFolder(target))
+        assertTrue(target.isDirectory)
+        assertNotNull(SaveTarget.createFolder(target))
+        assertNotNull(SaveTarget.createFolder(File(tmp.root, "missing/inner")))
+    }
+
     @Test fun listsVisibleSubfoldersInNaturalOrder() {
         val folder = tmp.newFolder("base")
         listOf("a10", "a2", ".hidden", "B").forEach { File(folder, it).mkdir() }
@@ -323,7 +365,7 @@ class SaveTargetTest {
 }
 ```
 
-**Don't:** add "New folder", file lists, hidden-folder toggles or `~` expansion (Q2; not asked for).
+**Don't:** add file lists, hidden-folder toggles or `~` expansion (not asked for).
 
 **Verify:** `./gradlew :app:build`.
 
@@ -333,14 +375,27 @@ class SaveTargetTest {
 
 #### 1.2 The dialog
 
-**Goal:** a small Material 3 dialog: place chips, a parent-folder button with the current path, the subfolders, a name field, Cancel and Save. Save becomes **Replace** after it found an existing file.
+**Goal:** a small Material 3 dialog with:
+- place chips;
+- a parent-folder button, the current path and a New folder button;
+- the subfolders;
+- a name field;
+- Cancel and Save. Save becomes **Replace** after it found an existing file.
 
-**Files:** new `app/src/main/kotlin/com/droid/wayfinder/ui/SaveAsDialog.kt`; new `app/src/test/kotlin/com/droid/wayfinder/ui/SaveAsDialogTest.kt`.
+**Files:**
+- new `app/src/main/kotlin/com/droid/wayfinder/ui/SaveAsDialog.kt`;
+- new `app/src/test/kotlin/com/droid/wayfinder/ui/SaveAsDialogTest.kt`;
+- `ui/Dialogs.kt`: `private fun NameDialog` becomes `internal fun NameDialog`. Nothing else changes; it's the name dialog Rename already uses.
 
 **Behaviour**
 - Opens in `startFolder`, with `suggestedName` in the name field, focused, and the part before the last `.` selected.
 - Clicking a chip, a subfolder or the up arrow changes the folder. **Alt+Up** also goes to the parent folder.
 - The name field accepts a plain name, a relative path (`sub/x.json`) or an absolute path (`/tmp/x.json`). That's also the keyboard route to any folder.
+- **New folder** (Q2):
+  - The icon button at the end of the path row, or **Ctrl+Shift+N** (the app's own shortcut for it), opens Wayfinder's usual name dialog: "New folder", prefilled "New folder", with a Create button.
+  - Create makes the folder in the current folder and opens it.
+  - A problem (the name is taken, no permission) shows under the name field like other problems.
+  - Cancel or Esc closes only the name dialog.
 - **Enter** in the name field saves; **Esc** cancels (the dialog's `onDismissRequest`).
 - Save is disabled while the name is invalid (`nameProblem`). Problems found on disk (`targetProblem`, a failed write) appear under the field in the error colour, and the dialog stays open.
 - If the file exists, the text under the field asks "“name” already exists. Replace it?" and the button reads **Replace**. Changing the name or folder takes that back.
@@ -374,6 +429,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -402,6 +458,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -427,9 +485,9 @@ internal const val SAVE_CONFIRM_TAG = "save_as_confirm"
 internal const val SAVE_PATH_TAG = "save_as_path"
 
 /**
- * Wayfinder's own "Save as" dialog. The user picks a local folder (place chips, parent, subfolders) and a name, and
- * [bytes] are written there. A path typed into the name field works too. Asks before replacing a file. The dialog
- * never closes itself: [onSaved] (with the written file) or [onDismiss] does.
+ * Wayfinder's own "Save as" dialog. The user picks a local folder (place chips, parent, subfolders, New folder) and a
+ * name, and [bytes] are written there. A path typed into the name field works too. Asks before replacing a file. The
+ * dialog never closes itself: [onSaved] (with the written file) or [onDismiss] does.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -449,6 +507,7 @@ internal fun SaveAsDialog(
     var problem by remember { mutableStateOf<String?>(null) }
     var replacing by remember { mutableStateOf<File?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
     val subfolders by produceState<List<File>?>(null, folder) {
         value = null
         value = withContext(Dispatchers.IO) { SaveTarget.subfolders(folder) }
@@ -457,7 +516,8 @@ internal fun SaveAsDialog(
     val nameProblem = SaveTarget.nameProblem(name.text)
     val hint = problem ?: replacing?.let { "“${it.name}” already exists. Replace it?" } ?: nameProblem
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // At first and again after the New folder name dialog closes, so Enter saves without a click.
+    LaunchedEffect(naming) { if (!naming) focus.requestFocus() }
 
     fun open(next: File) {
         folder = next
@@ -488,9 +548,26 @@ internal fun SaveAsDialog(
         }
     }
 
+    fun createFolder(typed: String) {
+        naming = false
+        SaveTarget.nameProblem(typed)?.let {
+            problem = it
+            return
+        }
+        val target = SaveTarget.resolve(folder, typed)
+        scope.launch {
+            val failure = withContext(Dispatchers.IO) { SaveTarget.createFolder(target) }
+            if (failure == null) open(target) else problem = failure
+        }
+    }
+
     fun onKey(event: KeyEvent): Boolean {
-        if (event.type != KeyEventType.KeyDown || !event.isAltPressed || event.key != Key.DirectionUp) return false
-        folder.parentFile?.let(::open)
+        if (event.type != KeyEventType.KeyDown) return false
+        when {
+            event.isAltPressed && event.key == Key.DirectionUp -> folder.parentFile?.let(::open)
+            event.isCtrlPressed && event.isShiftPressed && event.key == Key.N -> naming = true
+            else -> return false
+        }
         return true
     }
 
@@ -521,6 +598,7 @@ internal fun SaveAsDialog(
                         folder.path, Modifier.weight(1f).testTag(SAVE_PATH_TAG),
                         style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                     )
+                    IconButton(onClick = { naming = true }) { Icon(Icons.Outlined.CreateNewFolder, "New folder") }
                 }
                 // FOLDERS
                 Surface(Modifier.fillMaxWidth().height(SAVE_FOLDER_LIST_HEIGHT), shape = SAVE_ROW_SHAPE, color = cs.surfaceContainerLow) {
@@ -565,6 +643,10 @@ internal fun SaveAsDialog(
             }
         }
     }
+    // NEW FOLDER NAME
+    if (naming) {
+        NameDialog("New folder", "New folder", "Create", selectBase = false, onDismiss = { naming = false }, onConfirm = ::createFolder)
+    }
 }
 ```
 
@@ -580,6 +662,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -627,6 +710,15 @@ class SaveAsDialogTest {
         assertEquals("new", existing.readText())
     }
 
+    @Test fun makesAFolderAndOpensIt() {
+        show(tmp.root)
+        compose.onNodeWithContentDescription("New folder").performClick()
+        compose.onNodeWithText("Create").performClick()
+        val made = File(tmp.root, "New folder")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(made.path).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(true, made.isDirectory)
+    }
+
     @Test fun acceptsATypedPathAndRefusesAnEmptyName() {
         val other = tmp.newFolder("elsewhere")
         show(tmp.newFolder("start"))
@@ -640,7 +732,10 @@ class SaveAsDialogTest {
 }
 ```
 
-**Don't:** reuse the AWT `FileDialog` or `JFileChooser` anywhere; add Settings for the dialog.
+**Don't:**
+- reuse the AWT `FileDialog` or `JFileChooser` anywhere;
+- add Settings for the dialog;
+- write a second name dialog: New folder uses `NameDialog`.
 
 **Verify:** `./gradlew :app:build`.
 
@@ -649,6 +744,8 @@ class SaveAsDialogTest {
 **If it fails**
 - If a test can't find nodes inside the dialog, add `useUnmergedTree = true` to that finder. If it still can't, stop and ask (don't move the dialog's content into a separate composable just for the test).
 - If `TextOverflow.MiddleEllipsis` doesn't exist, use `TextOverflow.Ellipsis` (it exists in `Dialogs.kt` today, so this is unlikely).
+- **Esc in the name dialog closes the save dialog too:** stop and ask. Don't add key handling to work around it.
+- **`makesAFolderAndOpensIt` can't find the button by its content description:** add `useUnmergedTree = true` to that finder. The name dialog isn't open yet at that point, so the icon is the only node with that description.
 
 #### 1.3 Use it in the result dialog, and fix the crash
 
@@ -811,7 +908,8 @@ The implementer asks the user to do this, from a terminal so a trace would be vi
 2. Save as JSON → the Wayfinder dialog opens in Downloads → Save → toast "Saved …".
 3. Save as image → dialog → pick a subfolder with a click → Save → open the PNG and check it shows the report.
 4. Save again with the same name → the button reads Replace → Replace.
-5. Close.
+5. Save as JSON → New folder → Create → the dialog shows the new empty folder → Save. Then Ctrl+Shift+N → Esc → only the name dialog closes.
+6. Close.
 
 **Pass:** no crash dialog and no stack trace in the terminal. If the crash comes back, stop (Q7).
 
@@ -819,10 +917,10 @@ The implementer asks the user to do this, from a terminal so a trace would be vi
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 1.1 | Save rules + tests | `data/SaveTarget.kt`, `SaveTargetTest.kt` | – | |
-| 1.2 | `SaveAsDialog` + UI test | `ui/SaveAsDialog.kt`, `SaveAsDialogTest.kt` | – | |
-| 1.3 | Result dialog uses it; capture on UI thread; `FileDialog` gone | `ui/BenchmarkUi.kt`, `BenchmarkResultDialogTest.kt` | – | |
-| 1.4 | User's hand check | – | – | |
+| 1.1 | Save rules (with `createFolder`) + tests | `data/SaveTarget.kt`, `SaveTargetTest.kt` | – | Done |
+| 1.2 | `SaveAsDialog` with New folder + UI test | `ui/SaveAsDialog.kt`, `ui/Dialogs.kt`, `SaveAsDialogTest.kt` | – | Done |
+| 1.3 | Result dialog uses it; capture on UI thread; `FileDialog` gone | `ui/BenchmarkUi.kt`, `BenchmarkResultDialogTest.kt` | – | Done |
+| 1.4 | User's hand check | – | – | Done 2026-12-18. Follow-up: save dialog's place chips now scroll with the mouse wheel and by dragging |
 
 ---
 
@@ -1206,8 +1304,8 @@ import com.droid.wayfinder.data.Grading
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 2.1 | `Grade`, `Grading`, `BenchmarkReport.grade` + tests | `data/BenchmarkReport.kt`, `BenchmarkReportTest.kt` | – | |
-| 2.2 | New result layout | `ui/BenchmarkUi.kt` | – | |
+| 2.1 | `Grade`, `Grading`, `BenchmarkReport.grade` + tests | `data/BenchmarkReport.kt`, `BenchmarkReportTest.kt` | – | Done |
+| 2.2 | New result layout | `ui/BenchmarkUi.kt` | – | Done; awaiting the user's look at the result and the saved PNG |
 
 ---
 
@@ -1215,7 +1313,7 @@ import com.droid.wayfinder.data.Grading
 
 #### 3.1 Measure it: a tree scenario in the benchmark
 
-**Goal:** one new row, "Expand and collapse Home in the sidebar": three expand/collapse cycles through the real click path, with its animation. It measures the warm case (see §2.2); the cold first expansion is measured by 5.1.
+**Goal:** one new row, "Expand and collapse Home in the sidebar": three expand/collapse cycles through the real click path, with its animation. It measures the warm case (see §2.2); the cold first expansion is measured by 6.1.
 
 **Files:** `ui/AppBenchmark.kt`, `ui/Sidebar.kt`, `app/src/test/kotlin/com/droid/wayfinder/ui/AppBenchmarkTest.kt`.
 
@@ -1474,140 +1572,673 @@ items(woven[4], key = { "net${it.item.path}" }) { g ->
 
 **Verify / Pass:** build passes; N6 met. **If it fails:** stop and ask with the three benchmark runs (the cause is then somewhere this plan didn't find).
 
+**Found during the Phase 3 hand check (2026-12-18):**
+- Tree row, first measurements: 0.0 missed/s (worst 23 ms), 1.2 (57 ms) and 5.0 (115 ms). The bad runs are with hidden files shown **and** animations on; with animations off it is fine. N6 is **not met yet**; 3.3 stays gated until the next measurement.
+- Change made for it: fading tree rows no longer get an offscreen layer each (`Motion.kt`, `revealFraction`). To be measured.
+- Copy and drag out of Wayfinder pasted `file:///path` as text: Java offered the paths as UTF8_STRING/STRING too. `FileClipboard` now offers only the GNOME format and the file list (see `FileClipboardTest`). Drag-out under XWayland is still unverified.
+
 #### Phase 3 status
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 3.1 | Tree scenario + hooks + test update | `ui/AppBenchmark.kt`, `ui/Sidebar.kt`, `AppBenchmarkTest.kt` | – | |
-| 3.2 | `TreeItem` without `AppState` | `ui/Sidebar.kt` | – | |
-| 3.3 | Index update off the UI thread | `ui/BrowserViewModel.kt` | N6 fails after 3.2 | |
+| 3.1 | Tree scenario + hooks + test update | `ui/AppBenchmark.kt`, `ui/Sidebar.kt`, `AppBenchmarkTest.kt` | – | Done; baseline run by the user pending |
+| 3.2 | `TreeItem` without `AppState` | `ui/Sidebar.kt` | – | Done; N6 to be measured by the user |
+| 3.3 | Index update off the UI thread | `ui/BrowserViewModel.kt` | N6 fails after 3.2 | Gate met (N6 still fails with animations and hidden files); not started. See 11.1 |
 
 ---
 
-### Phase 4: memory
+### Phase 4: memory, at no cost while Wayfinder is in use
 
-Phase 4 comes before the first-use work because the JVM flags are part of the AOT cache (the cache must be made and used with the same flags), and because Phase 5 measures on the final flags.
+**Rule for this phase (Q4):** nothing here may make Wayfinder slower while someone uses it. Each change either runs only while nobody is using the window, or must show no regression on N5 and N8.
 
-#### 4.1 Measure PSS and later RSS in `bench.sh`, and take the baseline
+Phase 4 comes before the first-use work for two reasons. The JVM flags are part of the AOT cache, which must be made and used with the same flags. And Phase 6 measures on the final flags.
 
-**Files:** `packaging/bench.sh`.
+**Changed from the first version of this plan (§9 round 4):** these are dropped:
+- `-Xms16m`: a small start heap means more collections during startup and the first scrolls.
+- The periodic G1 collection and the periodic native trim: timers also collect and trim while the user is working.
+- The 64 MB thumbnail cache: revisited folders would decode thumbnails again.
+
+Instead, Wayfinder returns memory when the user leaves its windows or stops using them (4.3).
+
+#### 4.1 PSS, `SETTLE_S`, focus loss and Lower memory mode in `bench.sh`; install time; the baseline
+
+**Files:** `packaging/bench.sh`, `packaging/install.sh`.
 
 **Do**
-1. Add next to `rss_mb()`:
+1. `bench.sh`: add next to `rss_mb()`:
 
 ```bash
 pss_mb() { local t=0 p; for p in $(tree "$pid"); do t=$((t + $(awk '/^Pss:/ {print $2}' "/proc/$p/smaps_rollup" 2>/dev/null || echo 0))); done; echo $((t / 1024)); }
 ```
 
-2. Make the wait before the idle measurement adjustable: replace `  sleep 15` (the line after the `window_shown` loop) with `  sleep "${SETTLE_S:-15}"`. Add to the usage comment at the top: `#   SETTLE_S=<seconds> waits longer before measuring idle CPU and memory (default 15).`
-3. Record PSS next to RSS: after `mem=$(rss_mb)` add `pss=$(pss_mb)`; change the run line to `echo "run $run: window ${shown:-?} ms, idle CPU ${idle} ms/10 s, RSS ${mem} MB, PSS ${pss} MB"`; add `echo "$pss" >>"$work/m8"` next to the `m7` line; add `: >"$work/m8"` to the line that empties `m1`/`m6`/`m7`; and print `echo "M8 PSS:          $(median <"$work/m8") MB"` after the M7 line.
+2. **Adjustable wait.** Replace `  sleep 15` (the line after the `window_shown` loop) with `  sleep "${SETTLE_S:-15}"`.
+3. **Record PSS next to RSS:**
+   - after `mem=$(rss_mb)`, add `pss=$(pss_mb)`;
+   - next to the `m7` line, add `echo "$pss" >>"$work/m8"`;
+   - add `: >"$work/m8"` to the line that empties `m1`/`m6`/`m7`;
+   - print `echo "M8 PSS:          $(median <"$work/m8") MB"` after the M7 line.
+4. **Focus loss (`BLUR=1`).**
+   - Directly after `launch "$run"`, add:
+     ```bash
+     prev=""; [ -n "${BLUR:-}" ] && prev="$(hyprctl activewindow -j | jq -r '.address // empty')"
+     ```
+   - Directly before the `sleep "${SETTLE_S:-15}"` line, add:
+     ```bash
+     # Give focus back to the window that had it (the terminal), once start-up work is done.
+     if [ -n "$prev" ]; then sleep 10; hyprctl dispatch focuswindow "address:$prev" >/dev/null; fi
+     ```
+5. **Lower memory mode (`LOW_MEMORY=1`).** Directly after the `cp …settings.json…` line, add:
+
+```bash
+if [ -n "${LOW_MEMORY:-}" ]; then
+  f="$work/config/settings.json"; [ -s "$f" ] || echo '{}' >"$f"
+  jq '.lowMemory = true' "$f" >"$f.new" && mv "$f.new" "$f"
+fi
+```
+
+6. **How often memory was returned (4.3).** Set this after `mem=$(rss_mb)`:
+
+   ```bash
+   returns=$(grep -c '^trace: memory returned' "$work/log" || true)
+   ```
+
+   Then change the run line to:
+
+   ```bash
+   echo "run $run: window ${shown:-?} ms, idle CPU ${idle} ms/10 s, RSS ${mem} MB, PSS ${pss} MB, memory returned ${returns}×"
+   ```
+
+7. **Usage comment.** Add these lines to the usage comment at the top:
+
+```bash
+#   SETTLE_S=<seconds> waits longer before measuring idle CPU and memory (default 15).
+#   BLUR=1 gives focus back to the window that had it 10 s after the window appears (adds 10 s).
+#   LOW_MEMORY=1 turns on Lower memory mode in the throwaway settings (Wayfinder only).
+```
+
+8. **Install time.** In `install.sh` `build_aot_cache`:
+   - add `local started=$SECONDS` directly before `echo "Optimising startup: …"`;
+   - add `echo "Startup optimisation took $((SECONDS - started)) s."` directly before `rm -rf "$work"`.
 
 **Then take the baseline** (before 4.2), on the installed release build:
-- `packaging/install.sh --release` (the user runs it; it opens and closes a window by itself).
-- `packaging/bench.sh wayfinder` (M1, M6, M7, M8 and the startup trace at the default 15 s; that's N8's baseline).
-- `SETTLE_S=60 packaging/bench.sh wayfinder` (N1, N3 baseline).
-- Dolphin for comparison: `SETTLE_S=60 packaging/bench.sh dolphin`. **Note:** the script refuses while any `dolphin` process runs, and the Dolphin daemon (`dolphin --daemon`) counts. The user quits it first with `pkill -x dolphin` (it starts again on demand).
-- The in-app benchmark, 3 runs (N5 baseline).
+- `packaging/install.sh --release`. The user runs it; it opens and closes a window by itself. Note the "took N s" line (N9).
+- `packaging/bench.sh wayfinder`: M1, M6, M7, M8 and the startup trace at the default 15 s (N4 and N8 baseline).
+- `SETTLE_S=60 packaging/bench.sh wayfinder` (N1 and N3 baseline).
+- `BLUR=1 SETTLE_S=60 packaging/bench.sh wayfinder` (N1b baseline; today nothing is returned, so it shows what focus loss alone does).
+- Dolphin for comparison: `SETTLE_S=60 packaging/bench.sh dolphin`.
+  - **Note:** the script refuses while any `dolphin` process runs, and the Dolphin daemon (`dolphin --daemon`) counts.
+  - The user quits it first with `pkill -x dolphin`. It starts again on demand.
+- The in-app benchmark, 3 runs (N5 baseline). Note each row's median and its spread (max − min of the 3 runs).
 
 Write all of it into §7.
 
-**Pass:** the numbers are in §7; the default run of `bench.sh` behaves as before (same lines plus PSS).
+**Verify:** `./gradlew :app:build` (the scripts aren't part of the build, so this only checks nothing else moved).
 
-#### 4.2 JVM memory flags
+**Pass:** the numbers are in §7; the default run of `bench.sh` prints the same lines as before plus PSS and "memory returned 0×".
+
+**If it fails:** if `hyprctl activewindow -j` prints nothing (no window had focus), `prev` stays empty and `BLUR` does nothing. Run the script from a terminal window, not from a detached shell.
+
+#### 4.2 Heap ratios and compact object headers
 
 **Files:** `app/build.gradle.kts`.
 
 **Do:** in `compose.desktop.application { jvmArgs += listOf(…) }`, add after the `--add-opens` line:
 
 ```kotlin
-    // Memory (docs/smooth-motion-plan-2.md, Phase 4). G1's default start heap is 1/64 of RAM (248 MB here) and
-    // never shrinks back while idle. Start small, give heap back after collections, collect when idle, return
-    // freed native memory (Skia, decoding) to the system, and use 8-byte object headers.
-    "-Xms16m",
+    // Memory (docs/smooth-motion-plan-2.md, Phase 4): give heap back after a collection that leaves most of it
+    // free, and use 8-byte object headers. Nothing here runs on a timer: platform/MemoryReturn.kt starts those
+    // collections when nobody is using Wayfinder.
     "-XX:MinHeapFreeRatio=10",
     "-XX:MaxHeapFreeRatio=30",
-    "-XX:G1PeriodicGCInterval=30000",
-    "-XX:TrimNativeHeapInterval=15000",
     "-XX:+UseCompactObjectHeaders",
 ```
 
 These flags go into the launcher's `wayfinder.cfg`, so `install.sh` makes and uses the AOT cache with them. They also apply to `:app:run`. Tests aren't affected (`tasks.test` has its own settings).
 
-**Don't:** add `-Xmx` (no measurable gain; risks out-of-memory on huge folders or archives), `-XX:+UseSerialGC`, `-XX:TieredStopAtLevel=1`, or `MALLOC_ARENA_MAX` (§1.2).
+**Don't:** add any of these:
+- `-Xms` (Q4: more collections during startup and first scrolls);
+- `-Xmx` (no measurable gain; it risks running out of memory on huge folders or archives);
+- `-XX:G1PeriodicGCInterval` or `-XX:TrimNativeHeapInterval` (Q4: timers run while the user works; 4.3 replaces them);
+- `-XX:+UseSerialGC`, `-XX:TieredStopAtLevel=1` or `MALLOC_ARENA_MAX` (§1.2).
 
-**Verify:** `./gradlew :app:build`; `packaging/install.sh --release` must print no "Startup optimisation FAILED"; then the three `bench.sh` runs and 3 in-app benchmark runs from 4.1.
+**Verify:**
+- `./gradlew :app:build`.
+- `packaging/install.sh --release` must print no "Startup optimisation FAILED".
+- `packaging/bench.sh wayfinder` (N8).
+- 3 in-app benchmark runs (N5).
 
-**Pass:** N1, N3, N4, N5 and N8 met.
+**Pass:** N5 and N8 met. N1 isn't expected to move yet: the ratios act only at a collection that 4.3 starts.
 
 **If it fails**
-- AOT cache creation fails mentioning compact headers or object layout: delete `-XX:+UseCompactObjectHeaders`, reinstall, re-measure.
-- N5 fails (more missed frames): a small heap means more young collections while scrolling. Change `-Xms16m` to `-Xms48m` and re-measure; if N5 still fails, delete `-Xms` and `MinHeapFreeRatio` and report.
-- N4 fails (idle CPU up by more than 5 ms per 10 s): double both intervals (`60000`, `30000`) and re-measure; if it still fails, delete `-XX:G1PeriodicGCInterval` (keep the trim).
-- N8 fails (startup slower): try `-Xms32m`; if still failing, report the numbers and ask.
-- N1 fails (330–360 MB) while N4 has headroom: halve both intervals (`15000`, `7500`) and re-measure N1 and N4. Above 360 MB, stop and ask with 4.4's breakdown.
+- AOT cache creation fails and mentions compact headers or object layout: delete `-XX:+UseCompactObjectHeaders`, reinstall and re-measure.
+- N5 fails: delete both ratio flags and re-measure. If N5 still fails, delete `-XX:+UseCompactObjectHeaders` too and report.
+- N8 fails: delete `-XX:+UseCompactObjectHeaders` and re-measure. If it still fails, report the numbers and ask.
 
-#### 4.3 Smaller thumbnail memory cache (Q4)
+#### 4.3 Return memory while Wayfinder isn't in use
 
-**Files:** `ui/ThumbnailLoader.kt`, line 44.
+**Goal:** return memory to the system at moments when the user can't notice the work:
+- when every Wayfinder window has lost focus for 3 s: a full collection, which shrinks the heap to what it holds thanks to 4.2's ratios, plus a native trim;
+- when a focused window has had no key or mouse input for 30 s: a native trim only, because a collection pauses the UI thread.
 
-**Do:**
+It runs once per spell of use, and there's no timer. While the user is away, nothing repeats.
+
+**Why these two:**
+- The live experiment in §1.1 showed that the collection plus the trim are worth 160 MB on a used instance (709 → 549 MB).
+- The trim alone is worth about 50 MB on a fresh one (§1.2, V7 → V6).
+- glibc's `malloc_trim(0)` is what `jcmd System.trim_native_heap` and `-XX:TrimNativeHeapInterval` call. Calling it directly through Java's foreign-function API (`java.lang.foreign`, final since JDK 22) needs:
+  - no new runtime module;
+  - none of the JMX classes that the diagnostic-command route would load;
+  - only the `--enable-native-access=ALL-UNNAMED` that the launcher already passes.
+
+**Files:**
+- new `app/src/main/kotlin/com/droid/wayfinder/platform/MemoryReturn.kt`;
+- `Main.kt`.
+
+**Do**
+1. Create `MemoryReturn.kt`:
 
 ```kotlin
-/** Decoded thumbnails kept in memory (Skia bitmaps, outside the Java heap). 64 MB holds about 250 at 256 px; the rest come back from the disk cache. */
-private const val MEMORY_CACHE_BYTES = 64L * 1024 * 1024
+// Copyright 2026 The Wayfinder Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.droid.wayfinder.platform
+
+import java.awt.AWTEvent
+import java.awt.KeyboardFocusManager
+import java.awt.Toolkit
+import java.awt.event.WindowEvent
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Gives memory back to the system while nobody uses Wayfinder, so it costs nothing while someone does:
+ * - [AWAY_MS] after every Wayfinder window lost focus: a full collection (the heap then shrinks to what it holds,
+ *   see MaxHeapFreeRatio in app/build.gradle.kts) and a native trim (glibc keeps freed memory otherwise);
+ * - after [QUIET_MS] without input in a focused window: a native trim only, as a collection pauses the UI thread;
+ *   with [install]'s `collectWhenIdle` (Lower memory mode) a collection as well.
+ * Each runs at most once per spell of use: nothing repeats while the user is away, and nothing runs on a timer.
+ */
+object MemoryReturn {
+    // ── Control Panel ──────────────────────────────────────────────────────
+    /** How long every window must stay unfocused first. Short trips to another window cost nothing. */
+    private const val AWAY_MS = 3_000L
+
+    /** How long without key or mouse input, with a window focused, before the native trim. */
+    private const val QUIET_MS = 30_000L
+
+    private const val INPUT_EVENTS = AWTEvent.KEY_EVENT_MASK or AWTEvent.MOUSE_EVENT_MASK or
+        AWTEvent.MOUSE_MOTION_EVENT_MASK or AWTEvent.MOUSE_WHEEL_EVENT_MASK
+    private const val WINDOW_EVENTS = AWTEvent.WINDOW_EVENT_MASK or AWTEvent.WINDOW_FOCUS_EVENT_MASK
+
+    // ── State ──────────────────────────────────────────────────────────────
+    @Volatile private var lastInputMs = 0L
+
+    /** True once the user did something since memory was last returned. Start-up counts as use. */
+    @Volatile private var usedSinceReturn = true
+
+    @Volatile private var collectWhenIdle = false
+    private val quietCheckPending = AtomicBoolean(false)
+    private val worker = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "memory-return").apply { isDaemon = true }
+    }
+
+    /** glibc's `malloc_trim`, or null where there is none (another C library, Windows). Looked up on [worker]. */
+    private val mallocTrim: MethodHandle? by lazy {
+        val linker = Linker.nativeLinker()
+        linker.defaultLookup().find("malloc_trim")
+            .map { linker.downcallHandle(it, FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG)) }
+            .orElse(null)
+    }
+
+    // ── Start ──────────────────────────────────────────────────────────────
+
+    /** Starts watching input and focus. Call once from main(), before the first window. */
+    fun install(collectWhenIdle: Boolean) {
+        this.collectWhenIdle = collectWhenIdle
+        lastInputMs = nowMs()
+        val toolkit = Toolkit.getDefaultToolkit()
+        toolkit.addAWTEventListener({ onInput() }, INPUT_EVENTS)
+        toolkit.addAWTEventListener({ onWindow(it) }, WINDOW_EVENTS)
+        // A fresh window that is never touched still returns what start-up left behind.
+        quietCheckPending.set(true)
+        worker.schedule(Runnable { checkQuiet() }, QUIET_MS, TimeUnit.MILLISECONDS)
+    }
+
+    // ── Events (UI thread: keep them this cheap) ───────────────────────────
+
+    private fun onInput() {
+        lastInputMs = nowMs()
+        usedSinceReturn = true
+        if (!quietCheckPending.get() && quietCheckPending.compareAndSet(false, true)) {
+            worker.schedule(Runnable { checkQuiet() }, QUIET_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun onWindow(event: AWTEvent) {
+        if (event.id == WindowEvent.WINDOW_DEACTIVATED) worker.schedule(Runnable { checkAway() }, AWAY_MS, TimeUnit.MILLISECONDS)
+    }
+
+    // ── Checks (worker thread) ─────────────────────────────────────────────
+
+    /** Moving between Wayfinder's own windows and dialogs leaves one of them active, so nothing happens then. */
+    private fun checkAway() {
+        if (usedSinceReturn && KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow == null) returnMemory(collect = true)
+    }
+
+    private fun checkQuiet() {
+        val quietFor = nowMs() - lastInputMs
+        if (quietFor < QUIET_MS) {
+            worker.schedule(Runnable { checkQuiet() }, QUIET_MS - quietFor, TimeUnit.MILLISECONDS)
+            return
+        }
+        quietCheckPending.set(false)
+        if (usedSinceReturn) returnMemory(collect = collectWhenIdle)
+    }
+
+    private fun returnMemory(collect: Boolean) {
+        usedSinceReturn = false
+        if (collect) System.gc()
+        mallocTrim?.invokeWithArguments(0L)
+        Trace.count("memory returned")
+    }
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000
+}
 ```
 
-**Verify:** build; by hand: open `~/Downloads` (or any folder with 100+ images) in Grid, scroll to the end and back twice, go to another folder and come back. Then N2: run the in-app benchmark, browse two image folders, wait 60 s, `grep VmRSS /proc/$(pgrep -f 'wayfinder/lib/app' | head -1)/status`.
+2. `Main.kt`, in `main()`, directly after `nameWindowClass()` (just before `application {`):
 
-**Pass:** thumbnails reappear without visible delay on the way back; N2 met.
+```kotlin
+    MemoryReturn.install(collectWhenIdle = false)
+```
 
-**If it fails:** if thumbnails visibly pop in on revisits, use 96 MB and re-check.
+   Add the import `com.droid.wayfinder.platform.MemoryReturn`. Phase 5 changes the argument.
 
-#### 4.4 Gate: after-use memory still high
+   It goes there so that everything that already sets up AWT (`setNativeBackground`, `nameWindowClass`) keeps its order.
 
-**Run only if** N2 fails after 4.3. Take a breakdown and stop and ask with it; don't guess further flags.
+**Notes for the implementer**
+- `Runnable { … }` is written out on purpose. `schedule` has a `Runnable` and a `Callable` overload, and a bare lambda can be ambiguous between them.
+- `System.gc()` is a full, stop-the-world collection under G1: about 30–80 ms here. It runs only when no Wayfinder window is active. If the user comes back while it runs, at most one frame is late. N5's refocus run checks this.
+- The listeners see every input event on the UI thread. Each event costs one `nanoTime` call and two field writes. Don't add work to `onInput`.
+- There's no unit test: everything here depends on time and focus. Step 4.3's Verify checks it through the `memory returned` trace.
+- **Accepted limitation:** if the user leaves the window during an in-app benchmark run, one collection lands inside the run. Leaving the window disturbs that run anyway, because focus changes and other windows redraw. No pause hook is added for it.
+- **The quiet trim** (focused, 30 s without input) doesn't pause the UI thread. While glibc walks an arena, another thread allocating from it waits. With no input for 30 s, only a progress bar or spinner might be drawing. Wayfinder has no video playback.
+
+**Don't:**
+- clear Coil's memory cache when memory is returned (Q4: thumbnails would be decoded again on return);
+- add a periodic timer;
+- collect while a window is focused, except in Lower memory mode.
+
+**Verify** (installed `--release` build)
+1. `./gradlew :app:build`; `packaging/install.sh --release` (no "FAILED").
+2. `SETTLE_S=60 packaging/bench.sh wayfinder`: N1, and every run shows "memory returned 1×" (the quiet return at about 30 s).
+3. `BLUR=1 SETTLE_S=60 packaging/bench.sh wayfinder`: N1b, and every run shows "memory returned 1×" (the away return; the quiet one is then skipped because nothing was used since).
+4. `packaging/bench.sh wayfinder`: N4 (M6) and N8.
+5. N5:
+   - 3 in-app benchmark runs;
+   - then one **refocus run**: switch to another window for at least 5 s, come back, and start the benchmark within 2 s.
+6. N2 by hand:
+   - start the installed app from a terminal with `JAVA_TOOL_OPTIONS=-Dwayfinder.trace=true wayfinder`;
+   - run the in-app benchmark;
+   - browse two image folders in Grid, scrolling each to the end;
+   - focus the terminal for 10 s;
+   - check that the terminal shows `trace: memory returned`;
+   - run `grep VmRSS /proc/$(pgrep -f 'wayfinder/lib/app' | head -1)/status`.
+
+**Pass:** N1, N1b, N2, N4, N5 (including the refocus run) and N8 met.
+
+**If it fails**
+- **No "memory returned" after focus loss:** XWayland may report the change as focus lost instead of deactivated. Change the condition in `onWindow` to `event.id == WindowEvent.WINDOW_DEACTIVATED || event.id == WindowEvent.WINDOW_LOST_FOCUS` and re-run 3. If there's still none, stop and ask.
+- **"memory returned" appears but RSS doesn't drop:**
+  - Check whether `mallocTrim` is null. Temporarily add `println(mallocTrim)` in `returnMemory`, then remove it.
+  - If it is null, look the function up in libc by name instead: `SymbolLookup.libraryLookup("libc.so.6", Arena.global()).find("malloc_trim")`, with imports `java.lang.foreign.SymbolLookup` and `java.lang.foreign.Arena`.
+  - That's a different lookup, not a fallback: replace the `defaultLookup()` line.
+- **ProGuard reports missing `java.lang.foreign` classes:** stop and ask.
+- **N5 fails only in the refocus run:** after the full collection, the heap has to grow back through more young collections. Change `-XX:MaxHeapFreeRatio=30` to `50` and re-measure. If it still fails, delete both ratio flags (4.2). The away return still collects garbage and trims native memory. Report.
+- **N1, N1b or N2 fails:** go to 4.4.
+- **A bench run shows "memory returned 0×" or 2×:** check whether the mouse pointer was over the new window. Input there restarts the 30 s quiet period, and with Hyprland's focus-follows-mouse, moving the pointer can take focus back from the terminal. Re-run with the pointer resting on the terminal.
+- **N4 rises:** something wakes up while idle. The design has no timer, so stop and ask with the numbers.
+
+#### 4.4 Gate: memory still high
+
+**Run only if** N1, N1b or N2 fails after 4.3. Take a breakdown, then stop and ask with it. Don't guess further flags.
 
 ```bash
 p=$(pgrep -f 'wayfinder/lib/app' | head -1)
 grep -E '^(Rss|Pss|Pss_Anon|Pss_File)' /proc/$p/smaps_rollup
-jcmd $p GC.heap_info; jcmd $p VM.metaspace summary; jcmd $p System.trim_native_heap
+jcmd $p GC.heap_info; jcmd $p VM.metaspace summary
+grep -c -E 'libLLVM|libgallium' /proc/$p/maps
 ```
 
 (`jcmd` comes from the system JDK in `/usr/bin`; it works against the bundled JBR 25.)
-
-#### 4.5 Measure CPU rendering (Q5)
-
-No code change. The user runs, on the installed build:
-
-```bash
-_JAVA_AWT_WM_NONREPARENTING=1 JAVA_TOOL_OPTIONS=-Dskiko.renderApi=SOFTWARE_FAST ~/.local/opt/wayfinder/bin/wayfinder
-```
-
-then the in-app benchmark 3 times, and `grep VmRSS` after 60 s idle. Record score, the worst motion row and RSS in §7, and report to the user. Q5 decides whether anything follows (by default nothing).
 
 #### Phase 4 status
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 4.1 | PSS and `SETTLE_S` in `bench.sh`; baseline | `packaging/bench.sh` | – | |
-| 4.2 | JVM memory flags | `app/build.gradle.kts` | – | |
-| 4.3 | Thumbnail cache 64 MB | `ui/ThumbnailLoader.kt` | Q4 | |
-| 4.4 | After-use breakdown, then ask | – | N2 fails | |
-| 4.5 | CPU rendering measured | – | – | |
+| 4.1 | PSS, `SETTLE_S`, `BLUR`, `LOW_MEMORY` in `bench.sh`; install time; baseline | `packaging/bench.sh`, `packaging/install.sh` | – | Scripts done; baseline run by the user pending |
+| 4.2 | Heap ratios, compact headers | `app/build.gradle.kts` | – | Done; N5/N8 to be measured by the user after `install.sh --release` |
+| 4.3 | Return memory when unused | `platform/MemoryReturn.kt`, `Main.kt` | – | Done; Verify steps 2–6 by the user |
+| 4.4 | Breakdown, then ask | – | N1, N1b or N2 fails | |
 
 ---
 
-### Phase 5: first use
+### Phase 5: Settings → Performance, with Lower memory mode (Q5)
+
+**What the user gets:** a new Settings section, **Performance**, between "Files & View" and "System & About". It holds two cards:
+- **Animations:** moved from Appearance. Its "Choose animations" tile now also holds Motion style, whose own card leaves Appearance (Q11).
+- **Memory:** one switch, **Lower memory mode**. When it's on, from the next start Wayfinder:
+  - draws on the CPU instead of the graphics card (`skiko.renderApi=SOFTWARE_FAST`), so the OpenGL driver with Mesa and LLVM is never loaded (§1.2 V4: about −120 MB);
+  - keeps 32 MB of decoded thumbnails in memory instead of 160 MB;
+  - decodes one large photo at a time instead of two;
+  - also collects (not only trims) after 30 s without input in a focused window (4.3).
+
+**Why it takes effect on restart:** the drawing method is chosen when a window is created and can't change for an open window. Only the thumbnail cache could switch live, and one switch should do one thing. While the switch differs from how Wayfinder started, its subtitle says "Restart Wayfinder to apply."
+
+**What it doesn't change:**
+- **Animations stay as set.** That's the user's own choice, in the card above.
+- **The directory index** is small (up to 8,000 short entries).
+- **Previews, the file list and the tree** are features, not caches.
+
+#### 5.1 The setting
+
+**Files:** `data/Models.kt`, `data/Settings.kt`, `ui/SharedUi.kt`, `app/src/test/kotlin/com/droid/wayfinder/data/UiPrefsTest.kt`.
+
+**Do**
+1. `Models.kt`, `UiPrefs`: add after `createNewAsSubmenu`:
+
+```kotlin
+    /** Lower memory mode (Settings → Performance): CPU drawing, fewer thumbnails in memory. Applies from the next start. */
+    val lowMemory: Boolean = false,
+```
+
+2. `Settings.kt`, `uiPrefs`:
+   - in the getter, add `lowMemory = p.getBoolean("lowMemory", false),` after the `createNewAsSubmenu` line;
+   - in the setter, add `.putBoolean("lowMemory", v.lowMemory)` before `.apply()`.
+3. `SharedUi.kt`: add below `val matugen …`:
+
+```kotlin
+    /** Lower memory mode as Wayfinder started with it. The mode changes only on restart; Settings compares against this. */
+    var lowMemoryAtStart = false
+        private set
+```
+
+   In `init()`, in the first-time branch, after `_uiPrefs.value = s.uiPrefs`, add `lowMemoryAtStart = s.uiPrefs.lowMemory`.
+
+4. `UiPrefsTest.settingsRoundTrip`:
+   - add `assertFalse(UiPrefs().lowMemory)` after the `createNewAsSubmenu` assertion;
+   - add `lowMemory = true` to the `changed` value.
+
+**Verify:** `./gradlew :app:build`.
+
+**Pass:** `UiPrefsTest` passes.
+
+#### 5.2 What the mode does at start
+
+**Files:** `Main.kt`, `ui/ThumbnailLoader.kt`, `app/src/test/kotlin/com/droid/wayfinder/ui/ThumbnailFirstFrameTest.kt`.
+
+**Do**
+1. `ThumbnailLoader.kt`, Control Panel: replace the three constants and `largeDecodes` with:
+
+```kotlin
+// ── Control Panel ──
+/** Decoded thumbnails kept in memory (Skia bitmaps, outside the Java heap): about 600 at 256 px. */
+private const val MEMORY_CACHE_BYTES = 160L * 1024 * 1024
+
+/** The same in Lower memory mode: about 125 at 256 px, a screen or two of Grid. */
+private const val LOW_MEMORY_CACHE_BYTES = 32L * 1024 * 1024
+private const val LARGE_IMAGE_PIXELS = 12_000_000L
+private const val LARGE_IMAGES_AT_ONCE = 2
+private const val LOW_MEMORY_LARGE_IMAGES_AT_ONCE = 1
+```
+
+   and, below `DECODE_THREADS`:
+
+```kotlin
+/** Large photos need about 100 MB each while decoding. Set once by [installImageLoader], before any image. */
+private var largeDecodes = Semaphore(LARGE_IMAGES_AT_ONCE)
+```
+
+2. `installImageLoader` becomes `fun installImageLoader(lowMemory: Boolean)`. Its first line becomes:
+
+```kotlin
+    largeDecodes = Semaphore(if (lowMemory) LOW_MEMORY_LARGE_IMAGES_AT_ONCE else LARGE_IMAGES_AT_ONCE)
+```
+
+   and the cache line becomes:
+
+```kotlin
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(if (lowMemory) LOW_MEMORY_CACHE_BYTES else MEMORY_CACHE_BYTES).build() }
+```
+
+   Update the KDoc: `/** Sets up the image loader all windows share; [lowMemory] keeps fewer thumbnails. Call before the first image is shown. */`
+
+3. `Main.kt`, `main()`:
+   - delete the `installImageLoader()` line (above `Trace.timeUiThread()`);
+   - directly after `SharedUi.init()`, add:
+
+```kotlin
+    // Lower memory mode (Settings → Performance). Skiko reads the drawing method when the first window is made,
+    // so it's set here, before any window. CPU drawing never loads the OpenGL driver (Mesa, LLVM).
+    if (SharedUi.lowMemoryAtStart) System.setProperty("skiko.renderApi", "SOFTWARE_FAST")
+    installImageLoader(SharedUi.lowMemoryAtStart)
+```
+
+   - change 4.3's line to `MemoryReturn.install(collectWhenIdle = SharedUi.lowMemoryAtStart)`.
+
+   Moving `installImageLoader` below `SharedUi.init()` costs nothing: it only registers a factory that Coil calls at the first image.
+
+4. `ThumbnailFirstFrameTest.kt`: `installImageLoader()` becomes `installImageLoader(lowMemory = false)`.
+
+**Don't:**
+- read `lowMemory` anywhere except through `SharedUi.lowMemoryAtStart` (a live read would mix modes in one session);
+- turn animations off;
+- set `skiko.renderApi` when the mode is off (the user may pass their own with `JAVA_TOOL_OPTIONS`).
+
+**Verify:** `./gradlew :app:build`.
+
+**Pass:** the build passes, `ThumbnailFirstFrameTest` included.
+
+#### 5.3 The Performance section
+
+**Files:**
+- `data/Models.kt`;
+- `app/src/main/res/values/strings.xml`;
+- `ui/SettingsDialog.kt`.
+
+**Do**
+1. `Models.kt`, `enum class SettingsSection`: add `Performance,` between `FilesAndView,` and `SystemAndAbout`.
+2. `strings.xml`: add after `settings_section_files_view`:
+
+```xml
+    <string name="settings_section_performance" description="Navigation category label in Settings for animations and memory use. [CHAR_LIMIT=25]">Performance</string>
+```
+
+   This is the only new string. Everything else stays hard-coded English, like the other Settings cards (Q3).
+
+3. `SettingsDialog.kt`:
+   - In `label()`, add `SettingsSection.Performance -> stringResource(R.string.settings_section_performance)`.
+   - In `icon()`, add `SettingsSection.Performance -> Icons.Outlined.Speed`, and import `androidx.compose.material.icons.outlined.Speed`.
+   - In `SettingsSectionBody`, add `SettingsSection.Performance -> PerformanceSettingsContent()`.
+4. `SettingsDialog.kt`, `AppearanceSettingsContent`: **delete** everything from the `// MOTION STYLE` comment to the end of the `SettingsCard(title = "Animations") { … }` call (about lines 686–750). That covers:
+   - the Motion style card;
+   - the `var showAnimationKinds` line;
+   - the Animations card.
+
+   Appearance then ends with the "Status bars" card. The next step writes both pieces again in their new place. Their texts, switches and animation specs stay the same.
+5. Add after `FilesAndViewSettingsContent`:
+
+```kotlin
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PerformanceSettingsContent() {
+    val cs = MaterialTheme.colorScheme
+    val btnMod = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+    val uiPrefs = LocalUiPrefs.current
+    var showAnimationKinds by rememberSaveable { mutableStateOf(false) }
+
+    // ANIMATIONS
+    SettingsCard(title = "Animations") {
+        SettingsToggleRow(
+            title = "Animations",
+            subtitle = "Turn off for a faster interface without motion.",
+            checked = uiPrefs.animations,
+            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(animations = on) } },
+        )
+        if (uiPrefs.animations) {
+            // EXPANDING TILE: CHOOSE ANIMATIONS
+            val chevronTurn = animateFloatAsState(
+                if (showAnimationKinds) 180f else 0f,
+                MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "chooseAnimations",
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .focusRing(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button) { showAnimationKinds = !showAnimationKinds }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Choose animations", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = chevronTurn.value })
+            }
+            AnimatedVisibility(
+                visible = showAnimationKinds,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                Column {
+                    // MOTION STYLE (was its own card in Appearance; shown only while animations are on, so always enabled)
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Motion style", style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
+                        Text(
+                            "Expressive is springier, with a little overshoot. Standard is the calmer Material You motion.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MotionStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = uiPrefs.motionStyle == style,
+                                    onClick = { SharedUi.updateUiPrefs { it.copy(motionStyle = style) } },
+                                    modifier = btnMod,
+                                    label = { Text(style.label) },
+                                )
+                            }
+                        }
+                    }
+                    // ONE SWITCH PER ANIMATION
+                    AnimationKind.entries.forEach { kind ->
+                        SettingsToggleRow(
+                            title = kind.label,
+                            subtitle = kind.description,
+                            checked = kind !in uiPrefs.animationsOff,
+                            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.withAnimation(kind, on) } },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // MEMORY
+    SettingsCard(title = "Memory") {
+        SettingsToggleRow(
+            title = "Lower memory mode",
+            subtitle = "Draws on the CPU instead of the graphics card and keeps fewer thumbnails in memory. Uses about 120 MB less; " +
+                "scrolling can be less smooth on slower computers." +
+                if (uiPrefs.lowMemory != SharedUi.lowMemoryAtStart) " Restart Wayfinder to apply." else "",
+            checked = uiPrefs.lowMemory,
+            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(lowMemory = on) } },
+        )
+    }
+}
+```
+
+   Compared with today's code, the Animations card differs only inside the expanding tile: the Motion style block comes first. The chips lose `enabled = uiPrefs.animations`, because the tile exists only while animations are on. The title and subtitle use the same styles and padding as `SettingsToggleRow`, so the block lines up with the switches below it.
+
+   Every API used here is already imported in `SettingsDialog.kt`, because it's moved code. After step 4, `AppearanceSettingsContent` may no longer use `btnMod` or `cs`. If the compiler warns about an unused value, delete it there.
+
+**Don't:**
+- move the Benchmark card (Q10);
+- change the texts, the order of the per-animation switches, or the animation specs;
+- turn animations off in Lower memory mode (Q13).
+
+**Verify:** `./gradlew :app:build`. `SettingsAndIntegrationsTest.settingsCompactPhoneSheetMeets48dpTouchTargetsAcrossAllSections` visits every section, so it covers the new one.
+
+**Pass:** the build passes. By hand (`./gradlew :app:run`):
+- Settings shows Performance with the speed icon between "Files & View" and "System & About";
+- the Animations card works there as before;
+- "Choose animations" opens with Motion style at the top, and choosing Standard or Expressive changes the motion at once;
+- turning Animations off hides the tile, Motion style included;
+- Appearance no longer has the Motion style or Animations cards;
+- turning on Lower memory mode shows "Restart Wayfinder to apply.", and turning it off again removes it.
+
+**If it fails**
+- If `R.string.settings_section_performance` doesn't resolve, check how the other `settings_section_*` strings reach `R` (a resource generation task) and follow it. If it's unclear, stop and ask.
+- If the 48 dp test fails on the new section, stop and ask. The Motion style chips keep `btnMod` (48 dp), and the tile is closed while the test runs, so they shouldn't be the cause.
+
+#### 5.4 Measure Lower memory mode
+
+No code change.
+
+**Do:** on the installed `--release` build:
+- `LOW_MEMORY=1 BLUR=1 SETTLE_S=60 packaging/bench.sh wayfinder` (N10 and M1 in this mode);
+- `LOW_MEMORY=1 SETTLE_S=60 packaging/bench.sh wayfinder`.
+
+During one run, check that the OpenGL driver isn't loaded:
+
+```bash
+grep -c -E 'libLLVM|libgallium' /proc/$(pgrep -f 'wayfinder/lib/app' | head -1)/maps
+```
+
+Then measure the in-app benchmark in this mode:
+- turn the mode on in the user's own Settings and restart;
+- run the in-app benchmark 3 times;
+- turn the mode off again.
+
+The user does this by hand: it's their settings.
+
+Record everything in §7 and report it to the user, including the worst motion row against the GPU baseline. While the benchmark runs in this mode, also watch for tearing: CPU drawing may not wait for the display's refresh. Report what you see.
+
+**Pass:** N10 met. The benchmark result is reported, not gated: the mode is opt-in, and its subtitle says what it costs.
+
+**If it fails:** if `libLLVM` is mapped in this mode, the property was set too late. Check that nothing before the new lines in `main()` creates a Skia object, then stop and ask.
+
+#### Phase 5 status
+
+| Step | What | Files | Gate | Status |
+|---|---|---|---|---|
+| 5.1 | `UiPrefs.lowMemory`, `SharedUi.lowMemoryAtStart` | `data/Models.kt`, `data/Settings.kt`, `ui/SharedUi.kt`, `UiPrefsTest.kt` | – | |
+| 5.2 | CPU drawing, smaller cache, collect when idle | `Main.kt`, `ui/ThumbnailLoader.kt`, `ThumbnailFirstFrameTest.kt` | – | |
+| 5.3 | Performance section; Animations card moved, Motion style inside its tile | `data/Models.kt`, `strings.xml`, `ui/SettingsDialog.kt` | – | |
+| 5.4 | Lower memory mode measured | – | – | |
+
+---
+
+### Phase 6: first use
 
 The approach: measure first use per action on the installed build, make the training run do what users do first, then add warm-ups only where measurements still show a cost.
 
-#### 5.1 A first-use bench
+#### 6.1 A first-use bench
 
 **Goal:** for each action of the training script, the longest UI-thread event in a fresh process, on the installed build.
 
-**Files:** `ui/Training.kt` (named steps; full file in 5.2), new `packaging/bench-firstuse.sh`.
+**Files:** `ui/Training.kt` (named steps; full file in 6.2), new `packaging/bench-firstuse.sh`.
 
-**How it works:** with `-Dwayfinder.trace=true`, `Trace.timeUiThread` already prints `trace: slow ui event <ms>ms at <uptime>` for every UI event over 16 ms. The training script (5.2) prints `trace: step <name> #1 <uptime>` before each step. The script runs the installed app in training mode (which closes itself at the end), assigns each slow event to the step before it, and prints the worst per step, as the median of `RUNS` fresh launches.
+**Developer tool only:** `install.sh` never runs this script, so users never wait for it (Q8).
+
+**How it works:** with `-Dwayfinder.trace=true`, `Trace.timeUiThread` already prints `trace: slow ui event <ms>ms at <uptime>` for every UI event over 16 ms. The training script (6.2) prints `trace: step <name> #1 <uptime>` before each step. The script runs the installed app in training mode (which closes itself at the end), assigns each slow event to the step before it, and prints the worst per step, as the median of `RUNS` fresh launches.
 
 **Do:** create `packaging/bench-firstuse.sh` and `chmod +x` it:
 
@@ -1617,6 +2248,7 @@ The approach: measure first use per action on the installed build, make the trai
 # and prints for each step the longest UI-thread event (median of RUNS launches). Steps under 16 ms show 0.
 # Usage: packaging/bench-firstuse.sh       RUNS=<n> (default 3), WAYFINDER_BIN=<launcher> (default: installed)
 # Uses throwaway settings and a throwaway folder; reads (never writes) your Home folder for the sidebar tree.
+# Steps run at 350 ms (install.sh uses the faster default), so each slow event lands on the step that caused it.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -1633,7 +2265,7 @@ for i in $(seq 1 300); do : > "$tree/File $i.txt"; done
 
 for run in $(seq 1 "$runs"); do
   rm -rf "$work/config" "$work/cache" "$work/data"
-  opts="-Dwayfinder.training=true -Dwayfinder.trace=true -Dwayfinder.configDir=$work/config -Dwayfinder.cacheDir=$work/cache -Dwayfinder.dataDir=$work/data"
+  opts="-Dwayfinder.training=true -Dwayfinder.trainingStepMs=350 -Dwayfinder.trace=true -Dwayfinder.configDir=$work/config -Dwayfinder.cacheDir=$work/cache -Dwayfinder.dataDir=$work/data"
   _JAVA_AWT_WM_NONREPARENTING=1 JAVA_TOOL_OPTIONS="$opts" timeout 180 "$bin" "$tree" >"$work/log.$run" 2>&1 || true
   awk '
     /^trace: step / { s = $0; sub(/^trace: step /, "", s); sub(/ #[0-9]+ [0-9]+$/, "", s); step = s
@@ -1647,19 +2279,19 @@ awk -F'\t' '{ if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 }; v[$1] = v[$1
   END { for (i = 1; i <= n; i++) { k = order[i]; m = split(v[k], a, " "); asort(a); printf "%-28s %5d\n", k, a[int((m + 1) / 2)] } }' "$work/all"
 ```
 
-**Verify:** after 5.2, `packaging/install.sh --release` then `packaging/bench-firstuse.sh`. Record the baseline in §7, at least: `file menu`, `tree expand` (the first one), `navigate folder`.
+**Verify:** after 6.2, `packaging/install.sh --release` then `packaging/bench-firstuse.sh`. Record the baseline in §7, at least: `file menu`, `tree expand` (the first one), `navigate folder`.
 
 **Pass:** the script prints one line per step and the window closes by itself each run.
 
 **If it fails:** if no `trace: step` lines appear, check that `-Dwayfinder.trace=true` reaches the JVM (`JAVA_TOOL_OPTIONS` is printed as "Picked up …" at the top of the log).
 
-**Known bias:** the bench measures exactly the trained paths. Untrained actions are covered only by the hand check (§7) and by 5.5, which runs without an AOT cache.
+**Known bias:** the bench measures exactly the trained paths. Untrained actions are covered only by the hand check (§6) and by 6.5, which runs without an AOT cache.
 
-#### 5.2 Training does what users do first (Q8)
+#### 6.2 Training does what users do first (Q8)
 
-**Goal:** the AOT cache records classes, linked lambdas and method profiles for context menus, visible tree expansion, scrolling and common dialogs.
+**Goal:** the AOT cache records classes, linked lambdas and method profiles for context menus, visible tree expansion, scrolling and common dialogs. **And the install waits less than today (Q8, N9):** today's training is 49 steps at 350 ms (≈ 18 s). The new one is 51 steps at 150 ms plus two short scrolls (≈ 10 s). Only `bench-firstuse.sh` runs it at 350 ms, for clean timing per step.
 
-**Files:** `ui/Training.kt` (replace the whole file), `ui/AppBenchmark.kt` (one more hook), `ui/AppRoot.kt` (set the hook), `packaging/install.sh` (300 files).
+**Files:** `ui/Training.kt` (replace the whole file), `Main.kt` (pass the pace), `ui/AppBenchmark.kt` (one more hook), `ui/AppRoot.kt` (set the hook), `packaging/install.sh` (300 files).
 
 **Do**
 1. `AppBenchmark.kt`, `BenchmarkTargets`: add
@@ -1678,14 +2310,22 @@ awk -F'\t' '{ if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 }; v[$1] = v[$1
     }
 ```
 
-3. `install.sh`, in `build_aot_cache`, after `echo "Wayfinder" > "$tree/Notes.txt"`, add:
+3. `Main.kt`, in the training `LaunchedEffect`: `runAotTraining(vm)` becomes
+
+```kotlin
+            runAotTraining(vm, java.lang.Long.getLong("wayfinder.trainingStepMs", TRAINING_STEP_MS))
+```
+
+   with the import `com.droid.wayfinder.ui.TRAINING_STEP_MS`.
+
+4. `install.sh`, in `build_aot_cache`, after `echo "Wayfinder" > "$tree/Notes.txt"`, add:
 
 ```bash
   # Enough files to scroll, so the training records the list and grid scrolling code.
   for i in $(seq 1 300); do : > "$tree/File $i.txt"; done
 ```
 
-4. Replace `Training.kt` with:
+5. Replace `Training.kt` with:
 
 ```kotlin
 // Copyright 2026 The Wayfinder Authors
@@ -1702,8 +2342,12 @@ import com.droid.wayfinder.platform.Trace
 import kotlinx.coroutines.delay
 
 // ── Control Panel ──────────────────────────────────────────────────────────
-/** Pause after each step, so its frames, animations and background work finish before the next. */
-private const val STEP_MS = 350L
+/**
+ * Pause after each step: long enough for its first frames and the start of its animation, which is what the AOT
+ * cache records; short, because users wait for the training at install. packaging/bench-firstuse.sh passes 350 ms
+ * (`-Dwayfinder.trainingStepMs`) so that every slow event lands on its own step.
+ */
+internal const val TRAINING_STEP_MS = 150L
 
 /** Where the training opens menus, in window pixels: inside the file list on any window size. */
 private val MENU_AT = Offset(420f, 320f)
@@ -1716,12 +2360,13 @@ private const val SCROLL_PX = 60f
  * Visits what is used most, and first, so the JVM's AOT cache records it. Run by packaging/install.sh
  * (`-Dwayfinder.training=true`) with throwaway settings and a throwaway folder of 300 files, and by
  * packaging/bench-firstuse.sh, which times each named step. Only reads: no dialog here is ever confirmed.
+ * Each kind of step runs once or a few times: the cache needs the code to run, not to run often.
  */
-internal suspend fun runAotTraining(vm: BrowserViewModel) {
+internal suspend fun runAotTraining(vm: BrowserViewModel, stepMs: Long) {
     suspend fun step(name: String, action: suspend () -> Unit) {
         Trace.count("step $name")
         action()
-        delay(STEP_MS)
+        delay(stepMs)
     }
 
     suspend fun scroll(by: suspend (Float) -> Float) {
@@ -1737,11 +2382,11 @@ internal suspend fun runAotTraining(vm: BrowserViewModel) {
     step("scroll grid") { BenchmarkTargets.grid?.let { grid -> scroll { grid.scrollBy(it) } } }
     step("view Details again") { vm.setViewMode(ViewMode.Details) }
     step("scroll details") { BenchmarkTargets.list?.let { list -> scroll { list.scrollBy(it) } } }
-    repeat(3) { step("move focus") { vm.moveFocus(1) } }
+    step("move focus") { vm.moveFocus(1) }
     // PREVIEW, QUICK LOOK, PALETTE, SETTINGS, SEARCH, PANES
     step("preview on") { vm.togglePreview() }
     step("quick look") { vm.toggleQuickLook() }
-    repeat(3) { step("quick look next") { vm.quickLookMove(1) } }
+    step("quick look next") { vm.quickLookMove(1) }
     step("quick look close") { vm.closeQuickLook() }
     step("preview off") { vm.togglePreview() }
     step("palette") { vm.openPalette() }
@@ -1783,7 +2428,7 @@ internal suspend fun runAotTraining(vm: BrowserViewModel) {
     }
     step("new tab") { vm.newTab() }
     step("close tab") { vm.closeTab(vm.state.value.activeId) }
-    repeat(12) { step("move focus") { vm.moveFocus(1) } }
+    repeat(4) { step("move focus") { vm.moveFocus(1) } }
     // DIALOGS (shown and dismissed; never confirmed)
     if (file == null) return
     step("rename dialog") { vm.showDialog(Dialog.Rename(file.path, file.name)) }
@@ -1801,6 +2446,7 @@ internal suspend fun runAotTraining(vm: BrowserViewModel) {
 ```
 
 **Notes for the implementer**
+- Fewer repeats than today (move focus 3 + 12 → 1 + 4, quick look next 3 → 1). The AOT cache records what ran; repeats added time, not coverage.
 - `Trace.count` numbers repeated names (`move focus #1`, `#2`, …); the bench script strips the number and keeps the worst per name. That's intended.
 - The old training toggled a folder from the file list in the tree; that row isn't visible, so it trained nothing. It's replaced by the Home toggle.
 - `Dialog.Delete` is deliberately not in the training: a mistake there could delete a file.
@@ -1808,15 +2454,18 @@ internal suspend fun runAotTraining(vm: BrowserViewModel) {
 
 **Don't:** move the pointer (`java.awt.Robot`) during training; confirm any dialog; add steps that write outside the training folder.
 
-**Verify:** `./gradlew :app:build`; `packaging/install.sh --release` (no "FAILED"); `packaging/bench-firstuse.sh`; `packaging/bench.sh wayfinder` (N8).
+**Verify:** `./gradlew :app:build`; `packaging/install.sh --release` (no "FAILED"; note the "took N s" line, N9); `packaging/bench-firstuse.sh`; `packaging/bench.sh wayfinder` (N8).
 
-**Pass:** N7 improves against 5.1's baseline. If all three N7 actions are ≤ 30 ms, skip 5.3 and 5.4.
+**Pass:** N7 improves against 6.1's baseline, and N9 holds. If all three N7 actions are ≤ 30 ms, skip 6.3 and 6.4.
 
-**If it fails:** if the training window doesn't close within 120 s (install.sh's timeout), a step is waiting forever; check `$app/aot-training.log` and stop and ask.
+**If it fails**
+- If the training window doesn't close within 120 s (install.sh's timeout), a step is waiting forever. Check `$app/aot-training.log`, then stop and ask.
+- If N9 fails, the cache creation step (`AOTMode=create`) probably grew with the extra recorded classes. Report both times. The training's own share should still have dropped by about 8 s.
+- If N7 is worse than with a 350 ms pace, the short pause may cut off work the cache should record. Check this once: set `TRAINING_STEP_MS = 350L`, reinstall and run `bench-firstuse.sh`. If 350 ms is clearly better (≥ 5 ms on `file menu` or `tree expand`), use the shortest of 250 or 350 ms that keeps that gain while N9 still holds. Report the choice.
 
-#### 5.3 Gate: menu icons built off the UI thread
+#### 6.3 Gate: menu icons built off the UI thread
 
-**Run only if** `file menu` or `background menu` is still > 30 ms after 5.2.
+**Run only if** `file menu` or `background menu` is still > 30 ms after 6.2.
 
 **Files:** `ui/ContextMenus.kt`, `Main.kt`.
 
@@ -1858,11 +2507,11 @@ internal fun warmMenuIcons() {
 
 **Verify / Pass:** install, `bench-firstuse.sh`. Keep the step only if `file menu` improves by ≥ 5 ms (median) and N8 holds; otherwise delete both changes.
 
-#### 5.4 Gate: a one-frame warm-up of the menu card
+#### 6.4 Gate: a one-frame warm-up of the menu card
 
-**Run only if** the first menu is still > 30 ms after 5.3. This is plan 1's S14.3 (show a menu card and two rows for one frame at alpha 1/255). It needs a design decision about where the invisible card is composed, so **stop and ask** with the numbers instead of implementing it.
+**Run only if** the first menu is still > 30 ms after 6.3. This is plan 1's S14.3 (show a menu card and two rows for one frame at alpha 1/255). It needs a design decision about where the invisible card is composed, so **stop and ask** with the numbers instead of implementing it.
 
-#### 5.5 Experiment: lambdas as classes (Q9)
+#### 6.5 Experiment: lambdas as classes (Q9)
 
 **Goal:** check whether compiling Kotlin lambdas to classes cuts first use **outside** the trained paths (the AOT cache already covers trained lambdas).
 
@@ -1874,7 +2523,7 @@ internal fun warmMenuIcons() {
 kotlin {
     jvmToolchain(25)
     // Lambdas as compiled classes instead of classes spun at run time (invokedynamic): cheaper first use of code
-    // the AOT training didn't visit. Measured in docs/smooth-motion-plan-2.md, step 5.5.
+    // the AOT training didn't visit. Measured in docs/smooth-motion-plan-2.md, step 6.5.
     compilerOptions { freeCompilerArgs.addAll("-Xlambdas=class", "-Xsam-conversions=class") }
 }
 ```
@@ -1885,31 +2534,188 @@ kotlin {
 
 **Pass (keep it) when** the median over all steps drops by ≥ 10 %, or `file menu` and `tree expand` each drop by ≥ 5 ms, **and** fresh RSS (M7) rises by ≤ 5 MB **and** the installed build (with AOT) is no worse on N7 and N8. Otherwise revert the change.
 
-#### Phase 5 status
+#### Phase 6 status
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 5.1 | First-use bench | `packaging/bench-firstuse.sh` | – | |
-| 5.2 | Training covers menus, tree, scrolling, dialogs | `ui/Training.kt`, `ui/AppBenchmark.kt`, `ui/AppRoot.kt`, `packaging/install.sh` | Q8 | |
-| 5.3 | Menu icons off the UI thread | `ui/ContextMenus.kt`, `Main.kt` | menu > 30 ms | |
-| 5.4 | Menu card warm-up: ask | – | menu > 30 ms after 5.3 | |
-| 5.5 | Lambdas as classes | `app/build.gradle.kts` | Q9 | |
+| 6.1 | First-use bench | `packaging/bench-firstuse.sh` | – | |
+| 6.2 | Training covers menus, tree, scrolling, dialogs, at a faster pace | `ui/Training.kt`, `Main.kt`, `ui/AppBenchmark.kt`, `ui/AppRoot.kt`, `packaging/install.sh` | Q8 | |
+| 6.3 | Menu icons off the UI thread | `ui/ContextMenus.kt`, `Main.kt` | menu > 30 ms | |
+| 6.4 | Menu card warm-up: ask | – | menu > 30 ms after 6.3 | |
+| 6.5 | Lambdas as classes | `app/build.gradle.kts` | Q9 | |
 
 ---
 
-### Phase 6: finish
+### Phase 7: finish
 
-1. Re-run, on the installed `--release` build: `packaging/bench.sh wayfinder` (default and `SETTLE_S=60`), `packaging/bench-firstuse.sh`, the in-app benchmark 3 times, N2 by hand. Fill in the "Final" row of §7.
-2. Report N1–N8 to the user target by target, met or not, with the numbers.
+(Run after Phases 8, 9, 10 and 11.)
+
+1. Re-run, on the installed `--release` build (note install's "took N s"):
+   - `packaging/bench.sh wayfinder`, with the default settings and with `SETTLE_S=60`;
+   - `BLUR=1 SETTLE_S=60 packaging/bench.sh wayfinder`;
+   - `LOW_MEMORY=1 BLUR=1 SETTLE_S=60 packaging/bench.sh wayfinder`;
+   - `packaging/bench-firstuse.sh`;
+   - the in-app benchmark 3 times, plus the refocus run;
+   - N2 by hand.
+
+   Fill in the "Final" row of §7.
+2. Report N1–N10 to the user target by target, met or not, with the numbers.
 3. In `docs/smooth-motion-plan.md`, under "What is still open", add one line at the top: `Items 1–4 are handled in [smooth-motion-plan-2.md](smooth-motion-plan-2.md).` Change nothing else there.
 4. `./gradlew :app:build` one last time.
 
 | Step | What | Status |
 |---|---|---|
-| 6.1 | Final measurements | |
-| 6.2 | Report to the user | |
-| 6.3 | Pointer in plan 1 | |
-| 6.4 | Final build | |
+| 7.1 | Final measurements | |
+| 7.2 | Report to the user | |
+| 7.3 | Pointer in plan 1 | |
+| 7.4 | Final build | |
+
+---
+
+### Phase 8: New folder dialog with colour and icon (added 2026-12-18 after the Phase 1 hand check)
+
+**Order:** run after Phase 2, before Phase 7. Phase 7's final measurements come last.
+
+**Why:** Dolphin's "Create new folder" dialog (screenshot from the user) offers more than a name:
+- a folder icon preview beside the name field, a clear (×) button in the field;
+- an expander "Choose custom icon or color";
+- a row of 10 colour swatches (default, red, yellow, orange, green, cyan, blue, purple, brown, grey);
+- a row of 9 emblem icons, plus a red "!";
+- a "Choose Other Icon…" button;
+- the note "You can change the icon later in folder properties".
+
+The user wants **fewer colours** than Dolphin, reusing Wayfinder's existing colour tags, a **custom colour option** (may be deferred) and a **custom icon option**.
+
+**Findings on motion (video `recording_2026-12-18_16.35.16.mp4`, checked frame by frame at 30 fps):**
+- Wayfinder's New folder dialog closes with a fade of about 4 frames (≈ 130 ms) and a small downward drift. It has no scale.
+- The Polkit "Authentication" dialog could not be isolated cleanly in the frames I extracted, so no verdict on it yet.
+- Material 3 dialogs enter with a fade plus a small scale/slide and leave with a shorter fade. Compose's `BasicAlertDialog`/`AlertDialog` use the platform's default dialog transition, so on desktop Wayfinder only gets what its own wrapper adds.
+- Step 8.1 therefore starts with a side-by-side measurement before any change.
+
+| Step | What | Gate |
+|---|---|---|
+| 8.1 | Measure open and close of Wayfinder's dialogs against Polkit (frame count, scale, offset) from a new recording; decide with the user whether to add M3 enter (fade + scale from 0.9, ≈ 150 ms) and exit (fade ≈ 75 ms) to `NameFieldsDialog` and the other dialogs | Ask the user first |
+| 8.2 | Data: where a folder's colour and icon are stored (reuse the colour-tag store if it can hold a folder icon; otherwise a small `FolderStyle` in `data/` with tests). **Ask the user before choosing** where it lives | Ask |
+| 8.3 | Dialog: preview, expander "Customise", swatches = the 8 existing tag colours plus "none", icon row, "Choose icon…" | – |
+| 8.4 | Custom colour picker (deferred unless the user asks) | Deferred |
+| 8.5 | Tests and hand check | – |
+
+Status: not started. Needs design detail from step 8.1 and 8.2 before code.
+
+---
+
+### Phase 9: Details pane redesign (added 2026-12-18)
+
+**Order:** after Phase 8, before Phase 7.
+
+**Findings from the user's screenshot of the Details pane:**
+1. **"Tags" mixes three different things:** pin, star and the colour tags sit in one block. They are different concepts.
+2. **The bottom buttons (Open, Pin, Rename) look like chips**, not buttons, and have no icons, unlike the rest of the app.
+3. **Dolphin shows "Just now"** for a modification time under one minute; Wayfinder shows a full date.
+
+| Step | What |
+|---|---|
+| 9.1 | Data: a relative-time formatter in `data/` ("Just now" under 60 s, then the existing format) with unit tests, used by the Details pane's Modified row only |
+| 9.2 | Split the block: **Tags** holds only the colour swatches; Pin and Star become actions in the action row (toggle icon buttons with tooltips) |
+| 9.3 | Action row: real M3 buttons with icons (Open, Pin/Unpin, Rename, and Star), replacing the chip-looking ones. Which are filled/tonal/outlined: ask the user |
+| 9.4 | Tests and hand check |
+
+Status: not started. Needs the Details pane code read (search `properties_modified_label` and the Details composable) before the steps get code.
+
+---
+
+### Phase 10: tidy the source folders (added 2026-12-18)
+
+**Order:** after Phase 9, before Phase 7. Last code change of this plan, so the other phases' file paths stay valid while they are built. Step 10.6 updates the paths named in this document.
+
+**Goal:** `data/` (53 files) and `ui/` (34 files) are flat piles. Group the files by feature, put each group in its own folder with a matching package, and update every import, test and path. **No behaviour changes.** `platform/` (12 files) stays flat: it is small and its files are not one feature each.
+
+**Rules**
+- Move only. No renames, no rewrites, no deleting dead code (list it for the user instead, as `claude.md` says).
+- One folder = one package: `data/remote/Foo.kt` has `package com.droid.wayfinder.data.remote`. (Hard cut: no re-export or alias files.)
+- Tests move to the same folders as the code they test (`app/src/test/kotlin/...`).
+- `Main.kt` stays where it is.
+- Do not move a file whose place is unclear: ask.
+
+**Proposed grouping.** The implementer reads each file's top comment and its callers to confirm; anything that doesn't fit goes to the user.
+
+| Folder | Files |
+|---|---|
+| `data/fs/` (core file system) | `FileSystem`, `FileInfo`, `FileOperations`, `FsPath`, `FileUris`, `FolderWatcher`, `DirectoryIndex`, `StartupListing`, `TrashManager`, `BlockDevices`, `ReadOnlyDrives`, `GvfsNames` |
+| `data/archive/` | `ZipFileSystem`, `ZipWriter`, `ZipCrypto` |
+| `data/remote/` (network and cloud) | `FtpFileSystem`, `SmbFileSystem`, `WebDavFileSystem`, `WebDavXml`, `RemoteUri`, `ServerStore`, `NetworkDiscovery` |
+| `data/cloud/` | `Dropbox*` (3 files), `OneDrive*` (3 files) |
+| `data/media/` | `ImageInfo`, `MediaInfo`, `MediaPreviewSupport`, `MediaThumbnails`, `FreedesktopThumbnails`, `AndroidMediaConstants` (if nothing uses it on desktop: list it as dead, don't delete) |
+| `data/browse/` (listing, selecting, editing) | `Sorting`, `SearchFilter`, `VisibleEntries`, `MarqueeSelection`, `SelectionActions`, `BatchRename`, `NewTemplates`, `TabTransfer`, `Marks`, `GhostTracker`, `Models` |
+| `data/recent/` | `RecentFiles`, `RecentApps`, `RecentlyUsedXbel` |
+| `data/settings/` | `Settings`, `MatugenPalette`, `CacheJanitor` |
+| `data/benchmark/` | `BenchmarkReport`, `SaveTarget` (the save rules, used by the benchmark's save dialog; move to `data/fs/` if another caller appears) |
+| `ui/browser/` (window state and logic) | `AppRoot`, `AppState`, `TabState`, `BrowserViewModel`, `AddressResolution`, `FocusCoordinator` |
+| `ui/list/` (files on screen) | `FileList`, `DetailsColumns`, `FileIcons`, `Thumbnails`, `ThumbnailLoader`, `Gestures`, `ContextMenus` |
+| `ui/chrome/` (window frame) | `TitleBar`, `Toolbar`, `Sidebar`, `CommandPalette` |
+| `ui/dialogs/` | `Dialogs`, `ConnectDialog`, `DropboxDialog`, `OneDriveDialog`, `SaveAsDialog`, `SettingsDialog` |
+| `ui/preview/` | `PreviewPane`, `QuickLook`, `QuickLookMedia` |
+| `ui/benchmark/` | `AppBenchmark`, `BenchmarkUi`, `Training` |
+| `ui/` (shared, stays) | `SharedUi`, `Motion`, `I18n`, `AdaptiveHelpers`, `theme/` |
+
+| Step | What | Verify |
+|---|---|---|
+| 10.1 | Read the project's build config and ProGuard rules for hard-coded package or class names (`grep -rn "com.droid.wayfinder" app/build.gradle.kts app/*.pro packaging/`); list what must change. Known already: `app/build.gradle.kts` lines 127–129 name test files by path (`com/droid/wayfinder/data/CloudAndSmbCoverageTest.kt`, …), and `proguard-rules.pro` keeps `com.droid.wayfinder.**`, which still matches. Check that `private`/`internal` members aren't reached across what become different packages: `internal` is per module, so it still works; top-level `private` stays file-private. | Written list |
+| 10.2 | **Ask the user to confirm the grouping table**, with any files that didn't fit | User says yes |
+| 10.3 | Move `data/` files with `mv` (keeps history readable for the user's commit), change each `package` line, then fix imports. Kotlin has no automatic move: use a script that rewrites `import com.droid.wayfinder.data.X` for each moved top-level name, and add imports to files that used the old package implicitly (same-package callers) | `./gradlew :app:compileKotlin` |
+| 10.4 | Same for `ui/` | `./gradlew :app:compileKotlin` |
+| 10.5 | Move the tests to match; update their packages and imports | `./gradlew :app:build` passes, with the **same number of tests** as before the phase (record it in 10.1) |
+| 10.6 | Update paths in this plan, `AGENTS.md`, `docs/`, `packaging/` scripts and ProGuard rules, if the grep in 10.1 found any | `grep -rn "ui/BrowserViewModel.kt\|data/Settings.kt"` style checks find nothing stale |
+| 10.7 | List, for the user, dead code and oversized files noticed on the way (no deletion) | Reported |
+
+**Hand check:** launch the app, open a folder, open Settings and a dialog. Nothing should look or behave differently. Any visible change is a bug in this phase.
+
+Status: not started. Needs 10.1 and the user's answer at 10.2 first.
+
+---
+
+### Phase 11: deferred findings (added 2026-12-18, end of the session)
+
+Everything here was found while hand-checking Phases 1–3 and is **not fixed yet**, unless it says "done". Run after Phase 10, before Phase 7, or sooner if the user asks.
+
+**11.1 Sidebar tree hitches with animations on (Phase 3, N6 not met)**
+- **Measured by the user** (tree row, hidden files shown, animations on): run 1 = 12.83 missed/s, worst 198 ms, p99 167 ms; run 2 = 8.09 missed/s, worst 125 ms, p99 107 ms. Median frame is normal (16 ms), so it is a few very long frames at the click moments, not a slow animation.
+- **The animations-off run is not a valid "works perfect":** it recorded one frame (0.2 fps). With nothing animating there are no frames, and the interval before the first frame after a click (≥ 200 ms idle gap) is dropped by `FrameStats.IDLE_GAP_MS`. A long hang is invisible to this benchmark. 11.1a fixes the measurement first.
+- **Tried, did not help:** fade rows without an offscreen layer (`compositingStrategy = ModulateAlpha` in `revealFraction`, `Motion.kt`). Kept; harmless. Numbers above are from after this change.
+- **Hypotheses, none confirmed:**
+  1. During the reveal every new row starts at zero height, so a lazy list composes **all** new rows (60+ with hidden folders), not only the visible ones. Animations off composes only the visible ones.
+  2. `ensureChildren` copies the directory index (up to 8,000 entries) on the UI thread: step 3.3 of this plan.
+  3. `TreeReveal.finish` clears the ghost trackers and recomposes every row at the end of the animation.
+- **Steps**
+  - 11.1a Make the benchmark see it: in the tree scenario, time the longest UI-thread event after each click (use the `Trace.timeUiThread` event timing), not only frame intervals. Report it as "worst frame" for this row.
+  - 11.1b Profile with Java Flight Recorder instead of guessing: `jcmd <pid> JFR.start name=tree settings=profile`, run the benchmark with hidden files on and animations on, `jcmd <pid> JFR.dump name=tree filename=/tmp/wayfinder-tree.jfr`, then read the UI thread's hot methods. (`jcmd` is in `~/.gradle/jdks/jetbrains_s_r_o_-25-amd64-linux.2/bin/`; find the pid with `pgrep -af MainKt`.)
+  - 11.1c Fix what the profile shows. If it is hypothesis 1: animate only the first rows that fit on screen (about 12) and show the rest at full height at once. If it is hypothesis 2: step 3.3.
+  - **Pass:** N6 (≤ 0.3 missed/s, worst ≤ 25 ms) with hidden files shown and animations on.
+
+**11.2 Dragging files out of Wayfinder into other apps does not work**
+- **Done (diagnostics only):** `FileDragOut.start` reports a refusal as a toast ("Couldn't drag out of the window: …"), and `Trace` logs "drag out started" and "drag out finished, action N" with `-Dwayfinder.trace=true`. The user saw nothing after this, so either no exception is thrown or the toast was missed. **Not confirmed.**
+- **Done (probable partial cause):** the transferable no longer offers text formats (see 11.3), which also affected drops.
+- **Likely cause, unverified:** `DragController.onLeaveWindow` starts the native drag only after the pointer is already outside the window (`Gestures.kt`, in the `drag { }` loop), through a synthetic `MOUSE_DRAGGED` event and `TransferHandler.exportAsDrag`. Under XWayland the window system may refuse a drag begun at that moment.
+- **Experiment prepared, not completed:** a standalone Swing program with two modes, `late` (start the native drag after leaving the window, as Wayfinder does) and `early` (start at the first drag event inside), dragged onto a Wayland-native terminal (kitty), to see which mode works. The automated run failed: **this Hyprland takes Lua-style dispatchers**, so `hyprctl dispatch exec "[workspace 9 silent] …"` and `movecursor` returned errors and nothing was launched or moved. The script's two `ydotool click` calls then ran at the user's real pointer position (one press and release, no movement). Do not retry pointer automation without first checking `hyprctl dispatch` syntax on a harmless command and getting the user's go-ahead. A manual test is also fine: build the Swing program, drag by hand in both modes.
+- **If `early` works and `late` does not:** start the native drag when the in-app drag begins (for local files only), and let in-window drops (sidebar folders, tabs) be received through the same AWT drop target instead of `DragController`. That is a bigger change: ask the user first.
+
+**11.3 Clipboard (mostly done)**
+- **Done:** copy no longer pastes `file:///path` as text. Java was also offering the paths as `UTF8_STRING`/`STRING`/`TEXT`; `FileClipboard` now offers only `x-special/gnome-copied-files` and the file list (Java sends the latter as `text/uri-list`). Checked with `xclip`; test in `FileClipboardTest`. The user confirmed copy and paste work.
+- **Done, unverified:** one copied png/jpg/gif/bmp also offers the picture (`image/png` appears in `xclip -t TARGETS`), so clipboard managers can preview it. Not confirmed on the Wayland side (`wl-paste` only sees an XWayland selection while a window has focus). The user to look at their clipboard manager.
+- **Not done:** webp and other formats `ImageIO` can't read; several images at once; the picture for dragged files (left out on purpose).
+
+**11.4 Benchmark result dialog (done)**
+- Larger (720 px wide, up to 92 % of the window height), the header stays in place while the report scrolls, and "Save as image" stitches header and body into one PNG.
+- A small, faint copy icon with a tooltip sits at the top right of the header, outside the captured area. It copies the full JSON and shows a toast. Please check: the icon is 32 dp with an 18 dp glyph at 60 % opacity; the saved image must not contain it.
+
+| Step | What | Status |
+|---|---|---|
+| 11.1a | Benchmark sees long frames in the tree row | |
+| 11.1b | JFR profile of the tree reveal | |
+| 11.1c | Fix from the profile | |
+| 11.2 | Drag-out experiment (manual or scripted), then decide | |
+| 11.3 | Clipboard picture check on the user's manager | Awaiting the user |
+| 11.4 | Copy icon in the header | Done; awaiting the user's look |
 
 ---
 
@@ -1919,8 +2725,10 @@ On the installed app (`packaging/install.sh`, or `--release` from Phase 4 on):
 - right-click a file, the background and a sidebar folder; open a submenu;
 - expand and collapse Home and one subfolder in the sidebar, several times;
 - scroll a large folder in Details and Grid, gently and fast; hold the arrow keys;
-- open Settings → Benchmark, run it, save the result as JSON and as an image;
-- leave the app idle for 60 s and check CPU is at 0 in a task manager.
+- open Settings → System & About → Benchmark, run it, and save the result as JSON and as an image. In the save dialog, make a folder once with the New folder button and once with Ctrl+Shift+N;
+- leave the app idle for 60 s and check CPU is at 0 in a task manager;
+- from Phase 4 on: switch to another window for 10 s and come back, then scroll at once. It must feel the same as before;
+- from Phase 5 on: Settings → Performance. The Animations switches work as before, and Motion style sits at the top of "Choose animations". Turn on Lower memory mode, restart, scroll a large Grid folder, then turn the mode off and restart.
 
 ---
 
@@ -1928,19 +2736,19 @@ On the installed app (`packaging/install.sh`, or `--release` from Phase 4 on):
 
 Fill in from the commands named in §4. "–" = not measured in that run.
 
-| Run | N1 RSS 60 s | N3 PSS 60 s | N4 idle CPU | N5 score / worst row missed/s | N6 tree: missed/s, worst | N7 file menu / tree expand / navigate | N8 M1 / first content | N2 after use |
-|---|---|---|---|---|---|---|---|---|
-| Dolphin | | | | – | – | – | | – |
-| Baseline (after Phase 3, before 4.2) | | | | | | | | |
-| After 4.2 flags | | | | | | – | | |
-| After 4.3 cache | | | | | | – | | |
-| After 5.2 training | | | | | | | | |
-| After 5.3 icons (if run) | | | | | | | | |
-| After 5.5 lambdas | | | | | | | | |
-| Final | | | | | | | | |
-| CPU rendering (4.5) | – | – | – | | | – | – | |
+| Run | N1 RSS focused 60 s | N1b RSS after focus loss | N3 PSS focused / away | N4 idle CPU | N5 score / worst row missed/s (refocus run) | N6 tree: missed/s, worst | N7 file menu / tree expand / navigate | N8 M1 / first content | N9 install s | N2 after use | N10 low memory RSS / LLVM maps |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dolphin | | | | | – | – | – | | – | – | – |
+| Baseline (after Phase 3, before 4.2) | | | | | | | | | | | – |
+| After 4.2 flags | – | – | – | | | – | – | | – | – | – |
+| After 4.3 memory return | | | | | | | – | | – | | – |
+| Lower memory mode (5.4) | | | | | | – | – | | – | | |
+| After 6.2 training | | | | | | | | | | | – |
+| After 6.3 icons (if run) | | | | | | | | | | | – |
+| After 6.5 lambdas | | | | | | | | | | | – |
+| Final | | | | | | | | | | | |
 
-**Checklist:** [ ] 1.1 · [ ] 1.2 · [ ] 1.3 · [ ] 1.4 · [ ] 2.1 · [ ] 2.2 · [ ] 3.1 · [ ] 3.2 · [ ] 3.3 (gate) · [ ] 4.1 · [ ] 4.2 · [ ] 4.3 · [ ] 4.4 (gate) · [ ] 4.5 · [ ] 5.1 · [ ] 5.2 · [ ] 5.3 (gate) · [ ] 5.4 (gate: ask) · [ ] 5.5 · [ ] 6
+**Checklist:** [x] 1.1 · [x] 1.2 · [x] 1.3 · [x] 1.4 · [x] 2.1 · [x] 2.2 · [x] 3.1 · [x] 3.2 · [ ] 3.3 (gate) · [x] 4.1 · [x] 4.2 · [x] 4.3 · [ ] 4.4 (gate) · [ ] 5.1 · [ ] 5.2 · [ ] 5.3 · [ ] 5.4 · [ ] 6.1 · [ ] 6.2 · [ ] 6.3 (gate) · [ ] 6.4 (gate: ask) · [ ] 6.5 · [ ] 7
 
 ---
 
@@ -1948,17 +2756,19 @@ Fill in from the commands named in §4. "–" = not measured in that run.
 
 | Phases | Message |
 |---|---|
-| 1 | `Own save dialog for benchmark results; fix crash on save` |
+| 1 | `Own save dialog for benchmark results, with New folder; fix crash on save` |
 | 2 | `Benchmark result modal in Material 3: score ring, grades, bars` |
 | 3 | `Benchmark the sidebar tree; tree rows skip unchanged recomposition` |
-| 4 | `Memory: smaller heap, idle trim, compact headers, 64 MB thumbnail cache; PSS in bench.sh` |
-| 5 | `First use: timed training steps, menus/tree/scroll in AOT training` (plus `…, lambdas as classes` if 5.5 is kept) |
+| 4 | `Memory: return memory when unused (GC and malloc_trim on focus loss or quiet), heap free ratios, compact headers; PSS, BLUR, LOW_MEMORY in bench.sh` |
+| 5 | `Settings → Performance: Lower memory mode (CPU drawing, smaller thumbnail cache); Animations and Motion style moved there` |
+| 10 | `Move data/ and ui/ files into feature folders (no behaviour change)` |
+| 6 | `First use: timed training steps, menus/tree/scroll in AOT training, faster training at install` (plus `…, lambdas as classes` if 6.5 is kept) |
 
 ---
 
 ## 9. Review log
 
-The draft was checked three times before saving. Each round lists what it found and what changed.
+The draft was checked three times before saving, and the update after the user's answers once more (round 4). Each round lists what it found and what changed. Step numbers in rounds 1–3 have been updated to the current numbering. Items that the update replaced are marked **(superseded)**, with a pointer to round 4.
 
 ### Round 1: will it compile, and are the APIs right?
 1. `supportingText = …?.let { { Text(it) } }` would make a plain lambda, not a composable one. Changed to the `if (hint != null) ({ Text(hint) }) else null` form that `Sidebar.kt` already uses.
@@ -1977,24 +2787,81 @@ The draft was checked three times before saving. Each round lists what it found 
 3. **Home not visible.** If the sidebar is scrolled, expanding Home composes nothing and measures nothing. Added the scroll hook; the benchmark also restores Home's expanded state in `finally`.
 4. **No cold tree row in the benchmark.** The first draft had "first time" and "again" rows. `revealInTree` expands Home at start whenever the start folder is under Home, so a "first time" row would usually measure a warm expansion under a cold label. Merged into one warm row (N6); the cold first expansion is the `tree expand` step of the first-use bench, which starts in `/tmp`.
 5. **Tests that don't wait for IO.** The Compose test rule waits for frames, not for `Dispatchers.IO`. The dialog tests now `waitUntil` the listing or the file is there before acting.
-6. **Side effects in menu builders.** `fileMenu` starts Open With lookups and `backgroundMenu` starts template scans. Fine in training (real usage does the same), but not in an off-thread warm-up at every start, so 5.3 lists the icons instead of calling the builders.
-7. **Smoothness against memory.** A 16 MB start heap means more young collections while scrolling. 4.2 gates on N5 with a fallback ladder (`-Xms48m`, then no `-Xms`).
-8. **Idle CPU.** The periodic G1 collection and native trim wake up while idle. They're limited by N4 with a fallback (longer intervals, then no periodic GC).
+6. **Side effects in menu builders.** `fileMenu` starts Open With lookups and `backgroundMenu` starts template scans. Fine in training (real usage does the same), but not in an off-thread warm-up at every start, so 6.3 lists the icons instead of calling the builders.
+7. **(superseded, round 4 item 1)** **Smoothness against memory.** A 16 MB start heap means more young collections while scrolling. 4.2 gates on N5 with a fallback ladder (`-Xms48m`, then no `-Xms`).
+8. **(superseded, round 4 item 1)** **Idle CPU.** The periodic G1 collection and native trim wake up while idle. They're limited by N4 with a fallback (longer intervals, then no periodic GC).
 9. **AOT and flags.** `UseCompactObjectHeaders` must match between cache creation and use. Because the flags live in `wayfinder.cfg`, `install.sh` creates the cache with them; 4.2's "If it fails" covers a creation failure.
 10. `bench.sh dolphin` refuses while the Dolphin daemon runs; 4.1 says how to quit it.
-11. **Measurement on the wrong build.** The user's first-use numbers came from builds without an AOT cache. N7 is defined on the installed `--release` build, and 5.5 uses the no-AOT build on purpose.
+11. **Measurement on the wrong build.** The user's first-use numbers came from builds without an AOT cache. N7 is defined on the installed `--release` build, and 6.5 uses the no-AOT build on purpose.
 12. `Dialog.Delete` was considered for training and left out: one wrong call would delete a file.
 13. Duplicate places (Home pinned) are removed with `distinct()`.
 
 ### Round 3: is it ready for a cheaper model, and does it go far enough on first use and memory?
 1. Every step names its files, gives complete code or an exact replacement, and has Verify, Pass and If-it-fails. Each phase ends with a status table.
-2. Gated steps (3.3, 4.4, 5.3, 5.4) state their condition as a number from §4, so the implementer never decides alone whether to run them.
-3. **Simpler where possible:** the save dialog has no file list, no "New folder" and no hidden toggle; it reuses `naturalCompare` and the app's pins. The JSON button stays a single-statement inline handler, as `clean_monolith.md` requires.
+2. Gated steps (3.3, 4.4, 6.3, 6.4) state their condition as a number from §4, so the implementer never decides alone whether to run them.
+3. **Simpler where possible** (New folder was added later, Q2): the save dialog has no file list and no hidden toggle; it reuses `naturalCompare` and the app's pins. The JSON button stays a single-statement inline handler, as `clean_monolith.md` requires.
 4. **Measured and dropped:** `MALLOC_ARENA_MAX` (−7 MB, needs launcher plumbing), SerialGC (−5 MB, pause risk), C1-only (slower everywhere), `-Xmx` (no gain).
 5. **First use, as far as measurement supports it:** named, timed training steps; training that covers menus, the visible tree, scrolling and dialogs; icon warm-up and lambda classes as measured experiments; GPU warm-up only after asking. Rejected: lowering JIT thresholds (more compiled code and memory, gain unclear while AOT method profiles already start compilation earlier).
-6. **Memory, honestly:** the plan says plainly that 130 MB isn't reachable on the JVM with Skia, gives the measured breakdown and the realistic floors, adds PSS so the comparison with Dolphin is fair, and leaves CPU rendering (the only route below ≈ 300 MB) to the user's decision.
-7. Phase order was changed: memory flags (Phase 4) now come before first-use work (Phase 5), because the AOT cache depends on the flags.
+6. **Memory, honestly:** the plan says plainly that 130 MB isn't reachable on the JVM with Skia, gives the measured breakdown and the realistic floors, adds PSS so the comparison with Dolphin is fair, and leaves CPU rendering (the only route below ≈ 300 MB) to the user's decision. The user chose it as an opt-in mode (Phase 5).
+7. Phase order was changed: memory flags (Phase 4) now come before first-use work (now Phase 6), because the AOT cache depends on the flags.
 8. Plan 1 gets a one-line pointer, nothing more (surgical).
-9. **Keyboard paths** (`CONTRIBUTING.md`): the save dialog works fully from the keyboard (Tab, Enter, Esc, Alt+Up, typed paths). These keys apply only inside the dialog, so the F1 sheet and the palette, which list global shortcuts, don't change.
-10. **Targets that can be met:** N1 (≤ 330 MB) sits between the measured 304–331 MB; 4.2 says what to do between 330 and 360 MB instead of leaving it to judgement.
+9. **Keyboard paths** (`CONTRIBUTING.md`): the save dialog works fully from the keyboard (Tab, Enter, Esc, Alt+Up, Ctrl+Shift+N, typed paths). These keys apply only inside the dialog, so the F1 sheet and the palette, which list global shortcuts, don't change.
+10. **(superseded, round 4 item 1)** **Targets that can be met:** N1 (≤ 330 MB) sits between the measured 304–331 MB; 4.2 says what to do between 330 and 360 MB instead of leaving it to judgement.
 11. `hardcut.md` added to the reading list; the plan keeps no old path (the AWT dialog and the old layout are deleted in the step that replaces them).
+
+### Round 4: the update after the user's answers (Q2, Q3, Q4, Q5, Q8, Q9)
+
+What changed:
+1. **Q4 applied to all of Phase 4, not only to the cache.** Dropped:
+   - `-Xms16m`, which means more collections during startup and the first scrolls;
+   - the periodic G1 collection and the periodic native trim, which run while the user works;
+   - the 64 MB thumbnail cache.
+
+   Added 4.3, `MemoryReturn`: a collection and trim when every window has been unfocused for 3 s, and a trim alone after 30 s without input. N5 got stricter: within the baseline's own spread, plus a refocus run.
+
+   The targets were re-derived from measurements instead of carried over:
+   - N1 is now relative to the baseline;
+   - N1b ≤ 330 MB, from §1.2's best runs;
+   - N2 ≤ 550 MB, from §1.1's 549 MB after a collection and trim with the 160 MB cache kept.
+
+   The first draft's 420 MB depended on the smaller cache.
+2. **Q5 became Phase 5:**
+   - a Performance section with the Animations card, moved unchanged, and a Lower memory mode;
+   - the mode means CPU drawing, a 32 MB thumbnail cache, one large decode at a time, and a collection when idle;
+   - it applies from the next start, because the drawing method can't change for an open window.
+
+   Old step 4.5 (measure only) became 5.4.
+3. **Q2:** New folder, through a button and Ctrl+Shift+N. It reuses `NameDialog` (made `internal`) instead of a second name dialog, and adds `SaveTarget.createFolder` with a test.
+4. **Q8:** the wider training stays in `install.sh` at 150 ms per step with fewer repeats: ≈ 10 s instead of ≈ 18 s, which is N9. The 350 ms pace is only in `bench-firstuse.sh`. Q12 asks whether this reading is right.
+5. **Renumbering:** the old Phase 5 is now Phase 6 and the old Phase 6 is now Phase 7. All references in §2, §4, §7, §8 and rounds 1–3 are updated.
+
+What the grilling found, and the fix:
+1. **The JMX route to the native trim** (`DiagnosticCommand` through the platform MBean server) would need the `jdk.management` module and load the JMX classes, which costs memory and a slow first call. Replaced by a direct `malloc_trim` call through `java.lang.foreign`. It needs no new module, only the native-access flag the launcher already passes. On Windows the lookup finds nothing and only the collection runs.
+2. **A window that is never touched would never return anything.** The first sketch waited for input before arming the quiet check, so `bench.sh` (no input) would measure nothing. Start-up now counts as use, and `install()` arms the first check.
+3. **`schedule` overloads:** a bare lambda can be ambiguous between `Runnable` and `Callable`, so every call writes `Runnable { … }`.
+4. **Wayfinder's own windows and dialogs:** focus moving into a Compose dialog window, or between two Wayfinder windows, sends a deactivation. The away check runs 3 s later and only if no Wayfinder window is active, so these never collect.
+5. **Order in `main()`:**
+   - `install()` touches the AWT toolkit, so it goes after `setNativeBackground` and `nameWindowClass`, which already set AWT up;
+   - the drawing-method property goes right after `SharedUi.init()`, before any window or Skia layer;
+   - 5.4 verifies it by counting `libLLVM` mappings.
+6. **bench.sh focus loss:** the first sketch gave focus back at once, so the away return would run before start-up work (listing, thumbnails) finished. Now focus goes back 10 s after the window appears. "memory returned N×" in each run line shows that the return happened exactly once. The If-it-fails covers a pointer resting on the new window.
+7. **The focus came back to nothing after New folder.** Without a fix, Enter wouldn't save until a click. The focus request is now keyed on `naming`, so the name field gets focus at the start and again after the name dialog closes.
+8. **A collection during the in-app benchmark** if the user leaves mid-run: accepted and written down, because leaving disturbs the run anyway. No hook was added.
+9. **The quiet trim while focused** doesn't stop the UI thread. Wayfinder has no video playback that runs without input. Checked: no player in `src/main`.
+10. **`SettingsAndIntegrationsTest`** visits every section for 48 dp touch targets, so the new section is tested without a new test. The moved card passed there before.
+11. **N9 could fail through cache creation** rather than training, because more recorded classes make a bigger cache. The If-it-fails says to report both parts.
+12. **Lower memory mode and tearing:** CPU drawing may not wait for the display's refresh. 5.4 asks for it to be watched and reported, not gated, because the mode is opt-in.
+13. Superseded items in rounds 2 and 3 are marked, not deleted, so the reasoning stays readable.
+
+### Round 5: the second round of answers (Q10–Q13)
+
+What changed:
+1. **Q11:** Motion style moved into the "Choose animations" tile of the Animations card. Its own card left Appearance. Step 5.3 now writes out the whole card instead of saying "move it unchanged", because its inside changed.
+2. **Q12:** the faster training at install is confirmed. N9 now states the user's rule.
+3. **Q10, Q13:** defaults kept. The Benchmark card stays in System & About, and Lower memory mode leaves animations alone.
+
+What the grilling found, and the fix:
+1. **Greyed-out chips have no place in the tile.** Today the Motion style chips are disabled when Animations is off. The tile is only composed while Animations is on, so `enabled = uiPrefs.animations` would always be true. It's removed, and the hand check confirms that the tile, Motion style included, hides when Animations is off.
+2. **The opt-in annotation and `btnMod` go with the chips.** `FlowRow` needs `@OptIn(ExperimentalLayoutApi::class)`, and the chips use `btnMod` for 48 dp targets. Both are now declared on `PerformanceSettingsContent`. The leftover `btnMod` or `cs` in `AppearanceSettingsContent` gets deleted if it's unused.
+3. **The deleted range grew:** it now starts at `// MOTION STYLE` (about line 686), not at `// ANIMATIONS`, so the cut leaves no orphan card.
+4. **The 48 dp test is unaffected:** the tile is closed by default, and the chips keep their 48 dp minimum anyway.

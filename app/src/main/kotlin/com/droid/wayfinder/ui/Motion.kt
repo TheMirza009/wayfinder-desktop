@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -161,6 +162,9 @@ fun Modifier.revealFraction(progress: () -> Float, vertical: Boolean, fade: () -
     .graphicsLayer {
         alpha = fade().coerceIn(0f, 1f)
         clip = progress() < 1f || fade() < 1f
+        // Fade each draw call on its own. The default gives every fading row an offscreen layer, which costs a lot when
+        // a folder with many (hidden) subfolders reveals dozens of rows at once.
+        compositingStrategy = CompositingStrategy.ModulateAlpha
     }
     .layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)

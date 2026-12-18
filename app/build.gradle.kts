@@ -85,6 +85,12 @@ compose.desktop.application {
     "--enable-native-access=ALL-UNNAMED",
     // Lets Main.kt name the X11 window class.
     "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
+    // Memory (docs/smooth-motion-plan-2.md, Phase 4): give heap back after a collection that leaves most of it
+    // free, and use 8-byte object headers. Nothing here runs on a timer: platform/MemoryReturn.kt starts those
+    // collections when nobody is using Wayfinder.
+    "-XX:MinHeapFreeRatio=10",
+    "-XX:MaxHeapFreeRatio=30",
+    "-XX:+UseCompactObjectHeaders",
   )
   nativeDistributions {
     targetFormats(TargetFormat.AppImage)

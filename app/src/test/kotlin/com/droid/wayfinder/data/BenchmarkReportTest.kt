@@ -39,6 +39,20 @@ class BenchmarkReportTest {
         assertEquals(50, report(10.0).score)
     }
 
+    @Test fun gradesMissesWorkAndScore() {
+        assertEquals(Grade.Good, Grading.misses(0.0))
+        assertEquals(Grade.Fair, Grading.misses(0.5))
+        assertEquals(Grade.Fair, Grading.misses(1.9))
+        assertEquals(Grade.Poor, Grading.misses(2.0))
+        assertEquals(Grade.Good, Grading.work(16.0))
+        assertEquals(Grade.Fair, Grading.work(16.7))
+        assertEquals(Grade.Fair, Grading.work(50.0))
+        assertEquals(Grade.Poor, Grading.work(50.1))
+        assertEquals(Grade.Good, report(1.0).grade)
+        assertEquals(Grade.Fair, report(5.0).grade)
+        assertEquals(Grade.Poor, report(14.0).grade)
+    }
+
     @Test fun jsonHoldsEveryScenario() {
         val json = JSONObject(report(1.234).toJson())
         assertEquals("Wayfinder", json.getString("app"))

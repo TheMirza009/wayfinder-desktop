@@ -47,6 +47,7 @@ build_aot_cache() {
     { printf '%s\n' "$plain"; printf 'java-options=%s\n' "$@"; } > "$cfg"
     _JAVA_AWT_WM_NONREPARENTING=1 timeout 120 "$app/bin/wayfinder" "$tree" > "$work/log" 2>&1
   }
+  local started=$SECONDS
   echo "Optimising startup: a Wayfinder window will open and close by itself."
   if run_with -XX:AOTMode=record "-XX:AOTConfiguration=$work/aot.conf" -Dwayfinder.training=true \
         "-Dwayfinder.configDir=$work/config" "-Dwayfinder.cacheDir=$work/cache" "-Dwayfinder.dataDir=$work/data" \
@@ -61,6 +62,7 @@ build_aot_cache() {
     echo "Full log: $app/aot-training.log. Last lines:"
     tail -n 15 "$work/log"
   fi
+  echo "Startup optimisation took $((SECONDS - started)) s."
   rm -rf "$work"
 }
 build_aot_cache

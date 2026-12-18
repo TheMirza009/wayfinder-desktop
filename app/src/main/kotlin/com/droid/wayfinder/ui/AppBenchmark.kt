@@ -28,10 +28,16 @@ import java.io.File
 @Immutable
 data class BenchmarkProgress(val step: Int, val steps: Int, val title: String)
 
-/** The scroll states of the visible file list, filled in by EntryList so the benchmark can scroll it. */
+/** UI handles that the benchmark and the startup training use, set by the composables that own them. */
 internal object BenchmarkTargets {
     @Volatile var list: LazyListState? = null
     @Volatile var grid: LazyGridState? = null
+
+    /** Expands or collapses a sidebar tree row the way a click does (with its animation). Set by Sidebar. */
+    @Volatile var treeToggle: ((String) -> Unit)? = null
+
+    /** Scrolls the sidebar so the Locations section (Home first) is in view. Set by Sidebar. */
+    @Volatile var treeScrollToLocations: (suspend () -> Unit)? = null
 }
 
 // ── Control Panel ──────────────────────────────────────────────────────────
@@ -57,7 +63,13 @@ private const val KEY_REPEAT_MS = 33L
 /** Repeats of each timed piece of work: the median is reported, after one warm-up. */
 private const val WORK_REPEATS = 9
 
-private const val STEPS = 8
+/** Time between tree expand and collapse clicks: longer than the reveal animation. */
+private const val TREE_STEP_MS = 700L
+
+/** Expand and collapse clicks in the tree scenario: three cycles. */
+private const val TREE_CLICKS = 6
+
+private const val STEPS = 9
 
 /**
  * Runs the benchmark in the current window and returns the report. Must run in a composition coroutine (it waits for
@@ -106,6 +118,8 @@ internal suspend fun runAppBenchmark(vm: BrowserViewModel, onProgress: (Benchmar
         vm.setViewMode(ViewMode.Grid)
         progress("Scrolling the Grid")
         scenarios += scrollScenario("scroll_grid", "Scroll Grid (steady)", SCROLL_PX_PER_S) { BenchmarkTargets.grid?.let { s -> { px: Float -> s.scrollBy(px) } } }
+        progress("Expanding Home in the sidebar")
+        scenarios += treeScenario(vm)
     } finally {
         // — cleanup: runs even when cancelled
         withContext(NonCancellable) {
@@ -153,12 +167,15 @@ private suspend fun keysScenario(vm: BrowserViewModel): BenchmarkScenario {
     return BenchmarkScenario("keys", "Hold an arrow key (Details)", frames = frames)
 }
 
-/** Runs [perFrame] on every frame for [MOTION_MS] and returns the pacing of those frames. */
-private suspend fun measureFrames(perFrame: suspend (dtMs: Double, elapsedMs: Double) -> Unit): com.droid.wayfinder.data.FrameSummary {
+/** Runs [perFrame] on every frame for [durationMs] and returns the pacing of those frames. */
+private suspend fun measureFrames(
+    durationMs: Long = MOTION_MS,
+    perFrame: suspend (dtMs: Double, elapsedMs: Double) -> Unit,
+): com.droid.wayfinder.data.FrameSummary {
     val intervals = ArrayList<Double>()
     var lastNanos = withFrameNanos { it }
     val startNanos = lastNanos
-    while ((lastNanos - startNanos) / 1_000_000 < MOTION_MS) {
+    while ((lastNanos - startNanos) / 1_000_000 < durationMs) {
         val now = withFrameNanos { it }
         val dtMs = (now - lastNanos) / 1_000_000.0
         lastNanos = now
@@ -166,6 +183,35 @@ private suspend fun measureFrames(perFrame: suspend (dtMs: Double, elapsedMs: Do
         perFrame(dtMs, (now - startNanos) / 1_000_000.0)
     }
     return FrameStats.summarize(intervals, (lastNanos - startNanos) / 1_000_000.0)
+}
+
+/**
+ * Expands and collapses Home in the sidebar three times, the way a click does. Starts collapsed (Home may have been
+ * expanded at start to show the start folder), and puts Home's expanded state back however the run ends.
+ */
+private suspend fun treeScenario(vm: BrowserViewModel): BenchmarkScenario {
+    val title = "Expand and collapse Home in the sidebar"
+    val toggle = BenchmarkTargets.treeToggle
+    val home = vm.state.value.roots.firstOrNull()?.path // loadRoots adds Home first
+    if (toggle == null || home == null) return BenchmarkScenario("tree", title, note = "Sidebar hidden")
+    val wasExpanded = home in vm.state.value.tree.expanded
+    try {
+        if (wasExpanded) toggle(home)
+        BenchmarkTargets.treeScrollToLocations?.invoke()
+        delay(SETTLE_MS)
+        var clicks = 0
+        val frames = measureFrames(TREE_CLICKS * TREE_STEP_MS) { _, elapsedMs ->
+            if (clicks < TREE_CLICKS && elapsedMs >= clicks * TREE_STEP_MS) {
+                toggle(home)
+                clicks++
+            }
+        }
+        return BenchmarkScenario("tree", title, frames = frames)
+    } finally {
+        withContext(NonCancellable) {
+            if ((home in vm.state.value.tree.expanded) != wasExpanded) toggle(home)
+        }
+    }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────

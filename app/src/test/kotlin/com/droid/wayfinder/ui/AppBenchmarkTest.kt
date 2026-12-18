@@ -67,9 +67,14 @@ class AppBenchmarkTest {
 
         val report = (vm.state.value.dialog as Dialog.BenchmarkResult).report
         assertNull(vm.state.value.benchmark)
-        assertEquals(7, report.scenarios.size)
+        assertEquals(8, report.scenarios.size)
         assertTrue(report.scenarios.take(3).all { it.workMs != null })
-        assertTrue("motion scenarios measured frames: ${report.scenarios.drop(3)}", report.scenarios.drop(3).all { (it.frames?.frames ?: 0) > 10 })
+        val motionIds = setOf("scroll_details", "flick_details", "keys", "scroll_grid")
+        val motion = report.scenarios.filter { it.id in motionIds }
+        assertEquals(4, motion.size)
+        assertTrue("motion scenarios measured frames: $motion", motion.all { (it.frames?.frames ?: 0) > 10 })
+        val tree = report.scenarios.single { it.id == "tree" }
+        assertTrue("no sidebar in this test: $tree", tree.frames == null && tree.note.isNotEmpty())
         assertEquals(tabsBefore, vm.state.value.tabs.map { it.id })
         assertEquals(modeBefore, vm.state.value.active.viewMode)
         assertFalse(File(AppDirs.cache, "benchmark/files").exists())

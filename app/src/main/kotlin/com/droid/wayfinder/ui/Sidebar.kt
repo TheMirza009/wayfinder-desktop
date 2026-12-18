@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.UnfoldLess
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -109,6 +110,7 @@ import com.droid.wayfinder.R
 import com.droid.wayfinder.data.FsPath
 import com.droid.wayfinder.platform.stringResource
 
+@androidx.compose.runtime.Immutable
 private data class TreeRowData(
     val path: String, val label: String, val icon: ImageVector, val tint: Color?, val depth: Int,
     val expanded: Boolean, val loading: Boolean, val expandable: Boolean,
@@ -159,6 +161,12 @@ private class TreeReveal {
 
     fun expandClicked() { expandedAtNanos = System.nanoTime() }
     fun collapseClicked() { collapsedAtNanos = System.nanoTime() }
+
+    /** Expands or collapses [path] the way a click does: marks the click, so the rows animate, then toggles. */
+    fun toggle(vm: BrowserViewModel, path: String) {
+        if (path in vm.state.value.tree.expanded) collapseClicked() else expandClicked()
+        vm.toggleTree(path)
+    }
 
     private fun fresh(at: Long?) = at != null && System.nanoTime() - at < TREE_EXPAND_WAIT_NANOS
 
@@ -296,6 +304,20 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
     }
     val listState = rememberLazyListState()
     val locStart = remember { IntArray(1) }
+    // A removable drive's root row shows an eject button.
+    fun isRemovableRoot(r: TreeRowData) = r.depth == 0 && s.roots.any { it.removable && it.path == r.path }
+    // Lets the benchmark and the startup training expand rows the way a click does. Cleared on dispose, so a closed
+    // window (or a finished test) is never kept alive or called.
+    DisposableEffect(vm, treeReveal, listState) {
+        val toggle: (String) -> Unit = { path -> treeReveal.toggle(vm, path) }
+        val scrollToLocations: suspend () -> Unit = { listState.scrollToItem((locStart[0] - 1).coerceAtLeast(0)) }
+        BenchmarkTargets.treeToggle = toggle
+        BenchmarkTargets.treeScrollToLocations = scrollToLocations
+        onDispose {
+            if (BenchmarkTargets.treeToggle === toggle) BenchmarkTargets.treeToggle = null
+            if (BenchmarkTargets.treeScrollToLocations === scrollToLocations) BenchmarkTargets.treeScrollToLocations = null
+        }
+    }
     val currentLocations by rememberUpdatedState(locations)
     val currentTarget by rememberUpdatedState(treePath)
     // Alt+Shift+L: wait for the ancestors to load, then scroll the located folder into view.
@@ -413,7 +435,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
         }; n++
         locStart[0] = n
         // Roots nest (Home is also under "/"), so one folder can show twice, always at different depths.
-        items(woven[0], key = { "loc${it.item.depth}:${it.item.path}" }) { g -> TreeItem(vm, s, g.item, treePath, menu, treeReveal = treeReveal, ghost = g.ghost) }
+        items(woven[0], key = { "loc${it.item.depth}:${it.item.path}" }) { g -> TreeItem(vm, g.item, treePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost) }
         // Drives that are not mounted: a click mounts one (the Polkit agent may ask for a password) and opens it.
         items(s.unmountedDrives, key = { "drive${it.device}" }) { drive ->
             SidebarItem(
@@ -456,7 +478,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                 }
             } else {
                 items(woven[1], key = { "onedrive${it.item.depth}${it.item.path}" }) { g ->
-                    TreeItem(vm, s, g.item, activePath, menu, treeReveal = treeReveal, ghost = g.ghost)
+                    TreeItem(vm, g.item, activePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost)
                 }
             }
         }
@@ -491,7 +513,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                 }
             } else {
                 items(woven[2], key = { "dropbox${it.item.depth}${it.item.path}" }) { g ->
-                    TreeItem(vm, s, g.item, activePath, menu, treeReveal = treeReveal, ghost = g.ghost)
+                    TreeItem(vm, g.item, activePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost)
                 }
             }
         }
@@ -512,9 +534,9 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             }
             items(woven[3], key = { "mnt${it.item.depth}${it.item.path}" }) { g ->
                 val r = g.item
-                TreeItem(vm, s, r, activePath, menu, mount = if (r.depth == 0) s.mounts.firstOrNull { it.path == r.path } else null, treeReveal = treeReveal, ghost = g.ghost)
+                TreeItem(vm, r, activePath, menu, pinned = r.path in s.pins, removableRoot = isRemovableRoot(r), mount = if (r.depth == 0) s.mounts.firstOrNull { it.path == r.path } else null, treeReveal = treeReveal, ghost = g.ghost)
             }
-            items(woven[4], key = { "net${it.item.path}" }) { g -> TreeItem(vm, s, g.item, activePath, menu, treeReveal = treeReveal, ghost = g.ghost) }
+            items(woven[4], key = { "net${it.item.path}" }) { g -> TreeItem(vm, g.item, activePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost) }
             item {
                 SidebarItem("Connect to Server…", Icons.Outlined.Add, 0, false, null, null, onClick = { vm.showConnectDialog() })
             }
@@ -585,7 +607,17 @@ private fun HeaderAction(
 }
 
 @Composable
-private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePath: String, menu: MenuController, mount: Mount? = null, treeReveal: TreeReveal? = null, ghost: Boolean = false) {
+private fun TreeItem(
+    vm: BrowserViewModel,
+    r: TreeRowData,
+    activePath: String,
+    menu: MenuController,
+    pinned: Boolean,
+    removableRoot: Boolean,
+    mount: Mount? = null,
+    treeReveal: TreeReveal? = null,
+    ghost: Boolean = false,
+) {
     val oneDriveAcc = r.oneDriveAccount
     val dropboxAcc = r.dropboxAccount
     val selected = when {
@@ -607,8 +639,7 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
             else -> null
         },
         expandable = r.expandable, expanded = r.expanded, loading = r.loading, onToggle = {
-            if (r.expanded) treeReveal?.collapseClicked() else treeReveal?.expandClicked()
-            vm.toggleTree(r.path)
+            if (treeReveal != null) treeReveal.toggle(vm, r.path) else vm.toggleTree(r.path)
         },
         trailing = when {
             oneDriveAcc != null -> ({
@@ -621,10 +652,10 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
                 val ejectDesc = stringResource(R.string.action_disconnect_item, mount.label)
                 HeaderAction(Icons.Outlined.Eject, ejectDesc) { vm.eject(mount) }
             })
-            s.roots.any { it.removable && it.path == r.path } && r.depth == 0 -> ({
+            removableRoot -> ({
                 HeaderAction(Icons.Outlined.Eject, stringResource(R.string.action_disconnect_item, r.label)) { vm.unmount(r.path, r.label) }
             })
-            r.path in s.pins -> ({ HeaderAction(Icons.Filled.PushPin, stringResource(R.string.action_unpin_item, r.label)) { vm.unpin(r.path) } })
+            pinned -> ({ HeaderAction(Icons.Filled.PushPin, stringResource(R.string.action_unpin_item, r.label)) { vm.unpin(r.path) } })
             else -> null
         },
         onClick = {
@@ -646,7 +677,7 @@ private fun TreeItem(vm: BrowserViewModel, s: AppState, r: TreeRowData, activePa
                 oneDriveAcc != null -> menu.show(it, oneDriveAccountMenu(vm, oneDriveAcc))
                 dropboxAcc != null -> menu.show(it, dropboxAccountMenu(vm, dropboxAcc))
                 else -> {
-                    val base = sidebarMenu(vm, s, r.path, r.path in s.pins)
+                    val base = sidebarMenu(vm, vm.state.value, r.path, pinned)
                     menu.show(it, if (mount != null) base + mountMenu(vm, mount) else if (r.depth == 0 && vm.isDriveMount(r.path)) base + driveMenu(vm, r.path) else base)
                 }
             }

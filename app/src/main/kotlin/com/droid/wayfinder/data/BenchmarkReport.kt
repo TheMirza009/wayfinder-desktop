@@ -55,6 +55,33 @@ data class FrameSummary(
     val missesPerSecond: Double,
 )
 
+/** How a result reads at a glance: the colour of its chip, bar or ring. */
+enum class Grade { Good, Fair, Poor }
+
+/** Thresholds for [Grade]. */
+object Grading {
+    // ── Control Panel ──────────────────────────────────────────────────────
+    /** Missed frames per second below this read as smooth, below [FAIR_MISSES] as a little uneven. */
+    const val GOOD_MISSES = 0.5
+    const val FAIR_MISSES = 2.0
+
+    /** Timed work within one 60 Hz frame is good; up to [FAIR_WORK_MS] still shows a 3,000-file folder quickly. */
+    const val GOOD_WORK_MS = FrameStats.FRAME_MS
+    const val FAIR_WORK_MS = 50.0
+
+    fun misses(perSecond: Double): Grade = when {
+        perSecond < GOOD_MISSES -> Grade.Good
+        perSecond < FAIR_MISSES -> Grade.Fair
+        else -> Grade.Poor
+    }
+
+    fun work(ms: Double): Grade = when {
+        ms <= GOOD_WORK_MS -> Grade.Good
+        ms <= FAIR_WORK_MS -> Grade.Fair
+        else -> Grade.Poor
+    }
+}
+
 /** One line of the report: a motion scenario ([frames] set) or a timed piece of work ([workMs] set). */
 data class BenchmarkScenario(
     val id: String,
@@ -85,10 +112,18 @@ data class BenchmarkReport(
 
     val verdict: String
         get() = when {
-            score >= 90 -> "Smooth"
-            score >= 70 -> "Mostly smooth"
-            score >= 40 -> "Some stutter"
+            score >= SMOOTH_SCORE -> "Smooth"
+            score >= MOSTLY_SMOOTH_SCORE -> "Mostly smooth"
+            score >= SOME_STUTTER_SCORE -> "Some stutter"
             else -> "Stuttering"
+        }
+
+    /** The score's [Grade]: the same lines as [verdict], with its two lowest bands together. */
+    val grade: Grade
+        get() = when {
+            score >= SMOOTH_SCORE -> Grade.Good
+            score >= MOSTLY_SMOOTH_SCORE -> Grade.Fair
+            else -> Grade.Poor
         }
 
     fun toJson(): String = JSONObject().apply {
@@ -129,5 +164,10 @@ data class BenchmarkReport(
         // ── Control Panel ──────────────────────────────────────────────────
         /** Missed frames per second (averaged over the motion scenarios) that score 0. */
         const val ZERO_SCORE_MISSES = 20.0
+
+        /** Lowest scores of the verdict bands. */
+        const val SMOOTH_SCORE = 90
+        const val MOSTLY_SMOOTH_SCORE = 70
+        const val SOME_STUTTER_SCORE = 40
     }
 }

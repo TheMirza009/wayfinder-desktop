@@ -348,7 +348,7 @@ private fun ConflictPromptDialog(d: Dialog.ConflictPrompt, vm: BrowserViewModel)
 }
 
 @Composable
-private fun NameDialog(
+internal fun NameDialog(
     title: String, initial: String, confirm: String, selectBase: Boolean, onDismiss: () -> Unit,
     suffix: String = "", secondLabel: String? = null, onConfirm: (String) -> Unit,
 ) = NameFieldsDialog(title, initial, confirm, selectBase, onDismiss, suffix, secondLabel) { name, _ -> onConfirm(name) }

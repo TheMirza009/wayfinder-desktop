@@ -9,6 +9,7 @@ import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material.ripple.RippleAlpha
 import com.droid.wayfinder.data.AnimationKind
 import com.droid.wayfinder.platform.FileDragOut
+import com.droid.wayfinder.platform.MemoryReturn
 import androidx.compose.runtime.Composable
 import com.droid.wayfinder.ui.LocalUiPrefs
 import com.droid.wayfinder.ui.theme.wayfinderColorScheme
@@ -116,6 +117,7 @@ fun main(args: Array<String>) {
     // SharedUi.init() above already read the Matugen palette, so the first native colour is the final one.
     setNativeBackground(wayfinderColorScheme(isDark(SharedUi.theme.value, prefs.dark), SharedUi.matugen.value))
     nameWindowClass()
+    MemoryReturn.install(collectWhenIdle = false)
     application {
         val windows = remember { mutableStateListOf(WindowSpec(0, LaunchOptions(startPath = startPath, deferBackgroundWork = true))) }
         val openWindow: (String?) -> Unit = { path ->
@@ -206,7 +208,7 @@ private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWin
             LocalBackDispatcher provides back,
             LocalWindowOpener provides openWindow,
             LocalWindowCloser provides onClose,
-            LocalFileDragOut provides { paths -> FileDragOut.start(window.rootPane, paths) },
+            LocalFileDragOut provides { paths -> FileDragOut.start(window.rootPane, paths, onFailure = vm::showToast) },
             LocalUiPrefs provides uiPrefs,
         ) {
             WayfinderTheme(dark, scheme, wayfinderMotionScheme(uiPrefs.motionStyle, uiPrefs.animations)) {

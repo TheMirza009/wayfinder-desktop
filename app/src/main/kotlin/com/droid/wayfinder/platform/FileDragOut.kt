@@ -15,12 +15,13 @@ import javax.swing.TransferHandler
  * Only copying is offered: a receiving application can never remove the originals.
  */
 object FileDragOut {
-    fun start(source: JComponent, paths: List<String>) {
+    fun start(source: JComponent, paths: List<String>, onFailure: (String) -> Unit = {}) {
         SwingUtilities.invokeLater {
             val handler = object : TransferHandler() {
                 override fun getSourceActions(c: JComponent) = COPY
                 override fun createTransferable(c: JComponent): Transferable = FileClipboard.transferable(paths)
                 override fun exportDone(c: JComponent, data: Transferable?, action: Int) {
+                    Trace.mark("drag out finished, action $action")
                     c.transferHandler = null
                 }
             }
@@ -29,7 +30,14 @@ object FileDragOut {
                 source, MouseEvent.MOUSE_DRAGGED, System.currentTimeMillis(), InputEvent.BUTTON1_DOWN_MASK,
                 source.width / 2, source.height / 2, 1, false, MouseEvent.BUTTON1,
             )
-            handler.exportAsDrag(source, press, TransferHandler.COPY)
+            try {
+                Trace.mark("drag out started")
+                handler.exportAsDrag(source, press, TransferHandler.COPY)
+            } catch (e: Exception) {
+                // Typically InvalidDnDOperationException: the window system refused to start a drag.
+                source.transferHandler = null
+                onFailure("Couldn't drag out of the window: ${e.message ?: e.javaClass.simpleName}")
+            }
         }
     }
 }
