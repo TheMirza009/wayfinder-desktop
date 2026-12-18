@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -93,7 +94,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import com.droid.wayfinder.data.ColorTag
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,6 +148,9 @@ import java.io.File
 import kotlin.math.abs
 
 /** Holds per-tab scroll state so switching tabs keeps your place. */
+/** Keeps one viewport of rows ahead and half a viewport behind already composed. */
+private val RowCacheWindow = LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 0.5f, isNonScrollCachingEnabled = true)
+
 class ScrollStates {
     val lists = HashMap<Long, LazyListState>()
     val grids = HashMap<Long, LazyGridState>()
@@ -165,8 +172,21 @@ fun ContentCard(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             }
             if (s.statusBarVisible || s.ops.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                val statusTab = s.active
+                val statusVisible = statusTab.visibleEntries(s.showHidden)
+                val statusSlice = remember(statusVisible, statusTab.selection, statusTab.searching, s.ops) {
+                    val selectedFiles = statusTab.selectedEntries(s.showHidden)
+                    StatusSlice(
+                        itemCount = statusVisible.entries.size,
+                        selectedCount = selectedFiles.size,
+                        selectedFileBytes = selectedFiles.filter { !it.isDir }.sumOf { it.size },
+                        selectionHasFiles = selectedFiles.any { !it.isDir },
+                        searching = statusTab.searching,
+                        ops = s.ops,
+                    )
+                }
                 Box(Modifier.trackContentAuxFocus("status_bar")) {
-                    StatusBar(vm, s)
+                    StatusBar(vm, statusSlice)
                 }
             }
         }
@@ -267,11 +287,42 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
 }
 
 /** Pin, star, and color-tag badges shown next to an item's name. */
+/** Everything a file row or grid cell shows about its own state. Equal unless that row's look changes. */
+@Immutable
+internal data class RowLook(
+    val selected: Boolean,
+    val focused: Boolean,
+    val cut: Boolean,
+    val subtitle: String?,
+    val starred: Boolean,
+    val pinned: Boolean,
+    val tags: Set<ColorTag>,
+)
+
+/** The visible Details columns and their widths in dp (already scaled by the font scale), worked out once per list. */
+@Immutable
+internal data class DetailsColumns(val columns: List<SortKey>, val widths: List<Dp>)
+
+private fun rowLook(s: AppState, e: FileEntry, selected: Boolean, focused: Boolean, subtitle: String?, cutPaths: Set<String>) = RowLook(
+    selected = selected,
+    focused = focused,
+    cut = e.path in cutPaths,
+    subtitle = subtitle,
+    starred = s.marks.isStarred(e.path),
+    pinned = e.path in s.pins,
+    tags = s.marks.tagsOf(e.path),
+)
+
+/** The paths on the clipboard to be moved: shown dimmed. */
 @Composable
-fun MarkBadges(s: AppState, path: String, modifier: Modifier = Modifier, dot: Dp = 8.dp, showStar: Boolean = true, showTags: Boolean = true) {
-    val starred = showStar && s.marks.isStarred(path)
-    val pinned = showStar && path in s.pins
-    val tags = if (showTags) s.marks.tagsOf(path).sortedBy { it.ordinal } else emptyList()
+private fun rememberCutPaths(s: AppState): Set<String> =
+    remember(s.clipboard) { if (s.clipboard?.cut == true) s.clipboard.paths.toHashSet() else emptySet() }
+
+@Composable
+internal fun MarkBadges(look: RowLook, modifier: Modifier = Modifier, dot: Dp = 8.dp, showStar: Boolean = true, showTags: Boolean = true) {
+    val starred = showStar && look.starred
+    val pinned = showStar && look.pinned
+    val tags = if (showTags) look.tags.sortedBy { it.ordinal } else emptyList()
     if (!starred && !pinned && tags.isEmpty()) return
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (pinned) Icon(androidx.compose.material.icons.Icons.Filled.PushPin, "Pinned", Modifier.size(dot + 6.dp), tint = MaterialTheme.colorScheme.primary)
@@ -430,6 +481,7 @@ private fun EmptyView(vm: BrowserViewModel, s: AppState, tab: TabState) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries: List<FileEntry>, active: Boolean) {
     val menu = LocalMenu.current
@@ -437,9 +489,14 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
     val focusCoord = LocalFocusCoordinator.current
     val rb = remember(tab.id, tab.viewMode) { RubberBandState() }
     val scrolls = remember { ScrollStates() }
-    val listState = scrolls.lists.getOrPut(tab.id) { LazyListState() }
-    val gridState = scrolls.grids.getOrPut(tab.id) { LazyGridState() }
+    val listState = scrolls.lists.getOrPut(tab.id) { LazyListState(RowCacheWindow) }
+    val gridState = scrolls.grids.getOrPut(tab.id) { LazyGridState(RowCacheWindow) }
+    // The Settings benchmark scrolls the visible list.
+    SideEffect { if (active) { BenchmarkTargets.list = listState; BenchmarkTargets.grid = gridState } }
     val visiblePaths = remember(entries) { entries.mapTo(HashSet(entries.size)) { it.path } }
+    val cutPaths = rememberCutPaths(s)
+    val gridCellPx = with(density) { s.gridSize.dp.roundToPx() }
+    val showParentPath = tab.searchResults != null || (FsPath.isCollection(tab.path) && tab.path != FsPath.RECENTS_ROOT)
     val uiPrefs = LocalUiPrefs.current
     val smoothWheel = uiPrefs.animates(AnimationKind.SmoothScroll)
 
@@ -522,7 +579,9 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                             GridCells.Adaptive(cell), Modifier.fillMaxSize().wheelScroll(gridState, uiPrefs.wheelRows, smoothWheel), gridState,
                             contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 16.dp, bottom = 96.dp),
                         ) {
-                            items(entries, key = { it.path }) { e -> GridCell(vm, s, tab, e, rb, isRovingTarget = active && e.path == rovingPath) }
+                            items(entries, key = { it.path }) { e ->
+                                GridCell(vm, tab.id, e, rowLook(s, e, e.path in tab.selection, e.path == tab.focused, null, cutPaths), gridCellPx, rb, isRovingTarget = active && e.path == rovingPath)
+                            }
                         }
                         MarqueeOverlay(rb)
                     }
@@ -550,8 +609,17 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                                 onDragEnd = { vm.syncFocusToSelection(tab.id, interiorVisibleListPaths(listState)) },
                             ),
                         ) {
+                            // The visible columns are the same for every row: work them out once per list.
+                            val listFontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+                            val listColumns = if (details) {
+                                val columns = visibleColumnsForWidth(s, width, listFontScale)
+                                DetailsColumns(columns, columns.map { (s.columnWidth(it) * listFontScale).dp })
+                            } else null
                             LazyColumn(Modifier.fillMaxSize().wheelScroll(listState, uiPrefs.wheelRows, smoothWheel), listState, contentPadding = PaddingValues(vertical = 4.dp)) {
-                                items(entries, key = { it.path }) { e -> EntryRow(vm, s, tab, e, rb, details, width, isRovingTarget = active && e.path == rovingPath) }
+                                items(entries, key = { it.path }) { e ->
+                                    val subtitle = e.subtitle ?: if (showParentPath) FsPath.parent(e.path) else null
+                                    EntryRow(vm, tab.id, e, rowLook(s, e, e.path in tab.selection, e.path == tab.focused, subtitle, cutPaths), listColumns, rb, isRovingTarget = active && e.path == rovingPath)
+                                }
                                 item("filler") { Box(Modifier.fillParentMaxHeightCompat().fillMaxWidth()) }
                             }
                             MarqueeOverlay(rb)
@@ -733,9 +801,9 @@ private fun ColumnDividerHandle(
     resizeCursor: PointerIcon,
 ) {
     val cs = MaterialTheme.colorScheme
+    val handleDesc = stringResource(R.string.column_resize_handle_desc, label)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val handleDesc = stringResource(R.string.column_resize_handle_desc, label)
     val coordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box(
         Modifier.width(COLUMN_DIVIDER_GUTTER).fillMaxHeightCompat()
@@ -865,7 +933,8 @@ private class RowHandleTracker(private val rb: RubberBandState, private val path
 @Composable
 private fun Modifier.entryInteractions(
     vm: BrowserViewModel,
-    tab: TabState,
+    tabId: Long,
+    selected: Boolean,
     e: FileEntry,
     rb: RubberBandState,
     focusShape: Shape,
@@ -877,7 +946,6 @@ private fun Modifier.entryInteractions(
     val touchLongPressSelectsOnly = LocalTouchLongPressSelectsOnly.current
     val haptics = LocalHapticFeedback.current
     val itemFocusRequester = remember { FocusRequester() }
-    val selected = e.path in tab.selection
     DisposableEffect(rb, e.path) {
         onDispose {
             rb.itemBounds.remove(e.path)
@@ -920,14 +988,14 @@ private fun Modifier.entryInteractions(
             e.path,
             paths = {
                 val st = vm.state.value
-                val t = st.tabById(tab.id) ?: st.active
+                val t = st.tabById(tabId) ?: st.active
                 val visibleSel = t.selectedEntries(st.showHidden).map { it.path }
                 (if (e.path in visibleSel) visibleSel else listOf(e.path)).filter { canDragEntry(t, it) }
             },
             onStart = { vm.setSelectionIfNotSelected(e.path) },
             canDrag = { rootPos ->
                 val st = vm.state.value
-                val t = st.tabById(tab.id) ?: st.active
+                val t = st.tabById(tabId) ?: st.active
                 val visibleSel = t.selectedEntries(st.showHidden).mapTo(HashSet()) { it.path }
                 canDragEntry(t, e.path) && (e.path in visibleSel || rb.isOnDragHandle(e.path, rootPos))
             },
@@ -940,7 +1008,7 @@ private fun Modifier.entryInteractions(
             onClick = { ctrl, shift, touch ->
                 if (touch) {
                     val st = vm.state.value
-                    val t = st.tabById(tab.id) ?: st.active
+                    val t = st.tabById(tabId) ?: st.active
                     if (t.selectedEntries(st.showHidden).isNotEmpty()) vm.click(e.path, ctrl = true, shift = false) else vm.open(e)
                 } else {
                     // A mouse click in the list takes keyboard focus out of the sidebar, toolbar or tabs, so Space reaches Quick Look.
@@ -955,7 +1023,7 @@ private fun Modifier.entryInteractions(
             },
             onMiddle = { if (e.isDir) vm.open(e, newTab = true) },
             onLongPress = { off ->
-                handleFileLongPress(vm, tab.id, e, off, menu, touchLongPressSelectsOnly, haptics)
+                handleFileLongPress(vm, tabId, e, off, menu, touchLongPressSelectsOnly, haptics)
             },
         )
 }
@@ -983,40 +1051,35 @@ private fun handleFileLongPress(
 }
 
 @Composable
-private fun EntryRow(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEntry, rb: RubberBandState, details: Boolean, width: Dp, isRovingTarget: Boolean) {
+private fun EntryRow(vm: BrowserViewModel, tabId: Long, e: FileEntry, look: RowLook, columns: DetailsColumns?, rb: RubberBandState, isRovingTarget: Boolean) {
     val cs = MaterialTheme.colorScheme
-    val selected = e.path in tab.selection
-    val focused = e.path == tab.focused
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
+    val details = columns != null
+    val selected = look.selected
+    val focused = look.focused
     val drag = LocalDrag.current
     val dropHover = drag.active && drag.hover == e.path
-    val cut = s.clipboard?.cut == true && e.path in s.clipboard.paths
+    val cut = look.cut
     val tracker = remember(rb, e.path) { RowHandleTracker(rb, e.path) }
-    val sub = e.subtitle ?: if (tab.searchResults != null || (FsPath.isCollection(tab.path) && tab.path != FsPath.RECENTS_ROOT)) FsPath.parent(e.path) else null
+    val sub = look.subtitle
     LaunchedEffect(tracker, sub == null) { if (sub == null) tracker.onSub(null) }
     val bg = when {
         dropHover -> cs.primaryContainer
         selected -> cs.secondaryContainer
         else -> Color.Transparent
     }
-    // Hover fades in and out on its own layer; selection above changes at once.
-    val hoverBg = animatedHoverColor(if (hovered && bg == Color.Transparent) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
     val shape = RoundedCornerShape(if (details) 20.dp else 16.dp)
     val keyboardMode = LocalFocusCoordinator.current.keyboardFocusVisible
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)
             .alpha(if (cut) 0.5f else 1f)
-            .clip(shape).background(bg).background(hoverBg)
+            .clip(shape).background(bg).hoverHighlight(cs.onSurface.copy(alpha = 0.06f), shape, enabled = bg == Color.Transparent)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
-            .hoverable(hover).entryInteractions(vm, tab, e, rb, focusShape = shape, isRovingTarget = isRovingTarget, handleTracker = tracker)
+            .entryInteractions(vm, tabId, selected, e, rb, focusShape = shape, isRovingTarget = isRovingTarget, handleTracker = tracker)
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(e.icon(), null, Modifier.size(22.dp).onGloballyPositioned { tracker.onIcon(it.boundsInRoot()) }, tint = e.tint())
-        val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
-        val visibleCols = if (details) visibleColumnsForWidth(s, width, fontScale) else emptyList()
-        val tagsColVisible = details && SortKey.Tags in visibleCols
+        val tagsColVisible = columns != null && SortKey.Tags in columns.columns
         Column(Modifier.weight(1f).widthIn(min = MIN_NAME_COLUMN_WIDTH_DP.dp).padding(start = 12.dp, end = COLUMN_END_PAD)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1033,7 +1096,7 @@ private fun EntryRow(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
                         tint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
                     )
                 }
-                MarkBadges(s, e.path, Modifier.padding(start = 8.dp), showTags = !tagsColVisible)
+                MarkBadges(look, Modifier.padding(start = 8.dp), showTags = !tagsColVisible)
             }
             if (sub != null) Text(
                 sub,
@@ -1041,13 +1104,13 @@ private fun EntryRow(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (details) {
-            for (col in visibleCols) {
-                val colW = (s.columnWidth(col) * fontScale).dp
+        if (columns != null) {
+            columns.columns.forEachIndexed { columnIndex, col ->
+                val colW = columns.widths[columnIndex]
                 val cellMod = Modifier.width(colW).padding(start = COLUMN_DIVIDER_GUTTER, end = COLUMN_END_PAD)
                 when (col) {
                     SortKey.Modified -> Text(
-                        formatDate(e.modified), cellMod,
+                        remember(e.modified) { formatDate(e.modified) }, cellMod,
                         style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     SortKey.Type -> Text(
@@ -1055,12 +1118,12 @@ private fun EntryRow(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
                         style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     SortKey.Size -> Text(
-                        if (e.isDir) "—" else formatSize(e.size), cellMod,
+                        remember(e.size, e.isDir) { if (e.isDir) "—" else formatSize(e.size) }, cellMod,
                         style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    SortKey.Tags -> Box(cellMod) { MarkBadges(s, e.path, showStar = false) }
+                    SortKey.Tags -> Box(cellMod) { MarkBadges(look, showStar = false) }
                     SortKey.Permissions -> Text(
-                        if (e.mode != 0) FileInfo.posixString(e.mode) else "—", cellMod,
+                        remember(e.mode) { if (e.mode != 0) FileInfo.posixString(e.mode) else "—" }, cellMod,
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     SortKey.Name -> Unit
@@ -1071,15 +1134,13 @@ private fun EntryRow(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
 }
 
 @Composable
-private fun GridCell(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEntry, rb: RubberBandState, isRovingTarget: Boolean) {
+private fun GridCell(vm: BrowserViewModel, tabId: Long, e: FileEntry, look: RowLook, cellPx: Int, rb: RubberBandState, isRovingTarget: Boolean) {
     val cs = MaterialTheme.colorScheme
-    val selected = e.path in tab.selection
-    val focused = e.path == tab.focused
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
+    val selected = look.selected
+    val focused = look.focused
     val drag = LocalDrag.current
     val dropHover = drag.active && drag.hover == e.path
-    val cut = s.clipboard?.cut == true && e.path in s.clipboard.paths
+    val cut = look.cut
     val shape = RoundedCornerShape(16.dp)
     val keyboardMode = LocalFocusCoordinator.current.keyboardFocusVisible
     val bg = when {
@@ -1087,12 +1148,10 @@ private fun GridCell(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
         selected -> cs.secondaryContainer
         else -> Color.Transparent
     }
-    // Hover fades in and out on its own layer; selection above changes at once.
-    val hoverBg = animatedHoverColor(if (hovered && bg == Color.Transparent) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
     Column(
-        Modifier.padding(3.dp).alpha(if (cut) 0.5f else 1f).clip(shape).background(bg).background(hoverBg)
+        Modifier.padding(3.dp).alpha(if (cut) 0.5f else 1f).clip(shape).background(bg).hoverHighlight(cs.onSurface.copy(alpha = 0.06f), shape, enabled = bg == Color.Transparent)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
-            .hoverable(hover).entryInteractions(vm, tab, e, rb, focusShape = shape, isRovingTarget = isRovingTarget).padding(6.dp),
+            .entryInteractions(vm, tabId, selected, e, rb, focusShape = shape, isRovingTarget = isRovingTarget).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -1101,9 +1160,8 @@ private fun GridCell(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
         ) {
             // Thumbnails for local and network/cloud (SMB, NAS, WebDAV, FTP, SAF) images and videos.
             // The cell's real width picks the thumbnail size class, so cached thumbnails can be used.
-            val cellPx = with(LocalDensity.current) { s.gridSize.dp.roundToPx() }
             EntryThumbnail(vm, e, sizePx = cellPx, iconSize = 44.dp, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            MarkBadges(s, e.path, Modifier.align(Alignment.TopEnd).padding(6.dp), dot = 10.dp)
+            MarkBadges(look, Modifier.align(Alignment.TopEnd).padding(6.dp), dot = 10.dp)
         }
         Text(
             e.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
@@ -1112,33 +1170,40 @@ private fun GridCell(vm: BrowserViewModel, s: AppState, tab: TabState, e: FileEn
     }
 }
 
+/** What the status bar shows: it skips recomposition while these are unchanged. [ops] is held by reference. */
+@Immutable
+internal data class StatusSlice(
+    val itemCount: Int,
+    val selectedCount: Int,
+    val selectedFileBytes: Long,
+    val selectionHasFiles: Boolean,
+    val searching: Boolean,
+    val ops: List<OpStatus>,
+)
+
 @Composable
-private fun StatusBar(vm: BrowserViewModel, s: AppState) {
+private fun StatusBar(vm: BrowserViewModel, slice: StatusSlice) {
     val cs = MaterialTheme.colorScheme
-    val tab = s.active
-    val visible = remember(tab.entries, tab.searchResults, tab.recentsFilter, tab.recentsNowMs, s.showHidden) { tab.visible(s.showHidden) }
-    val sel = remember(visible, tab.selection) { visible.filter { it.path in tab.selection } }
-    val itemCountLabel = icuStringResource(R.string.item_count_plural, visible.size)
-    val selectedCountLabel = if (sel.isNotEmpty()) icuStringResource(R.string.selected_count_plural, sel.size) else ""
+    val itemCountLabel = icuStringResource(R.string.item_count_plural, slice.itemCount)
+    val selectedCountLabel = if (slice.selectedCount > 0) icuStringResource(R.string.selected_count_plural, slice.selectedCount) else ""
     val searchingLabel = stringResource(R.string.status_searching)
     val text = buildString {
         append(itemCountLabel)
-        if (sel.isNotEmpty()) {
+        if (slice.selectedCount > 0) {
             append("  •  $selectedCountLabel")
-            val bytes = sel.filter { !it.isDir }.sumOf { it.size }
-            if (sel.any { !it.isDir }) append(" (${formatSize(bytes)})")
+            if (slice.selectionHasFiles) append(" (${formatSize(slice.selectedFileBytes)})")
         }
-        if (tab.searching) append("  •  $searchingLabel")
+        if (slice.searching) append("  •  $searchingLabel")
     }
     val cancelDesc = stringResource(R.string.tooltip_cancel_operation)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val roomForHint = maxWidth > 720.dp && LocalDensity.current.fontScale <= 1.3f
         val compactOp = maxWidth < 520.dp
-        val op = s.ops.firstOrNull()
+        val op = slice.ops.firstOrNull()
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (op == null && sel.isEmpty() && roomForHint) {
+                if (op == null && slice.selectedCount == 0 && roomForHint) {
                     Text(
                         "Space: Quick Look • F3: Split view • Ctrl+K: Commands • F1: Shortcuts",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1150,7 +1215,7 @@ private fun StatusBar(vm: BrowserViewModel, s: AppState) {
                         buildString {
                             append(op.progress.title)
                             if (op.progress.current.isNotEmpty()) append(" ${op.progress.current}")
-                            if (s.ops.size > 1) append("  (+${s.ops.size - 1})")
+                            if (slice.ops.size > 1) append("  (+${slice.ops.size - 1})")
                         },
                         Modifier.widthIn(max = 280.dp).padding(end = 10.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -1172,7 +1237,7 @@ private fun StatusBar(vm: BrowserViewModel, s: AppState) {
                         buildString {
                             append(op.progress.title)
                             if (op.progress.current.isNotEmpty()) append(" ${op.progress.current}")
-                            if (s.ops.size > 1) append("  (+${s.ops.size - 1})")
+                            if (slice.ops.size > 1) append("  (+${slice.ops.size - 1})")
                         },
                         Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -1236,6 +1301,7 @@ private fun MillerColumns(vm: BrowserViewModel, s: AppState, tab: TabState, entr
 private fun AncestorColumn(vm: BrowserViewModel, s: AppState, tab: TabState, dir: String, next: String, cache: HashMap<String, List<FileEntry>>) {
     val uiPrefs = LocalUiPrefs.current
     val menu = LocalMenu.current
+    val cutPaths = rememberCutPaths(s)
     val list by produceState(cache[dir] ?: emptyList(), dir, tab.entries) { value = vm.listForColumn(dir).also { cache[dir] = it } }
     val visible = remember(list, tab.sortKey, tab.sortAsc, s.showHidden) { sortEntries(list.filter { s.showHidden || !it.isHidden }, tab.sortKey, tab.sortAsc) }
     val state = rememberLazyListState()
@@ -1252,7 +1318,7 @@ private fun AncestorColumn(vm: BrowserViewModel, s: AppState, tab: TabState, dir
         ) {
             items(visible, key = { it.path }) { e ->
                 MillerRow(
-                    s, e, highlighted = e.path == next, selected = false, focused = false,
+                    rowLook(s, e, selected = false, focused = false, subtitle = null, cutPaths = cutPaths), e, highlighted = e.path == next,
                     Modifier
                         .keyboardFocusableItem(
                             shape = RoundedCornerShape(10.dp),
@@ -1288,6 +1354,7 @@ private fun CurrentColumn(vm: BrowserViewModel, s: AppState, tab: TabState, entr
     val haptics = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
     val active = s.active.id == tab.id
+    val cutPaths = rememberCutPaths(s)
     val state = rememberLazyListState()
     val visiblePaths = remember(entries) { entries.mapTo(HashSet(entries.size)) { it.path } }
     val rovingPath = remember(entries, tab.focused) {
@@ -1359,7 +1426,7 @@ private fun CurrentColumn(vm: BrowserViewModel, s: AppState, tab: TabState, entr
                                 }
                             }
                             MillerRow(
-                                s, e, highlighted = false, selected = selected, focused = e.path == tab.focused,
+                                rowLook(s, e, selected = selected, focused = e.path == tab.focused, subtitle = null, cutPaths = cutPaths), e, highlighted = false,
                                 Modifier.onGloballyPositioned {
                                     val bounds = rb.recordItemCoordinates(e.path, it)
                                     tracker.onRow(bounds)
@@ -1429,19 +1496,17 @@ private fun CurrentColumn(vm: BrowserViewModel, s: AppState, tab: TabState, entr
 
 @Composable
 private fun MillerRow(
-    s: AppState,
+    look: RowLook,
     e: FileEntry,
     highlighted: Boolean,
-    selected: Boolean,
-    focused: Boolean,
     modifier: Modifier,
     handleTracker: RowHandleTracker? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
     val drag = LocalDrag.current
-    val cut = s.clipboard?.cut == true && e.path in s.clipboard.paths
+    val selected = look.selected
+    val focused = look.focused
+    val cut = look.cut
     val shape = RoundedCornerShape(10.dp)
     val keyboardMode = LocalFocusCoordinator.current.keyboardFocusVisible
     val bg = when {
@@ -1450,13 +1515,11 @@ private fun MillerRow(
         highlighted -> cs.surfaceContainerHighest
         else -> Color.Transparent
     }
-    // Hover fades in and out on its own layer; selection above changes at once.
-    val hoverBg = animatedHoverColor(if (hovered && bg == Color.Transparent) cs.onSurface.copy(alpha = 0.06f) else Color.Transparent)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(min = 48.dp).alpha(if (cut) 0.5f else 1f)
-            .clip(shape).background(bg).background(hoverBg)
+            .clip(shape).background(bg).hoverHighlight(cs.onSurface.copy(alpha = 0.06f), shape, enabled = bg == Color.Transparent)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
-            .hoverable(hover).then(modifier).padding(horizontal = 10.dp, vertical = 4.dp),
+            .then(modifier).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -1475,7 +1538,7 @@ private fun MillerRow(
                 overflow = TextOverflow.Ellipsis, color = if (selected) cs.onSecondaryContainer else cs.onSurface,
             )
         }
-        MarkBadges(s, e.path, Modifier.padding(horizontal = 4.dp), dot = 7.dp)
+        MarkBadges(look, Modifier.padding(horizontal = 4.dp), dot = 7.dp)
         if (e.isDir) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
     }
 }

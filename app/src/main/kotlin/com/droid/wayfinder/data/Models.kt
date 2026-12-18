@@ -208,19 +208,18 @@ data class FileEntry(
     /** True for password-protected entries inside an archive. */
     val isEncrypted: Boolean = false,
 ) {
-    val kind: FileKind get() = if (isDir) FileKind.Folder else FileKind.fromName(name)
-    val extension: String
-        get() {
-            if (isDir) return ""
-            val dot = name.lastIndexOf('.')
-            return if (dot > 0 && dot < name.lastIndex) name.substring(dot + 1) else ""
-        }
-    val typeLabel: String
-        get() = when {
-            isServer -> "Server"
-            isShare -> "Network share"
-            isDir -> "Folder"
-            extension.isNotEmpty() && kind == FileKind.Other -> "${extension.uppercase()} file"
-            else -> kind.label
-        }
+    // Computed once per entry: the sort and every row read them again and again. They aren't part of equals or copy.
+    val extension: String = run {
+        if (isDir) return@run ""
+        val dot = name.lastIndexOf('.')
+        if (dot > 0 && dot < name.lastIndex) name.substring(dot + 1) else ""
+    }
+    val kind: FileKind = if (isDir) FileKind.Folder else FileKind.fromName(name)
+    val typeLabel: String = when {
+        isServer -> "Server"
+        isShare -> "Network share"
+        isDir -> "Folder"
+        extension.isNotEmpty() && kind == FileKind.Other -> "${extension.uppercase()} file"
+        else -> kind.label
+    }
 }

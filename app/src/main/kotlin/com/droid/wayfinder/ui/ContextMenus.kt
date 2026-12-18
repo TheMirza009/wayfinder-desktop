@@ -82,6 +82,7 @@ import androidx.compose.material.icons.outlined.Web
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.Preview
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -280,13 +281,10 @@ private fun ContextMenuItemRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
     val keyboardRing = isKeyboardFocused && LocalFocusCoordinator.current.keyboardFocusVisible
-    val rowBg = when {
-        !entry.enabled -> Color.Transparent
-        hovered || isSubmenuExpanded || isKeyboardFocused -> cs.onSurface.copy(alpha = 0.08f)
-        else -> Color.Transparent
-    }
+    // Pointer hover fades in by itself; an open submenu or keyboard focus shows at once.
+    val rowBg = if (entry.enabled && (isSubmenuExpanded || isKeyboardFocused)) cs.onSurface.copy(alpha = 0.08f) else Color.Transparent
+    val hoverColor = cs.onSurface.copy(alpha = 0.08f)
     val labelColor = if (entry.enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.38f)
     val subColor = if (entry.enabled) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.38f)
     val iconTint = when {
@@ -306,7 +304,6 @@ private fun ContextMenuItemRow(
 
     val clickMod = if (entry.enabled) {
         Modifier
-            .hoverable(interaction)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -324,7 +321,8 @@ private fun ContextMenuItemRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 40.dp)
-            .background(animatedHoverColor(rowBg))
+            .background(rowBg)
+            .hoverHighlight(hoverColor, RectangleShape, enabled = entry.enabled && rowBg == Color.Transparent)
             .then(if (keyboardRing) Modifier.border(1.5.dp, cs.primary, RoundedCornerShape(6.dp)) else Modifier)
             .then(focusMod)
             .then(clickMod)

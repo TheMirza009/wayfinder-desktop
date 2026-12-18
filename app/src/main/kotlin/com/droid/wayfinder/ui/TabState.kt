@@ -8,6 +8,10 @@ import com.droid.wayfinder.data.FsPath
 import com.droid.wayfinder.data.RecentsFilter
 import com.droid.wayfinder.data.SearchFilter
 import com.droid.wayfinder.data.SortKey
+import com.droid.wayfinder.data.TagIndex
+import com.droid.wayfinder.data.VisibleEntries
+import com.droid.wayfinder.data.VisibleEntriesMemo
+import com.droid.wayfinder.data.VisibleKey
 import com.droid.wayfinder.data.ViewMode
 import com.droid.wayfinder.data.sortEntries
 
@@ -38,15 +42,26 @@ data class TabState(
     val canGoBack get() = back.isNotEmpty()
     val canGoForward get() = forward.isNotEmpty()
 
-    fun visible(showHidden: Boolean, now: Long = recentsNowMs): List<FileEntry> {
-        val effectiveNow = if (now != 0L) now else entries.maxOfOrNull { it.modified } ?: 0L
-        val base = when {
-            searchResults != null -> searchResults
-            path == FsPath.RECENTS_ROOT -> entries.filter { recentsFilter.matches(it, effectiveNow) }
-            else -> entries
+    /** The filtered, sorted listing. The result is remembered, so selection and focus changes don't sort again. */
+    fun visibleEntries(showHidden: Boolean, now: Long = recentsNowMs): VisibleEntries {
+        val recents = searchResults == null && path == FsPath.RECENTS_ROOT
+        val base = searchResults ?: entries
+        val effectiveNow = when {
+            !recents -> 0L
+            now != 0L -> now
+            else -> entries.maxOfOrNull { it.modified } ?: 0L
         }
-        return sortEntries(base.filter { showHidden || !it.isHidden }, sortKey, sortAsc)
+        val key = VisibleKey(
+            base, sortKey, sortAsc, showHidden, recentsFilter.takeIf { recents }, effectiveNow,
+            TagIndex.marks.takeIf { sortKey == SortKey.Tags },
+        )
+        VisibleEntriesMemo.get(key)?.let { return it }
+        val filtered = if (recents) base.filter { recentsFilter.matches(it, effectiveNow) } else base
+        return VisibleEntries(sortEntries(filtered.filter { showHidden || !it.isHidden }, sortKey, sortAsc))
+            .also { VisibleEntriesMemo.put(key, it) }
     }
+
+    fun visible(showHidden: Boolean, now: Long = recentsNowMs): List<FileEntry> = visibleEntries(showHidden, now).entries
 
     fun navigatedTo(newPath: String): TabState =
         if (newPath == path) copy(selection = emptySet(), anchor = null, focused = null, query = "", searchResults = null)
@@ -71,11 +86,12 @@ data class TabState(
 
     /** Windows/Finder-style click selection. */
     fun clicked(target: String, ctrl: Boolean, shift: Boolean, showHidden: Boolean): TabState {
-        val list = visible(showHidden).map { it.path }
+        val visible = visibleEntries(showHidden)
+        val list = visible.paths
         return when {
-            shift && anchor != null && anchor in list -> {
-                val a = list.indexOf(anchor)
-                val b = list.indexOf(target)
+            shift && anchor != null && visible.indexOf(anchor) >= 0 -> {
+                val a = visible.indexOf(anchor)
+                val b = visible.indexOf(target)
                 val range = list.subList(minOf(a, b), maxOf(a, b) + 1).toSet()
                 copy(selection = if (ctrl) selection + range else range, focused = target)
             }
@@ -89,15 +105,16 @@ data class TabState(
 
     /** Keyboard navigation: move focus by [delta] items; optionally extend the selection. */
     fun moveFocus(delta: Int, extend: Boolean, keepSelection: Boolean, showHidden: Boolean): TabState {
-        val list = visible(showHidden).map { it.path }
+        val visible = visibleEntries(showHidden)
+        val list = visible.paths
         if (list.isEmpty()) return this
-        val cur = focused?.let { list.indexOf(it) } ?: -1
+        val cur = visible.indexOf(focused)
         val next = (if (cur < 0) (if (delta > 0) 0 else list.lastIndex) else cur + delta).coerceIn(0, list.lastIndex)
         val t = list[next]
         return when {
             extend -> {
                 val anc = anchor ?: focused ?: t
-                val a = list.indexOf(anc).coerceAtLeast(0)
+                val a = visible.indexOf(anc).coerceAtLeast(0)
                 copy(selection = list.subList(minOf(a, next), maxOf(a, next) + 1).toSet(), anchor = anc, focused = t)
             }
             keepSelection -> copy(focused = t)
@@ -106,14 +123,27 @@ data class TabState(
     }
 
     fun selectAll(showHidden: Boolean): TabState {
-        val list = visible(showHidden).map { it.path }
+        val list = visibleEntries(showHidden).paths
         return copy(selection = list.toSet(), anchor = list.firstOrNull(), focused = focused ?: list.firstOrNull())
     }
 
     fun invertSelection(showHidden: Boolean): TabState {
-        val list = visible(showHidden).map { it.path }.toSet()
+        val list = visibleEntries(showHidden).paths.toSet()
         return copy(selection = list - selection)
     }
 
-    fun selectedEntries(showHidden: Boolean): List<FileEntry> = visible(showHidden).filter { it.path in selection }
+    fun selectedEntries(showHidden: Boolean): List<FileEntry> {
+        val visible = visibleEntries(showHidden)
+        // A small selection in a big folder: look the paths up instead of scanning every entry.
+        if (selection.size * SMALL_SELECTION_RATIO < visible.entries.size) {
+            return selection.map { visible.indexOf(it) }.filter { it >= 0 }.sorted().map { visible.entries[it] }
+        }
+        return visible.entries.filter { it.path in selection }
+    }
+
+    private companion object {
+        // ── Control Panel ──────────────────────────────────────────────────
+        /** A selection this many times smaller than the folder is looked up by path rather than found by scanning. */
+        const val SMALL_SELECTION_RATIO = 8
+    }
 }

@@ -88,6 +88,8 @@ sealed interface Dialog {
     data class BatchRename(val dir: String, val items: List<FileEntry>, val existing: List<String>) : Dialog
     /** App version, Apache-2.0 license summary, and bundled open-source third-party notices. */
     data object About : Dialog
+    /** The finished Settings benchmark, with buttons to save it. */
+    data class BenchmarkResult(val report: com.droid.wayfinder.data.BenchmarkReport) : Dialog
     /** Unified Settings modal/sheet (`Ctrl+,`), opening at [initialSection]. */
     data class Settings(
         val initialSection: com.droid.wayfinder.data.SettingsSection = com.droid.wayfinder.data.SettingsSection.Integrations,
@@ -129,6 +131,8 @@ data class AppState(
     val tree: TreeState = TreeState(),
     val ops: List<OpStatus> = emptyList(),
     val dialog: Dialog? = null,
+    /** Set while the Settings benchmark runs. */
+    val benchmark: BenchmarkProgress? = null,
     val addressEditing: Boolean = false,
     val textFocus: Boolean = false,
     val canUndo: Boolean = false,

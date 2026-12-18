@@ -922,6 +922,7 @@ fun AppRoot(vm: BrowserViewModel) {
             }
             MenuHost(menu)
             Dialogs(vm, s)
+            BenchmarkRunning(vm, s, Modifier.align(Alignment.BottomCenter))
             SnackbarHost(
                 hostState = snackbar,
                 modifier = Modifier

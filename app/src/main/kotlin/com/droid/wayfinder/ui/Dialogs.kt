@@ -184,6 +184,7 @@ fun Dialogs(vm: BrowserViewModel, s: AppState) {
         is Dialog.BatchRename -> BatchRenameDialog(d, vm::dismissDialog) { plan -> vm.batchRename(d.dir, plan) }
         Dialog.About -> AboutDialog(vm::dismissDialog)
         is Dialog.Settings -> SettingsDialog(vm, s, d.initialSection)
+        is Dialog.BenchmarkResult -> BenchmarkResultDialog(vm, d.report, vm::dismissDialog)
     }
 }
 

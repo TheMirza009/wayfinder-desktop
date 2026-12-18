@@ -208,7 +208,7 @@ fun Toolbar(
         )
         val selectedEntries = remember(tab.entries, tab.searchResults, tab.recentsFilter, tab.recentsNowMs, tab.selection, s.showHidden) {
             if (tab.selection.isEmpty()) emptyList()
-            else tab.visible(s.showHidden).filter { it.path in tab.selection }
+            else tab.selectedEntries(s.showHidden)
         }
         val showRecentsFilterRow = tab.query.isBlank() && tab.path == FsPath.RECENTS_ROOT && !showExpandedCompactAddress
         val hasSubFilterRow = tab.query.isNotBlank() || showRecentsFilterRow

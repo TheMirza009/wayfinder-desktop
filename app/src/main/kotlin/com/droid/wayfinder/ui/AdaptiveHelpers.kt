@@ -52,6 +52,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -248,7 +250,7 @@ fun VerticalScrollbar(
     tag: String = "list",
 ) {
     val scope = rememberCoroutineScope()
-    val metrics by remember(state) {
+    val metrics = remember(state) {
         derivedStateOf {
             val info = state.layoutInfo
             val visible = info.visibleItemsInfo
@@ -266,8 +268,8 @@ fun VerticalScrollbar(
         }
     }
     VerticalScrollbarTrack(
-        metrics = metrics,
-        isScrollInProgress = state.isScrollInProgress,
+        metrics = { metrics.value },
+        isScrollInProgress = { state.isScrollInProgress },
         modifier = modifier,
         tag = tag,
         onScrubToFraction = { targetFraction ->
@@ -289,7 +291,7 @@ fun VerticalScrollbar(
 ) {
     val scope = rememberCoroutineScope()
     val currentSpan by rememberUpdatedState(spanCount.coerceAtLeast(1))
-    val metrics by remember(state) {
+    val metrics = remember(state) {
         derivedStateOf {
             val info = state.layoutInfo
             val visible = info.visibleItemsInfo
@@ -308,8 +310,8 @@ fun VerticalScrollbar(
         }
     }
     VerticalScrollbarTrack(
-        metrics = metrics,
-        isScrollInProgress = state.isScrollInProgress,
+        metrics = { metrics.value },
+        isScrollInProgress = { state.isScrollInProgress },
         modifier = modifier,
         tag = tag,
         onScrubToFraction = { targetFraction ->
@@ -329,7 +331,7 @@ fun VerticalScrollbar(
     tag: String = "scroll",
 ) {
     val scope = rememberCoroutineScope()
-    val metrics by remember(state) {
+    val metrics = remember(state) {
         derivedStateOf {
             val max = state.maxValue
             val vp = state.viewportSize
@@ -346,8 +348,8 @@ fun VerticalScrollbar(
         }
     }
     VerticalScrollbarTrack(
-        metrics = metrics,
-        isScrollInProgress = state.isScrollInProgress,
+        metrics = { metrics.value },
+        isScrollInProgress = { state.isScrollInProgress },
         modifier = modifier,
         tag = tag,
         onScrubToFraction = { targetFraction ->
@@ -408,7 +410,8 @@ fun HorizontalScrollbar(
     var trackWidthPx by remember { mutableIntStateOf(0) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
-    val metrics by remember(state) {
+    // The metrics change on every scroll frame: they are read only in layout and in handlers, never in composition.
+    val metrics = remember(state) {
         derivedStateOf {
             val max = state.maxValue
             val vp = state.viewportSize
@@ -425,8 +428,11 @@ fun HorizontalScrollbar(
         }
     }
 
-    LaunchedEffect(state.isScrollInProgress, state.value) {
-        if (state.isScrollInProgress) {
+    val visible by remember(state) { derivedStateOf { metrics.value.visible } }
+    val scrolling by remember(state) { derivedStateOf { state.isScrollInProgress } }
+
+    LaunchedEffect(scrolling) {
+        if (scrolling) {
             recentlyScrolled = true
         } else if (recentlyScrolled) {
             delay(1_200L)
@@ -434,20 +440,20 @@ fun HorizontalScrollbar(
         }
     }
 
-    if (!metrics.visible) return
-    val active = hovered || dragging || state.isScrollInProgress || recentlyScrolled
-    val alpha by animateFloatAsState(if (active) 0.90f else 0.45f, animationSpec = tween(160), label = "hScrollbarAlpha")
+    if (!visible) return
+    val active = hovered || dragging || scrolling || recentlyScrolled
+    val alpha = animateFloatAsState(if (active) 0.90f else 0.45f, animationSpec = tween(160), label = "hScrollbarAlpha")
     val minThumbPx = with(density) { 32.dp.roundToPx() }
-    val thumbWidthPx = if (trackWidthPx > 0) {
-        (trackWidthPx * metrics.thumbFraction).roundToInt().coerceIn(minThumbPx.coerceAtMost(trackWidthPx), trackWidthPx)
-    } else {
-        minThumbPx
+    val thumbWidthPx = {
+        if (trackWidthPx > 0) {
+            (trackWidthPx * metrics.value.thumbFraction).roundToInt().coerceIn(minThumbPx.coerceAtMost(trackWidthPx), trackWidthPx)
+        } else {
+            minThumbPx
+        }
     }
-    val travelPx = (trackWidthPx - thumbWidthPx).coerceAtLeast(0)
     // Note: Modifier.offset { IntOffset(x, y) } is already RTL-aware (shifts Start -> End in both LTR and RTL),
     // whereas pointer drag deltas in detectHorizontalDragGestures are physical screen pixels (+x = rightward).
-    val thumbOffsetX = (travelPx * metrics.offsetFraction).roundToInt()
-    val currentOffsetFraction by rememberUpdatedState(metrics.offsetFraction)
+    val thumbOffsetX = { ((trackWidthPx - thumbWidthPx()).coerceAtLeast(0) * metrics.value.offsetFraction).roundToInt() }
 
     Box(
         modifier
@@ -458,9 +464,9 @@ fun HorizontalScrollbar(
             .hoverable(hover)
             .pointerInput(tag, "tap") {
                 detectTapGestures { offset ->
-                    val denom = (trackWidthPx - thumbWidthPx).coerceAtLeast(1)
+                    val denom = (trackWidthPx - thumbWidthPx()).coerceAtLeast(1)
                     val physX = if (currentIsRtl) trackWidthPx - offset.x else offset.x
-                    val frac = ((physX - thumbWidthPx / 2f) / denom).coerceIn(0f, 1f)
+                    val frac = ((physX - thumbWidthPx() / 2f) / denom).coerceIn(0f, 1f)
                     val targetPx = (frac * state.maxValue).roundToInt().coerceIn(0, state.maxValue)
                     scope.launch { state.scrollTo(targetPx) }
                 }
@@ -469,13 +475,13 @@ fun HorizontalScrollbar(
                 detectHorizontalDragGestures(
                     onDragStart = {
                         dragging = true
-                        dragFraction = currentOffsetFraction
+                        dragFraction = metrics.value.offsetFraction
                     },
                     onDragEnd = { dragging = false },
                     onDragCancel = { dragging = false },
                 ) { change, dragAmount ->
                     change.consume()
-                    val denom = (trackWidthPx - thumbWidthPx).coerceAtLeast(1)
+                    val denom = (trackWidthPx - thumbWidthPx()).coerceAtLeast(1)
                     val signedDrag = if (currentIsRtl) -dragAmount else dragAmount
                     dragFraction = (dragFraction + signedDrag / denom).coerceIn(0f, 1f)
                     val targetPx = (dragFraction * state.maxValue).roundToInt().coerceIn(0, state.maxValue)
@@ -486,10 +492,14 @@ fun HorizontalScrollbar(
     ) {
         Box(
             Modifier
-                .offset { IntOffset(thumbOffsetX, 0) }
-                .width(with(density) { thumbWidthPx.toDp() })
-                .height(if (hovered || dragging) 8.dp else 6.dp)
-                .alpha(alpha)
+                .offset { IntOffset(thumbOffsetX(), 0) }
+                .layout { measurable, constraints ->
+                    val w = thumbWidthPx()
+                    val h = (if (hovered || dragging) 8.dp else 6.dp).roundToPx()
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) { placeable.place(0, 0) }
+                }
+                .graphicsLayer { this.alpha = alpha.value }
                 .clip(RoundedCornerShape(4.dp))
                 .background(if (hovered || dragging) cs.primary else cs.onSurfaceVariant)
                 .testTag(SCROLLBAR_THUMB_TAG_PREFIX + tag),
@@ -499,13 +509,15 @@ fun HorizontalScrollbar(
 
 @Composable
 private fun VerticalScrollbarTrack(
-    metrics: ScrollbarMetrics,
-    isScrollInProgress: Boolean,
+    metrics: () -> ScrollbarMetrics,
+    isScrollInProgress: () -> Boolean,
     modifier: Modifier,
     tag: String,
     onScrubToFraction: (Float) -> Unit,
 ) {
-    if (!metrics.visible) return
+    // The metrics change on every scroll frame: they are read only in layout and in handlers, never in composition.
+    val visible by remember { derivedStateOf { metrics().visible } }
+    if (!visible) return
     val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val hover = remember { MutableInteractionSource() }
@@ -515,8 +527,9 @@ private fun VerticalScrollbarTrack(
     var trackHeightPx by remember { mutableIntStateOf(0) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(isScrollInProgress, metrics.offsetFraction) {
-        if (isScrollInProgress) {
+    val scrolling by remember { derivedStateOf { isScrollInProgress() } }
+    LaunchedEffect(scrolling) {
+        if (scrolling) {
             recentlyScrolled = true
         } else if (recentlyScrolled) {
             delay(1_200L)
@@ -524,17 +537,17 @@ private fun VerticalScrollbarTrack(
         }
     }
 
-    val active = hovered || dragging || isScrollInProgress || recentlyScrolled
-    val alpha by animateFloatAsState(if (active) 0.90f else 0.45f, animationSpec = tween(160), label = "vScrollbarAlpha")
+    val active = hovered || dragging || scrolling || recentlyScrolled
+    val alpha = animateFloatAsState(if (active) 0.90f else 0.45f, animationSpec = tween(160), label = "vScrollbarAlpha")
     val minThumbPx = with(density) { 32.dp.roundToPx() }
-    val thumbHeightPx = if (trackHeightPx > 0) {
-        (trackHeightPx * metrics.thumbFraction).roundToInt().coerceIn(minThumbPx.coerceAtMost(trackHeightPx), trackHeightPx)
-    } else {
-        minThumbPx
+    val thumbHeightPx = {
+        if (trackHeightPx > 0) {
+            (trackHeightPx * metrics().thumbFraction).roundToInt().coerceIn(minThumbPx.coerceAtMost(trackHeightPx), trackHeightPx)
+        } else {
+            minThumbPx
+        }
     }
-    val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0)
-    val thumbOffsetY = (travelPx * metrics.offsetFraction).roundToInt()
-    val currentOffsetFraction by rememberUpdatedState(metrics.offsetFraction)
+    val thumbOffsetY = { ((trackHeightPx - thumbHeightPx()).coerceAtLeast(0) * metrics().offsetFraction).roundToInt() }
     val onScrub by rememberUpdatedState(onScrubToFraction)
 
     Box(
@@ -547,8 +560,8 @@ private fun VerticalScrollbarTrack(
             .hoverable(hover)
             .pointerInput(tag, "tap") {
                 detectTapGestures { offset ->
-                    val denom = (trackHeightPx - thumbHeightPx).coerceAtLeast(1)
-                    val frac = ((offset.y - thumbHeightPx / 2f) / denom).coerceIn(0f, 1f)
+                    val denom = (trackHeightPx - thumbHeightPx()).coerceAtLeast(1)
+                    val frac = ((offset.y - thumbHeightPx() / 2f) / denom).coerceIn(0f, 1f)
                     onScrub(frac)
                 }
             }
@@ -556,13 +569,13 @@ private fun VerticalScrollbarTrack(
                 detectVerticalDragGestures(
                     onDragStart = {
                         dragging = true
-                        dragFraction = currentOffsetFraction
+                        dragFraction = metrics().offsetFraction
                     },
                     onDragEnd = { dragging = false },
                     onDragCancel = { dragging = false },
                 ) { change, dragAmount ->
                     change.consume()
-                    val denom = (trackHeightPx - thumbHeightPx).coerceAtLeast(1)
+                    val denom = (trackHeightPx - thumbHeightPx()).coerceAtLeast(1)
                     dragFraction = (dragFraction + dragAmount / denom).coerceIn(0f, 1f)
                     onScrub(dragFraction)
                 }
@@ -571,10 +584,14 @@ private fun VerticalScrollbarTrack(
     ) {
         Box(
             Modifier
-                .offset { IntOffset(0, thumbOffsetY) }
-                .width(if (hovered || dragging) 8.dp else 6.dp)
-                .height(with(density) { thumbHeightPx.toDp() })
-                .alpha(alpha)
+                .offset { IntOffset(0, thumbOffsetY()) }
+                .layout { measurable, constraints ->
+                    val w = (if (hovered || dragging) 8.dp else 6.dp).roundToPx()
+                    val h = thumbHeightPx()
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) { placeable.place(0, 0) }
+                }
+                .graphicsLayer { this.alpha = alpha.value }
                 .clip(RoundedCornerShape(4.dp))
                 .background(if (hovered || dragging) cs.primary else cs.onSurfaceVariant)
                 .testTag(SCROLLBAR_THUMB_TAG_PREFIX + tag),

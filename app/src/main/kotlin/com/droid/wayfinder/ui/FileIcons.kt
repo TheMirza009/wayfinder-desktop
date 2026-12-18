@@ -131,20 +131,29 @@ fun pinIcon(path: String, isKnownFile: Boolean = false): ImageVector {
 
 fun rootIcon(removable: Boolean): ImageVector = if (removable) Icons.Outlined.SdCard else Icons.Outlined.Laptop
 
+/** One set of date formatters per thread and locale: creating them is far slower than formatting a date. */
+private class DateFormats(val locale: Locale) {
+    val sameYear: com.ibm.icu.text.DateFormat? =
+        runCatching { com.ibm.icu.text.DateFormat.getInstanceForSkeleton("MMMdjm", locale) }.getOrNull()
+    val sameYearFallback: DateFormat = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
+    val otherYear: DateFormat = DateFormat.getDateInstance(DateFormat.MEDIUM, locale)
+    val calendar: Calendar = Calendar.getInstance(locale)
+}
+
+private val dateFormats = ThreadLocal<DateFormats>()
+
 fun formatDate(ms: Long, locale: Locale = Locale.getDefault()): String {
     if (ms <= 0) return ""
-    val d = Date(ms)
-    val now = Calendar.getInstance(locale)
-    val c = Calendar.getInstance(locale).apply { time = d }
-    val sameYear = now.get(Calendar.YEAR) == c.get(Calendar.YEAR)
-    return if (sameYear) {
-        runCatching {
-            com.ibm.icu.text.DateFormat.getInstanceForSkeleton("MMMdjm", locale).format(d)
-        }.getOrElse {
-            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale).format(d)
-        }
+    val formats = dateFormats.get()?.takeIf { it.locale == locale } ?: DateFormats(locale).also(dateFormats::set)
+    val calendar = formats.calendar
+    calendar.timeInMillis = System.currentTimeMillis()
+    val thisYear = calendar.get(Calendar.YEAR)
+    calendar.timeInMillis = ms
+    val date = Date(ms)
+    return if (calendar.get(Calendar.YEAR) == thisYear) {
+        runCatching { formats.sameYear?.format(date) }.getOrNull() ?: formats.sameYearFallback.format(date)
     } else {
-        DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(d)
+        formats.otherYear.format(date)
     }
 }
 

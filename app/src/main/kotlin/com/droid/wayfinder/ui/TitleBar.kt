@@ -45,7 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +83,7 @@ import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -164,7 +167,8 @@ fun TitleBar(
             val addBtn = 48.dp
             val animateTabs = LocalUiPrefs.current.animates(AnimationKind.Tabs)
             val tabWTarget = ((maxWidth - addBtn - TabDividerSlot - TabFlare * 2 - 4.dp) / s.tabs.size.coerceAtLeast(1)).coerceIn(76.dp, 220.dp)
-            val tabW = animateDpAsState(tabWTarget, if (animateTabs) MaterialTheme.motionScheme.defaultSpatialSpec() else snap(), label = "tabW").value.coerceAtLeast(0.dp)
+            // Read only in layout and in handlers, so the strip doesn't recompose on every frame of the width animation.
+            val tabW = animateDpAsState(tabWTarget, if (animateTabs) MaterialTheme.motionScheme.defaultSpatialSpec() else snap(), label = "tabW")
             // Closed tabs stay as ghosts while they shrink away.
             val ghosts = remember { GhostTracker<TabState> { it.id.toString() } }
             val ghostVersion = remember { mutableIntStateOf(0) }
@@ -212,7 +216,7 @@ fun TitleBar(
                             ghostsBefore++
                             androidx.compose.runtime.key(tab.id) {
                                 // Width is frozen at the moment of closing: the other tabs widen at the same time.
-                                val closedWidth = remember { tabW }
+                                val closedWidth = remember { Snapshot.withoutReadObservation { tabW.value.coerceAtLeast(0.dp) } }
                                 val looked = remember { lookedSelected[tab.id] == true }
                                 val shrink = remember { Animatable(1f) }
                                 val fade = remember { Animatable(1f) }
@@ -259,7 +263,7 @@ fun TitleBar(
                                 vm = vm,
                                 s = s,
                                 tab = tab,
-                                width = tabW,
+                                width = { tabW.value.coerceAtLeast(0.dp) },
                                 visualIndex = index,
                                 logicalIndex = index,
                                 ghostsBefore = ghostsBefore,
@@ -292,7 +296,6 @@ fun TitleBar(
                         .background(cs.outlineVariant),
                 )
                 val addHover = remember { MutableInteractionSource() }
-                val addHovered by addHover.collectIsHoveredAsState()
                 val newTabDesc = stringResource(R.string.palette_new_tab)
                 val newTabTooltip = stringResource(R.string.tooltip_new_tab)
                 ActionTooltip(newTabTooltip) {
@@ -316,7 +319,7 @@ fun TitleBar(
                     ) {
                         Box(
                             Modifier.offset(y = TabTopGap / 2).size(32.dp).clip(CircleShape)
-                                .background(animatedHoverColor(if (addHovered) cs.onSurface.copy(alpha = 0.12f) else Color.Transparent)),
+                                .hoverHighlight(cs.onSurface.copy(alpha = 0.12f), CircleShape, source = addHover),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Add, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant)
@@ -354,7 +357,7 @@ private fun TabItem(
     vm: BrowserViewModel,
     s: AppState,
     tab: TabState,
-    width: Dp,
+    width: () -> Dp,
     visualIndex: Int,
     logicalIndex: Int,
     ghostsBefore: Int = 0,
@@ -389,19 +392,12 @@ private fun TabItem(
 
     val selected = tab.id == s.activeId
     val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
     val drag = LocalDrag.current
     val dropHover = drag.hover == tab.path && drag.active
     // The active tab is drawn with Chrome's outline (chromeTabPath); other tabs show a pill on hover or drop.
     val activeLook = (selected || isBeingDraggedInStrip) && !dropHover
     val activeColor = cs.surfaceContainerLow
-    val pillColor = animatedHoverColor(
-        when {
-            dropHover -> cs.primaryContainer
-            hovered && !selected && !isBeingDraggedInStrip -> cs.onSurface.copy(alpha = 0.08f)
-            else -> Color.Transparent
-        },
-    )
+    val pillColor = if (dropHover) cs.primaryContainer else Color.Transparent
     val shape = RoundedCornerShape(
         topStart = 12.dp,
         topEnd = 12.dp,
@@ -413,8 +409,7 @@ private fun TabItem(
     val tabSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val appear = remember(tab.id) { Animatable(if (animateIn && animateTabs) 0f else 1f) }
     LaunchedEffect(tab.id) { appear.animateTo(1f, tabSpec) }
-    val tabWidthPx = with(density) { width.toPx() }
-    val signedTabWidthPx = if (isRtl) -tabWidthPx else tabWidthPx
+    val tabWidthPx = { with(density) { width().toPx() } }
 
     // Sub-frame-locked sibling slide animation: when another tab swaps across us, immediately compensate
     // in the same composition pass so there is zero 1-frame snap, then spring smoothly to 0f.
@@ -429,8 +424,9 @@ private fun TabItem(
     if (slideTracker.lastIdx != visualIndex) {
         // A close changes the index of later tabs while the ghost already moves them: not a swap, so no compensation.
         val ghostCaused = slideTracker.lastGhosts != ghostsBefore
-        if (!ghostCaused && !isBeingDraggedInStrip && tabWidthPx > 0f) {
-            slideTracker.pendingDeltaPx += (slideTracker.lastIdx - visualIndex) * signedTabWidthPx
+        val swapWidthPx = Snapshot.withoutReadObservation { tabWidthPx() }
+        if (!ghostCaused && !isBeingDraggedInStrip && swapWidthPx > 0f) {
+            slideTracker.pendingDeltaPx += (slideTracker.lastIdx - visualIndex) * (if (isRtl) -swapWidthPx else swapWidthPx)
         } else {
             slideTracker.pendingDeltaPx = 0f
         }
@@ -443,7 +439,7 @@ private fun TabItem(
             slideTracker.pendingDeltaPx = 0f
             slideAnim.snapTo(0f)
         } else if (delta != 0f) {
-            val start = (slideAnim.value + delta).coerceIn(-tabWidthPx * 4f, tabWidthPx * 4f)
+            val start = (slideAnim.value + delta).coerceIn(-tabWidthPx() * 4f, tabWidthPx() * 4f)
             slideTracker.pendingDeltaPx = 0f
             slideAnim.snapTo(start)
             slideAnim.animateTo(
@@ -458,7 +454,6 @@ private fun TabItem(
 
     val currentVm by rememberUpdatedState(vm)
     val currentAppState by rememberUpdatedState(s)
-    val currentTabWidthPx by rememberUpdatedState(tabWidthPx)
     val currentLogicalIndex by rememberUpdatedState(logicalIndex)
     val currentVisibleTabCount by rememberUpdatedState(visibleTabCount)
     val currentIsRtl by rememberUpdatedState(isRtl)
@@ -468,8 +463,13 @@ private fun TabItem(
     var itemOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var closeBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
 
-    val showClose = selected || width >= 116.dp
-    val showIcon = width > if (showClose) 104.dp else 72.dp
+    // Width thresholds: recompose only when one is crossed, not on every frame of the width animation.
+    val roomForClose by remember { derivedStateOf { width() >= 116.dp } }
+    val roomForIconWithClose by remember { derivedStateOf { width() > 104.dp } }
+    val roomForIconAlone by remember { derivedStateOf { width() > 72.dp } }
+    val roomForPadding by remember { derivedStateOf { width() >= 96.dp } }
+    val showClose = selected || roomForClose
+    val showIcon = if (showClose) roomForIconWithClose else roomForIconAlone
     val tabTitle = s.titleOf(tab.path)
     val selectTabLabel = stringResource(R.string.action_select_tab_named, tabTitle)
     val closeTabTooltip = stringResource(R.string.tooltip_close_tab)
@@ -521,7 +521,11 @@ private fun TabItem(
     Box(
         Modifier
             .revealFraction({ appear.value }, vertical = false)
-            .width(width)
+            .layout { measurable, constraints ->
+                val w = width().roundToPx()
+                val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                layout(w, placeable.height) { placeable.place(0, 0) }
+            }
             .heightIn(min = 48.dp)
             .fillMaxHeight()
             .zIndex(if (isBeingDraggedInStrip) 10f else if (slideAnim.isRunning) 2f else if (selected) 1f else 0f)
@@ -602,7 +606,7 @@ private fun TabItem(
                     if (currentAppState.activeId != tab.id) {
                         currentVm.selectTab(tab.id)
                     }
-                    val grabOffsetInTabPx = down.position.x.coerceIn(0f, currentTabWidthPx.coerceAtLeast(1f))
+                    val grabOffsetInTabPx = down.position.x.coerceIn(0f, tabWidthPx().coerceAtLeast(1f))
                     var lastPointerRoot = toRoot(firstDragChange.position)
                     var autoScrollJob: Job? = null
 
@@ -612,7 +616,7 @@ private fun TabItem(
                         val clampedLeft = TabStripDragMath.clampedDraggedLeftPx(
                             pointerContentX = contentX,
                             grabOffsetPx = grabOffsetInTabPx,
-                            tabWidthPx = currentTabWidthPx,
+                            tabWidthPx = tabWidthPx(),
                             tabCount = count,
                         )
                         currentDragCallback(tab.id, clampedLeft)
@@ -620,7 +624,7 @@ private fun TabItem(
                         if (curIdx >= 0 && count > 1) {
                             val targetIdx = TabStripDragMath.targetReorderIndex(
                                 clampedLeftPx = clampedLeft,
-                                tabWidthPx = currentTabWidthPx,
+                                tabWidthPx = tabWidthPx(),
                                 tabCount = count,
                                 currentIndex = curIdx,
                                 isRtl = currentIsRtl,
@@ -677,7 +681,7 @@ private fun TabItem(
                     TabStripDragMath.draggedTabTranslationPx(
                         clampedLeftPx = activeClampedLeftPx,
                         slotIndex = currentLogicalIndex,
-                        tabWidthPx = currentTabWidthPx,
+                        tabWidthPx = tabWidthPx(),
                         tabCount = currentVisibleTabCount,
                         isRtl = currentIsRtl,
                     )
@@ -701,13 +705,14 @@ private fun TabItem(
                         Modifier.drawBehind { drawPath(chromeTabPath(size, TabFlare.toPx(), TabCorner.toPx()), activeColor) }
                     } else {
                         Modifier.clip(shape).background(pillColor)
+                            .hoverHighlight(cs.onSurface.copy(alpha = 0.08f), shape, enabled = !dropHover && !selected && !isBeingDraggedInStrip, source = hover)
                     },
                 ),
         )
         Row(
             // Same top gap as the tab shape, so the contents are centred in the tab and not in the strip.
             Modifier.fillMaxSize()
-                .padding(top = TabTopGap, start = if (width >= 96.dp) 12.dp else 8.dp, end = if (showClose) 0.dp else 8.dp),
+                .padding(top = TabTopGap, start = if (roomForPadding) 12.dp else 8.dp, end = if (showClose) 0.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showIcon) {
@@ -720,7 +725,6 @@ private fun TabItem(
             )
             if (showClose) {
                 val closeHover = remember { MutableInteractionSource() }
-                val closeHovered by closeHover.collectIsHoveredAsState()
                 DisposableEffect(Unit) {
                     onDispose { closeBoundsInRoot = null }
                 }
@@ -745,7 +749,7 @@ private fun TabItem(
                     ) {
                         Box(
                             Modifier.size(28.dp).clip(CircleShape)
-                                .background(animatedHoverColor(if (closeHovered) cs.onSurface.copy(alpha = 0.14f) else Color.Transparent)),
+                                .hoverHighlight(cs.onSurface.copy(alpha = 0.14f), CircleShape, source = closeHover),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Close, null, Modifier.size(14.dp), tint = cs.onSurfaceVariant)

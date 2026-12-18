@@ -572,15 +572,12 @@ private fun HeaderAction(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
     ActionTooltip(tooltip) {
         Box(
             Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .keyboardFocusableItem(shape = CircleShape, onActivate = { _, _ -> onClick() })
                 .clip(RoundedCornerShape(24.dp))
-                .background(animatedHoverColor(if (hovered) cs.onSurface.copy(alpha = 0.08f) else Color.Transparent))
-                .hoverable(hover)
+                .hoverHighlight(cs.onSurface.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
                 .mouseGestures(contentDesc, role = Role.Button, contentDescription = contentDesc, onClickLabel = contentDesc, onClick = { _, _, _ -> onClick() }),
             contentAlignment = Alignment.Center,
         ) { Icon(icon, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
@@ -755,18 +752,13 @@ private fun SidebarItem(
     }
     // A ghost row is only drawn while it folds away: no focus, hover, ripple or clicks.
     val live = !ghost
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
     val drag = LocalDrag.current
     val dropHover = drag.active && dropPath != null && drag.hover == dropPath
-    val bg = animatedHoverColor(
-        when {
-            dropHover -> cs.primaryContainer
-            selected -> cs.secondaryContainer
-            hovered -> cs.onSurface.copy(alpha = 0.07f)
-            else -> Color.Transparent
-        },
-    )
+    val bg = when {
+        dropHover -> cs.primaryContainer
+        selected -> cs.secondaryContainer
+        else -> Color.Transparent
+    }
     // RIPPLE: the M3 press ripple. mouseGestures handles the click itself; this only watches the primary button.
     val ripples = LocalUiPrefs.current.animates(AnimationKind.Ripple)
     val press = remember { MutableInteractionSource() }
@@ -793,6 +785,7 @@ private fun SidebarItem(
                 onContextMenu = onSecondary,
             ))
             .clip(shape).background(bg)
+            .hoverHighlight(cs.onSurface.copy(alpha = 0.07f), shape, enabled = live && bg == Color.Transparent)
             .then(
                 if (ripples && live) {
                     Modifier
@@ -813,7 +806,7 @@ private fun SidebarItem(
                     Modifier
                 },
             )
-            .then(if (!live) Modifier else Modifier.hoverable(hover).dropTarget(dropPath).mouseGestures(
+            .then(if (!live) Modifier else Modifier.dropTarget(dropPath).mouseGestures(
                 label + depth + dropPath + subtitle.orEmpty(),
                 role = Role.Button,
                 selected = selected,
@@ -845,14 +838,14 @@ private fun SidebarItem(
                         DelayedLoadingIndicator(Modifier.size(18.dp))
                     } else {
                         // The chevron turns to point down as the folder expands.
-                        val chevronTurn by animateFloatAsState(
+                        val chevronTurn = animateFloatAsState(
                             if (expanded) 90f else 0f,
                             MaterialTheme.motionScheme.fastSpatialSpec(),
                             label = "chevron",
                         )
                         Icon(
                             Icons.Outlined.ChevronRight, null,
-                            Modifier.size(18.dp).graphicsLayer { rotationZ = chevronTurn }, tint = cs.onSurfaceVariant,
+                            Modifier.size(18.dp).graphicsLayer { rotationZ = chevronTurn.value }, tint = cs.onSurfaceVariant,
                         )
                     }
                 }

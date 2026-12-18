@@ -32,6 +32,19 @@ internal suspend fun runAotTraining(vm: BrowserViewModel) {
     step { vm.toggleDualPane() }
     step { vm.toggleDualPane() }
     step { vm.selectAll() }
+    // Folder change and back, a tab opened and closed, a tree folder expanded and collapsed, and a page of scrolling by focus.
+    val firstFolder = vm.state.value.active.entries.firstOrNull { it.isDir }
+    if (firstFolder != null) {
+        step { vm.navigate(firstFolder.path) }
+        step { vm.back() }
+    }
+    step { vm.newTab() }
+    step { vm.closeTab(vm.state.value.activeId) }
+    vm.state.value.active.entries.firstOrNull { it.isDir }?.let { folder ->
+        step { vm.toggleTree(folder.path) }
+        step { vm.toggleTree(folder.path) }
+    }
+    repeat(12) { step { vm.moveFocus(1) } }
     // Properties and Open With only read (`gio info`, `gio mime`): no app is launched, no default written.
     val file = vm.state.value.active.entries.firstOrNull { !it.isDir } ?: return
     step { vm.clearSelection() }

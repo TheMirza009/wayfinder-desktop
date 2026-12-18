@@ -845,6 +845,9 @@ private val WheelRowHeight = 48.dp
 /** Time constant of the smooth wheel glide: it covers ~95 % of the distance in 3× this. */
 private const val WHEEL_GLIDE_MS = 40f
 
+/** Longest frame the glide accounts for: after a late frame, the next step isn't bigger (no feedback loop). */
+private const val WHEEL_GLIDE_MAX_FRAME_MS = 17f
+
 /**
  * Mouse-wheel scrolling like Dolphin: each notch moves [rows] rows. Compose's Linux default moves only
  * √(viewport height) px, about 30 px in a tall list. With [smooth], the list glides there, and further notches add
@@ -881,7 +884,8 @@ fun Modifier.wheelScroll(state: ScrollableState, rows: Int, smooth: Boolean): Mo
                             var last = withFrameNanos { it }
                             while (abs(pending[0]) > 0.5f) {
                                 val now = withFrameNanos { it }
-                                val step = pending[0] * (1f - exp(-(now - last) / 1_000_000f / WHEEL_GLIDE_MS))
+                                val frameMs = ((now - last) / 1_000_000f).coerceAtMost(WHEEL_GLIDE_MAX_FRAME_MS)
+                                val step = pending[0] * (1f - exp(-frameMs / WHEEL_GLIDE_MS))
                                 last = now
                                 val moved = scrollBy(step)
                                 // At the top or the bottom: drop what is left.

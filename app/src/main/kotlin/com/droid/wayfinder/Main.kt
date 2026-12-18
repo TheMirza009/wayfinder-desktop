@@ -6,6 +6,7 @@ package com.droid.wayfinder
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material.ripple.RippleAlpha
 import com.droid.wayfinder.data.AnimationKind
 import com.droid.wayfinder.platform.FileDragOut
 import androidx.compose.runtime.Composable
@@ -87,6 +88,9 @@ val LocalWindowCloser = staticCompositionLocalOf<() -> Unit> { {} }
 
 /** Starts a native drag of local files out of the current window. */
 val LocalFileDragOut = staticCompositionLocalOf<(List<String>) -> Unit> { {} }
+
+/** Ripples off: no press wave and no focus or drag layer, but M3 buttons and menu items still show their hover highlight. */
+private val NoRipple = RippleConfiguration(rippleAlpha = RippleAlpha(draggedAlpha = 0f, focusedAlpha = 0f, hoveredAlpha = 0.08f, pressedAlpha = 0f))
 
 private val WINDOW_SIZE = DpSize(1360.dp, 1000.dp)
 
@@ -230,7 +234,7 @@ private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWin
                     // "Click ripples" (or Animations) off: no M3 button draws a ripple either. Inside the theme, so
                     // MaterialTheme can't override it.
                     CompositionLocalProvider(
-                        LocalRippleConfiguration provides if (uiPrefs.animates(AnimationKind.Ripple)) RippleConfiguration() else null,
+                        LocalRippleConfiguration provides if (uiPrefs.animates(AnimationKind.Ripple)) RippleConfiguration() else NoRipple,
                     ) { AppRoot(vm) }
                 }
             }

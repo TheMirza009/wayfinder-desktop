@@ -27,6 +27,9 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.EncodedImageFormat
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.asCoroutineDispatcher
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Image
@@ -42,18 +45,26 @@ private const val MEMORY_CACHE_BYTES = 160L * 1024 * 1024
 private const val LARGE_IMAGE_PIXELS = 12_000_000L
 private const val LARGE_IMAGES_AT_ONCE = 2
 
+/** Decode threads: few, so thumbnails made while scrolling leave CPU time for the UI thread. */
+private const val DECODE_THREADS = 2
+
 /** Large photos need about 100 MB each while decoding. */
 private val largeDecodes = Semaphore(LARGE_IMAGES_AT_ONCE)
 
 /** Sets up the image loader all windows share. Call before the first image is shown. */
 fun installImageLoader() {
-    val threads = maxOf(2, Runtime.getRuntime().availableProcessors() / 2)
+    // Their own daemon threads, apart from Dispatchers.IO that file operations also use.
+    val counter = AtomicInteger()
+    val decodePool = Executors.newFixedThreadPool(DECODE_THREADS) { task ->
+        Thread(task, "thumb-decode-${counter.incrementAndGet()}").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
     SingletonImageLoader.setSafe { context ->
         ImageLoader.Builder(context)
             .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_CACHE_BYTES).build() }
             // Thumbnails are kept on disk by ThumbFetcher, in the cache shared with other file managers.
             .diskCache(null)
-            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(threads))
+            .fetcherCoroutineContext(decodePool)
+            .decoderCoroutineContext(decodePool)
             .components { add(ThumbFetcher.Factory) }
             .build()
     }

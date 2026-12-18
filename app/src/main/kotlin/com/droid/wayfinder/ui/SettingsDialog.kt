@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.ViewHeadline
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -711,7 +712,7 @@ private fun AppearanceSettingsContent(
         )
         if (uiPrefs.animations) {
             // EXPANDING TILE: CHOOSE ANIMATIONS
-            val chevronTurn by animateFloatAsState(
+            val chevronTurn = animateFloatAsState(
                 if (showAnimationKinds) 180f else 0f,
                 MaterialTheme.motionScheme.fastSpatialSpec(),
                 label = "chooseAnimations",
@@ -727,7 +728,7 @@ private fun AppearanceSettingsContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Choose animations", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
-                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = chevronTurn })
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = chevronTurn.value })
             }
             AnimatedVisibility(
                 visible = showAnimationKinds,
@@ -914,6 +915,32 @@ private fun SystemAndAboutSettingsContent(vm: BrowserViewModel, s: AppState) {
             ) {
                 Icon(Icons.Outlined.Keyboard, null, Modifier.size(16.dp))
                 Text("Keyboard shortcuts", Modifier.padding(start = 6.dp))
+            }
+        }
+    }
+
+    SettingsCard(title = "Benchmark", subtitle = "Measure how smoothly Wayfinder scrolls and responds on this computer.") {
+        // BENCHMARK TILE
+        val tileShape = RoundedCornerShape(12.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .focusRing(tileShape)
+                .clip(tileShape)
+                .background(cs.surfaceContainerHighest)
+                .clickable(role = Role.Button, enabled = s.benchmark == null, onClick = vm::startBenchmark)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(Icons.Outlined.Speed, null, Modifier.size(24.dp), tint = cs.primary)
+            Column(Modifier.weight(1f)) {
+                Text("Run benchmark", style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
+                Text(
+                    "Takes about 20 seconds. Scrolls a temporary folder of 3,000 files and times common work; nothing of yours is touched.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                )
             }
         }
     }

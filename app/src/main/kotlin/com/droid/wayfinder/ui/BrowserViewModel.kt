@@ -643,6 +643,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         loadJobs[id] = viewModelScope.launch {
             try {
                 val list = StartupListing.take(path) ?: withContext(Dispatchers.IO) { listAny(path) }
+                withContext(Dispatchers.Default) { primeVisibleEntries(id, path, list) }
                 if (recordRecent && _state.value.tabById(id)?.path == path) {
                     noteRecent(path)
                 }
@@ -666,6 +667,13 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 updateTab(id) { if (it.path == path) it.copy(loading = false, entries = emptyList(), error = TabError(e.message ?: "Couldn't open this folder")) else it }
             }
         }
+    }
+
+    // Sorts a new listing off the UI thread, so the first call from the UI is a cache hit (see VisibleEntriesMemo).
+    private fun primeVisibleEntries(id: Long, path: String, list: List<FileEntry>) {
+        if (path == FsPath.RECENTS_ROOT) return
+        val s = _state.value
+        s.tabById(id)?.copy(path = path, entries = list, searchResults = null)?.visibleEntries(s.showHidden)
     }
 
     internal fun hasCachedRecents(now: Long = System.currentTimeMillis()): Boolean =
@@ -1795,6 +1803,27 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         returnToSettingsSection = null
         showDialog(null)
     }
+
+    // ── Benchmark (Settings → System & About) ─────────────────────────────
+
+    /** Starts the benchmark; BenchmarkHost in AppRoot runs it, because it needs the window's frame clock. */
+    fun startBenchmark() {
+        if (_state.value.benchmark != null) return
+        closeSettings()
+        _state.update { it.copy(benchmark = BenchmarkProgress(0, 8, "Starting")) }
+    }
+
+    fun updateBenchmark(progress: BenchmarkProgress) = _state.update { if (it.benchmark != null) it.copy(benchmark = progress) else it }
+
+    fun finishBenchmark(report: com.droid.wayfinder.data.BenchmarkReport) {
+        _state.update { it.copy(benchmark = null) }
+        showDialog(Dialog.BenchmarkResult(report))
+    }
+
+    /** Stops a running benchmark: BenchmarkHost's effect ends, and the runner puts the tab and view mode back. */
+    fun cancelBenchmark() = _state.update { it.copy(benchmark = null) }
+
+    fun showToast(message: String) = toast(message)
 
     fun sidebarModuleTitle(module: SidebarModule): String = when (module) {
         SidebarModule.OneDrive -> str(com.droid.wayfinder.R.string.onedrive_section)
