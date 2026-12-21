@@ -66,6 +66,7 @@ import com.droid.wayfinder.data.browse.MarqueeMode
 import com.droid.wayfinder.data.browse.MarqueeRect
 import com.droid.wayfinder.data.browse.MarqueeSession
 import com.droid.wayfinder.data.browse.marqueeAutoScrollSpeedPxPerSec
+import com.droid.wayfinder.data.fs.FsPath
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlinx.coroutines.Job
@@ -374,9 +375,12 @@ class DragController {
         if (h != null && p.isNotEmpty()) onDrop(h, p, copy)
     }
 
+    // A folder that already holds every dragged item is skipped, so the drag never offers a move that does nothing.
     private fun hit(at: Offset): String? =
-        targets.values.filter { it.bounds.contains(at) && it.path !in paths }
+        targets.values.filter { it.bounds.contains(at) && it.path !in paths && !holdsAllDragged(it.path) }
             .minByOrNull { it.bounds.width * it.bounds.height }?.path
+
+    private fun holdsAllDragged(dir: String) = paths.isNotEmpty() && paths.all { FsPath.parent(it) == dir }
 }
 
 val LocalDrag = staticCompositionLocalOf { DragController() }

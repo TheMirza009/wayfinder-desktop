@@ -115,6 +115,38 @@ fun PreviewPane(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.details_pane_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    // PIN AND STAR: toggles for the selected item, in the header like a card's actions
+                    sel.singleOrNull()?.let { item ->
+                        val itemInTrash = vm.isInTrash(item.path) || vm.isInTrash(tab.path)
+                        if (!item.isServer && !item.isShare && !FsPath.isZip(item.path) && !FsPath.isVirtual(item.path) && !itemInTrash) {
+                            val pinned = item.path in s.pins
+                            val pinDesc = stringResource(if (pinned) R.string.action_unpin_from_sidebar else R.string.action_pin_to_sidebar)
+                            ActionTooltip(pinDesc) {
+                                IconToggleButton(
+                                    checked = pinned,
+                                    onCheckedChange = { vm.togglePin(item.path) },
+                                    modifier = Modifier.size(40.dp).focusRing(CircleShape),
+                                    colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = cs.primary),
+                                ) {
+                                    Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, pinDesc, Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                        if (!item.isServer && !item.isShare && !itemInTrash) {
+                            val starred = s.marks.isStarred(item.path)
+                            val starDesc = stringResource(if (starred) R.string.action_remove_from_starred else R.string.action_add_to_starred)
+                            ActionTooltip(starDesc) {
+                                IconToggleButton(
+                                    checked = starred,
+                                    onCheckedChange = { vm.toggleStar(listOf(item.path)) },
+                                    modifier = Modifier.size(40.dp).focusRing(CircleShape),
+                                    colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = StarColor),
+                                ) {
+                                    Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline, starDesc, Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
                     val closeDetailsDesc = stringResource(R.string.action_close_details)
                     ActionTooltip(stringResource(R.string.tooltip_close_details)) {
                         IconButton(
@@ -147,68 +179,37 @@ fun PreviewPane(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     val btnPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
                     val btnMod = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).focusRing(RoundedCornerShape(20.dp))
                     val btnIcon = Modifier.size(18.dp)
-                    // ACTIONS: Open is the main one (filled); the rest are outlined; Pin and Star are toggles
-                    FlowRow(
+                    // ACTIONS: Open (filled) and Rename (outlined) share the full width equally
+                    val canRename = !e.isServer && !e.isShare && !FsPath.isZip(e.path) && !inTrash
+                    Row(
                         Modifier.padding(top = 16.dp).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Button({ vm.openSelection() }, modifier = btnMod, contentPadding = btnPadding) {
+                        Button({ vm.openSelection() }, modifier = btnMod.weight(1f), contentPadding = btnPadding) {
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, btnIcon)
                             Spacer(Modifier.width(8.dp))
                             Text("Open", maxLines = 1, softWrap = false)
                         }
-                        if (FsPath.isOneDrive(e.path)) {
-                            OutlinedButton({ vm.openInOneDriveWeb(e.path) }, modifier = btnMod, contentPadding = btnPadding) {
-                                Icon(Icons.Outlined.Language, null, btnIcon)
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.onedrive_action_open_web), maxLines = 1, softWrap = false)
-                            }
-                        }
-                        if (FsPath.isDropbox(e.path)) {
-                            OutlinedButton({ vm.openInDropboxWeb(e.path) }, modifier = btnMod, contentPadding = btnPadding) {
-                                Icon(Icons.Outlined.Language, null, btnIcon)
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.dropbox_action_open_web), maxLines = 1, softWrap = false)
-                            }
-                        }
-                        if (!e.isServer && !e.isShare && !FsPath.isZip(e.path) && !inTrash) {
-                            OutlinedButton({ vm.requestRename() }, modifier = btnMod, contentPadding = btnPadding) {
+                        if (canRename) {
+                            OutlinedButton({ vm.requestRename() }, modifier = btnMod.weight(1f), contentPadding = btnPadding) {
                                 Icon(Icons.Outlined.Edit, null, btnIcon)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Rename", maxLines = 1, softWrap = false)
                             }
                         }
-                        if (!e.isServer && !e.isShare && !FsPath.isZip(e.path) && !FsPath.isVirtual(e.path) && !inTrash) {
-                            val pinned = e.path in s.pins
-                            val pinDesc = stringResource(if (pinned) R.string.action_unpin_from_sidebar else R.string.action_pin_to_sidebar)
-                            ActionTooltip(pinDesc) {
-                                IconToggleButton(
-                                    checked = pinned,
-                                    onCheckedChange = { vm.togglePin(e.path) },
-                                    modifier = Modifier.size(48.dp).focusRing(CircleShape),
-                                    colors = IconButtonDefaults.filledTonalIconToggleButtonColors(),
-                                ) {
-                                    Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, pinDesc, Modifier.size(20.dp))
-                                }
-                            }
+                    }
+                    if (FsPath.isOneDrive(e.path)) {
+                        OutlinedButton({ vm.openInOneDriveWeb(e.path) }, modifier = btnMod.padding(top = 8.dp).fillMaxWidth(), contentPadding = btnPadding) {
+                            Icon(Icons.Outlined.Language, null, btnIcon)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.onedrive_action_open_web), maxLines = 1, softWrap = false)
                         }
-                        if (!e.isServer && !e.isShare && !inTrash) {
-                            val starred = s.marks.isStarred(e.path)
-                            val starDesc = stringResource(if (starred) R.string.action_remove_from_starred else R.string.action_add_to_starred)
-                            ActionTooltip(starDesc) {
-                                IconToggleButton(
-                                    checked = starred,
-                                    onCheckedChange = { vm.toggleStar(listOf(e.path)) },
-                                    modifier = Modifier.size(48.dp).focusRing(CircleShape),
-                                    colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                                        checkedContentColor = StarColor,
-                                    ),
-                                ) {
-                                    Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline, starDesc, Modifier.size(20.dp))
-                                }
-                            }
+                    }
+                    if (FsPath.isDropbox(e.path)) {
+                        OutlinedButton({ vm.openInDropboxWeb(e.path) }, modifier = btnMod.padding(top = 8.dp).fillMaxWidth(), contentPadding = btnPadding) {
+                            Icon(Icons.Outlined.Language, null, btnIcon)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.dropbox_action_open_web), maxLines = 1, softWrap = false)
                         }
                     }
                     if (!e.isDir && !e.isLink && FsPath.isLocalFile(e.path) && (e.kind == FileKind.Text || e.kind == FileKind.Code)) TextSnippet(vm, e)

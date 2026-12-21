@@ -279,8 +279,10 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
     LaunchedEffect(folderReveal, showsLoader) { if (!showsLoader) folderReveal.animateTo(1f, folderFadeSpec) }
     Column(Modifier.fillMaxSize()) {
         BoxWithConstraints(
-            // The loader is never faded: only the listing that replaces it.
-            Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = if (showsLoader) 1f else folderReveal.value }.then(
+            // The loader is never faded: only the listing that replaces it. Files dropped on empty space land in
+            // this folder; rows, being smaller targets, still win (DragController.hit).
+            Modifier.weight(1f).fillMaxWidth().dropTarget(tab.path.takeIf { !FsPath.isVirtual(it) })
+                .graphicsLayer { alpha = if (showsLoader) 1f else folderReveal.value }.then(
                 if (emptyPaneFocusable) {
                     Modifier.focusRequester(emptyPaneRequester).focusProperties { canFocus = true }.focusRing(RoundedCornerShape(12.dp)).focusable()
                 } else {

@@ -2222,7 +2222,7 @@ Record everything in §7 and report it to the user, including the worst motion r
 | 5.1 | `UiPrefs.lowMemory`, `SharedUi.lowMemoryAtStart` | `data/browse/Models.kt`, `data/settings/Settings.kt`, `ui/SharedUi.kt`, `UiPrefsTest.kt` | – | Done; build passes |
 | 5.2 | CPU drawing, smaller cache, collect when idle | `Main.kt`, `ui/list/ThumbnailLoader.kt`, `ThumbnailFirstFrameTest.kt` | – | Done; build passes |
 | 5.3 | Performance section; Animations card moved, Motion style inside its tile | `data/browse/Models.kt`, `strings.xml`, `ui/dialogs/SettingsDialog.kt` | – | Done; build passes (incl. the 48 dp test). Hand check pending |
-| 5.4 | Lower memory mode measured | – | – | Pending (install, then `LOW_MEMORY=1` bench runs; user's own settings for the in-app run) |
+| 5.4 | Lower memory mode measured | – | – | Measured 2026-12-21 (`--release`, AOT, `LOW_MEMORY=1 BLUR=1 SETTLE_S=60`, 2 runs): RSS 213 MB (runs 213 and 230), PSS 190 MB, idle CPU 10 ms/10 s, 0 `libLLVM`/`libgallium` mappings (checked on a separate instance after 40 s). N10 met. M1 window 1078 ms, first content frame 1763 ms (slower, as expected without GPU start-up sharing). The in-app benchmark in this mode and a tearing look are pending (the user) |
 
 ---
 
@@ -2538,11 +2538,11 @@ kotlin {
 
 | Step | What | Files | Gate | Status |
 |---|---|---|---|---|
-| 6.1 | First-use bench | `packaging/bench-firstuse.sh` | – | Done; baseline run by the user pending |
-| 6.2 | Training covers menus, tree, scrolling, dialogs, at a faster pace | `ui/benchmark/Training.kt`, `Main.kt`, `ui/benchmark/AppBenchmark.kt`, `ui/browser/AppRoot.kt`, `packaging/install.sh` | Q8 | Done; install time (N9) and N7 pending. The last install took 88 s against 26 s before: recheck on a quiet machine |
-| 6.3 | Menu icons off the UI thread | `ui/list/ContextMenus.kt`, `Main.kt` | menu > 30 ms | Not started: needs `bench-firstuse.sh` numbers |
-| 6.4 | Menu card warm-up: ask | – | menu > 30 ms after 6.3 | Not started: needs 6.3's numbers |
-| 6.5 | Lambdas as classes | `app/build.gradle.kts` | Q9 | Not started: an A/B measurement without an AOT cache; nothing to change until it is run |
+| 6.1 | First-use bench | `packaging/bench-firstuse.sh` | – | Done. Run on 2026-12-21 on the `--release` build with AOT (scratch install): see 6.2 |
+| 6.2 | Training covers menus, tree, scrolling, dialogs, at a faster pace | `ui/benchmark/Training.kt`, `Main.kt`, `ui/benchmark/AppBenchmark.kt`, `ui/browser/AppRoot.kt`, `packaging/install.sh` | Q8 | Done and measured (2026-12-21, `--release`, AOT): N7 met, first file menu 22 ms, tree expand 0 ms, navigate folder 0 ms (median of 3). N9: "Startup optimisation took 19 s" (the whole install took 6 m 27 s, almost all of it the ProGuard build). The larger first-use costs left are the first switches of the view: List 70, Columns 187, Grid 126 ms, Details again 80 ms; not covered by N7 |
+| 6.3 | Menu icons off the UI thread | `ui/list/ContextMenus.kt`, `Main.kt` | menu > 30 ms | Skipped: the first file menu is 22 ms (N7 met) |
+| 6.4 | Menu card warm-up: ask | – | menu > 30 ms after 6.3 | Skipped: same reason |
+| 6.5 | Lambdas as classes | `app/build.gradle.kts` | Q9 | Measured and **reverted** (2026-12-21, no-AOT release builds, `bench-firstuse.sh` median of 3): median step 38 ms before and after, mean 46.0 → 46.9 ms, file menu 54 → 51 ms, tree expand 17 → 0 ms (noise). Fresh RSS 427 → 418 MB (3 runs, spread 321–442 MB). The pass mark (−10 % overall, or −5 ms on both file menu and tree expand) is not reached, so `-Xlambdas=class` is not in the build |
 
 ---
 
@@ -2565,7 +2565,7 @@ kotlin {
 
 | Step | What | Status |
 |---|---|---|
-| 7.1 | Final measurements | |
+| 7.1 | Final measurements | Partly (2026-12-21): the bench scripts are run (§7 rows above). Pending, needs the user's hands: in-app benchmark ×3 plus the refocus run, N2 |
 | 7.2 | Report to the user | |
 | 7.3 | Pointer in plan 1 | |
 | 7.4 | Final build | |
@@ -2604,6 +2604,7 @@ Status: **partly done (2026-12-18).** Decisions made without the user, to be rev
 - 8.2: a folder's colour is stored as the existing colour tag (no new store); applied after creation (`createItem(…, folderColor)`).
 - 8.3: the dialog has a folder preview that takes the chosen colour, a clear (×) button, and an expander "Choose a colour" with Default plus the 8 tag colours. **Not done:** the icon row and "Choose icon…" (needs a folder-icon store and drawing in every list view).
 - 8.1 (dialog motion measurement) and 8.4 (custom colour picker) not started.
+- 2026-12-21: the user deferred the custom colour picker (8.4) and the custom folder icon.
 
 ---
 
@@ -2702,6 +2703,7 @@ Everything here was found while hand-checking Phases 1–3 and is **not fixed ye
   - **Pass:** N6 (≤ 0.3 missed/s, worst ≤ 25 ms) with hidden files shown and animations on.
 
 **11.2 Dragging files out of Wayfinder into other apps does not work**
+- **Resolved 2026-12-21, no app change needed:** the cause is Hyprland 0.57.2 / XWayland, which does not deliver X11 drags to native Wayland windows. It is not a Wayfinder, Java or Compose bug. Details and evidence: [drag-out-plan.md](drag-out-plan.md), "Results". Drag-out works on KDE Plasma. The older notes below are kept for history.
 - **Done (diagnostics only):** `FileDragOut.start` reports a refusal as a toast ("Couldn't drag out of the window: …"), and `Trace` logs "drag out started" and "drag out finished, action N" with `-Dwayfinder.trace=true`. The user saw nothing after this, so either no exception is thrown or the toast was missed. **Not confirmed.**
 - **Done (probable partial cause):** the transferable no longer offers text formats (see 11.3), which also affected drops.
 - **Likely cause, unverified:** `DragController.onLeaveWindow` starts the native drag only after the pointer is already outside the window (`Gestures.kt`, in the `drag { }` loop), through a synthetic `MOUSE_DRAGGED` event and `TransferHandler.exportAsDrag`. Under XWayland the window system may refuse a drag begun at that moment.
@@ -2722,7 +2724,7 @@ Everything here was found while hand-checking Phases 1–3 and is **not fixed ye
 | 11.1a | Benchmark sees long frames in the tree row | Done: click-to-next-frame hang raises the row's worst frame (`FrameStats.withHang`, tested) |
 | 11.1b | JFR profile of the tree reveal | |
 | 11.1c | Fix from the profile | Hypothesis 1 applied without a profile: only the first 12 rows of a reveal animate (`TREE_ANIMATED_ROWS`, `Sidebar.kt`). To be measured; 11.1b and step 3.3 stay open if N6 still fails |
-| 11.2 | Drag-out experiment (manual or scripted), then decide | |
+| 11.2 | Drag-out experiment (manual or scripted), then decide | Moved to its own plan: [drag-out-plan.md](drag-out-plan.md) (2026-12-21) |
 | 11.3 | Clipboard picture check on the user's manager | Awaiting the user |
 | 11.4 | Copy icon in the header | Done; awaiting the user's look |
 
@@ -2751,13 +2753,15 @@ Fill in from the commands named in §4. "–" = not measured in that run.
 | Baseline (after Phase 3, before 4.2) | | | | | | | | | | | – |
 | After 4.2 flags | – | – | – | | | – | – | | – | – | – |
 | After 4.3 memory return | | | | | | | – | | – | | – |
-| Lower memory mode (5.4) | | | | | | – | – | | – | | |
-| After 6.2 training | | | | | | | | | | | – |
+| Lower memory mode (5.4) | – | 213 MB (213, 230) | – / 190 MB | 10 ms | – | – | – | M1 1078 ms / first content 1763 ms | – | – | 213 MB / 0 maps |
+| After 6.2 training (scratch `--release` install, 2026-12-21; the machine was not idle: another Wayfinder window and a browser were open) | 334 MB (391, 334) | 380 MB (385, 380) | 265 MB / 312 MB | 10 ms (20 ms with focus loss) | pending (user) | pending (user) | 22 / 0 / 0 ms | M1 551 ms / first content 812 ms (focus loss run: 525 / 926) | 19 s | 459 MB (the user, after use; met) | – |
 | After 6.3 icons (if run) | | | | | | | | | | | – |
-| After 6.5 lambdas | | | | | | | | | | | – |
+| After 6.5 lambdas (no AOT; reverted) | 418 MB (before 427) | – | 350 MB (before 358) | 10 ms | – | – | 51 / 0 / 21 ms (before 54 / 17 / 21) | M1 2356 ms (before 2544) | – | – | – |
 | Final | | | | | | | | | | | |
 
-**Checklist:** [x] 1.1 · [x] 1.2 · [x] 1.3 · [x] 1.4 · [x] 2.1 · [x] 2.2 · [x] 3.1 · [x] 3.2 · [ ] 3.3 (gate) · [x] 4.1 · [x] 4.2 · [x] 4.3 · [ ] 4.4 (gate) · [x] 5.1 · [x] 5.2 · [x] 5.3 · [ ] 5.4 · [ ] 6.1 · [ ] 6.2 · [ ] 6.3 (gate) · [ ] 6.4 (gate: ask) · [ ] 6.5 · [ ] 7
+**Reading of the 2026-12-21 numbers:** N1 (334 MB) is below §1.2's 376–456 MB by at least 42 MB (met). N10 met. N7 met. **N1b not met: 380 MB against ≤ 330 MB**, and it does not match the 270 MB seen earlier. On the same day and the same Downloads folder (unchanged since 2026-12-19), the older installed build gave 340 MB / PSS 270 MB with focus loss (2 runs: 340, 350), so the machine's state (another Wayfinder window and a browser were open, 1.5–1.7 GB free) moves the figure by about 40 MB; the code is not shown to be the cause, and not shown to be innocent. Repeat on an idle machine (close the other Wayfinder window and the browser) before acting on 4.4.
+
+**Checklist:** [x] 1.1 · [x] 1.2 · [x] 1.3 · [x] 1.4 · [x] 2.1 · [x] 2.2 · [x] 3.1 · [x] 3.2 · [ ] 3.3 (gate) · [x] 4.1 · [x] 4.2 · [x] 4.3 · [ ] 4.4 (gate) · [x] 5.1 · [x] 5.2 · [x] 5.3 · [x] 5.4 (in-app run pending) · [x] 6.1 · [x] 6.2 · [x] 6.3 (skipped, N7 met) · [x] 6.4 (skipped) · [x] 6.5 (measured, reverted) · [ ] 7
 
 ---
 

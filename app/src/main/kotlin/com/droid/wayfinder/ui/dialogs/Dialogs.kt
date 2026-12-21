@@ -4,6 +4,15 @@
 package com.droid.wayfinder.ui.dialogs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.outlined.AppRegistration
 import androidx.compose.runtime.produceState
@@ -375,6 +384,9 @@ internal fun NameDialog(
     suffix: String = "", secondLabel: String? = null, onConfirm: (String) -> Unit,
 ) = NameFieldsDialog(title, initial, confirm, selectBase, onDismiss, suffix, secondLabel) { name, _, _ -> onConfirm(name) }
 
+/** How much of the dialog's 24 dp gap above its buttons the colour row gives back. */
+private val DIALOG_BUTTON_GAP_TRIM = 14.dp
+
 /**
  * [secondLabel] adds a second text field (a link's URL or target). [offerFolderColor] adds a folder preview and a
  * "Customise" row of colour swatches (the colour tags); the chosen tag, or null, is the third value of [onConfirm].
@@ -399,7 +411,16 @@ private fun NameFieldsDialog(
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                // The dialog puts 24 dp between its text and its buttons; with the colour row that reads as too much,
+                // so this column reports a shorter height (its content is not clipped).
+                if (offerFolderColor) Modifier.layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val trim = DIALOG_BUTTON_GAP_TRIM.roundToPx()
+                    layout(placeable.width, (placeable.height - trim).coerceAtLeast(0)) { placeable.place(0, 0) }
+                } else Modifier,
+                verticalArrangement = Arrangement.spacedBy(if (offerFolderColor) 10.dp else 12.dp),
+            ) {
                 // NAME, WITH THE FOLDER'S PREVIEW BESIDE IT
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (offerFolderColor) {
@@ -420,40 +441,60 @@ private fun NameFieldsDialog(
                         keyboardActions = KeyboardActions(onDone = { if (ready(tf.text)) onConfirm(tf.text, second, folderColor) }),
                     )
                 }
-                // CUSTOMISE: THE COLOUR TAGS AS FOLDER COLOURS
+                // COLOUR: A ROW THAT OPENS THE COLOUR TAGS AS FOLDER COLOURS (the chosen colour shows as a dot while closed)
                 if (offerFolderColor) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                            .clickable(role = Role.Button) { customise = !customise },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Choose a colour", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        Icon(if (customise) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
-                    }
-                    if (customise) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            (listOf<ColorTag?>(null) + ColorTag.entries).forEach { tag ->
-                                val on = folderColor == tag
-                                val label = tag?.label ?: "Default"
-                                Box(
-                                    Modifier.size(48.dp).clip(CircleShape)
-                                        .semantics { selected = on; contentDescription = label }
-                                        .clickable(role = Role.RadioButton, onClickLabel = label) { folderColor = tag },
-                                    contentAlignment = Alignment.Center,
+                    val chevronTurn = animateFloatAsState(
+                        if (customise) 180f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "folderColorChevron",
+                    )
+                    // Lined up with the name field: the preview icon is 40 dp wide with a 12 dp gap.
+                    Column(Modifier.padding(start = 52.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Button) { customise = !customise },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Choose a colour", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            if (!customise && folderColor != null) {
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(Color(folderColor!!.argb)))
+                            }
+                            Icon(Icons.Outlined.ExpandMore, null, Modifier.graphicsLayer { rotationZ = chevronTurn.value })
+                        }
+                        AnimatedVisibility(
+                            visible = customise,
+                            enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // Each swatch has 6 dp of touch area around its circle: shifted so the first circle lines up with the field.
+                                FlowRow(
+                                    Modifier.offset(x = (-6).dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Box(
-                                        Modifier.size(32.dp).clip(CircleShape)
-                                            .background(tag?.let { Color(it.argb) } ?: cs.primary)
-                                            .then(if (on) Modifier.border(2.dp, cs.onSurface.copy(alpha = 0.6f), CircleShape) else Modifier),
-                                        contentAlignment = Alignment.Center,
-                                    ) { if (on) Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = Color.White) }
+                                    (listOf<ColorTag?>(null) + ColorTag.entries).forEach { tag ->
+                                        val on = folderColor == tag
+                                        val label = tag?.label ?: "Default"
+                                        Box(
+                                            Modifier.size(40.dp).clip(CircleShape)
+                                                .semantics { selected = on; contentDescription = label }
+                                                .clickable(role = Role.RadioButton, onClickLabel = label) { folderColor = tag },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(
+                                                Modifier.size(28.dp).clip(CircleShape)
+                                                    .background(tag?.let { Color(it.argb) } ?: cs.primary)
+                                                    .then(if (on) Modifier.border(2.dp, cs.onSurface.copy(alpha = 0.6f), CircleShape) else Modifier),
+                                                contentAlignment = Alignment.Center,
+                                            ) { if (on) Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = Color.White) }
+                                        }
+                                    }
                                 }
+                                Text(
+                                    "Saved as a colour tag. Change it later from the folder's tags.",
+                                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                )
                             }
                         }
-                        Text(
-                            "The colour is saved as a colour tag. You can change it later from the folder's tags.",
-                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                        )
                     }
                 }
                 if (secondLabel != null) {

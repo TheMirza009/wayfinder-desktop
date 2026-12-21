@@ -81,6 +81,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,11 +160,12 @@ private const val TREE_EXPAND_WAIT_NANOS = 5_000_000_000L
 private const val TREE_GHOST_SAFETY_MS = 600L
 
 /**
- * Only this many rows of a reveal animate: about what fits below the folder on screen. The rest are at full height from
- * the start of an expand (they are below the fold) and at zero when collapsing, so the lazy list doesn't have to
- * compose dozens of zero-height rows and grow them all at once.
+ * Rows of a reveal that animate: the ones on screen, plus this many more as a margin. The rest are below the fold.
+ * On expand they are added only when the animation ends, so the lazy list doesn't compose dozens of zero-height rows
+ * and grow them all at once, and they never show under the folder while it opens. On collapse they leave at once.
+ * Too few animated rows would make rows that are on screen jump.
  */
-private const val TREE_ANIMATED_ROWS = 12
+private const val TREE_ANIMATION_MARGIN_ROWS = 6
 
 /** The rows of one user-triggered expand or collapse. They move as ONE block, like the Settings tile, not row by row. */
 private class RevealGroup(val keys: List<String>, val entering: Boolean) {
@@ -176,8 +178,7 @@ private class RevealGroup(val keys: List<String>, val entering: Boolean) {
     /** Share of this row's height shown. Rows fill top-down, so the block's edge sweeps like expandVertically. */
     fun heightOf(key: String): Float {
         val i = index[key] ?: return 1f
-        if (i >= TREE_ANIMATED_ROWS) return if (entering) 1f else 0f
-        return ((progress.value * minOf(keys.size, TREE_ANIMATED_ROWS)) - i).coerceIn(0f, 1f)
+        return ((progress.value * keys.size) - i).coerceIn(0f, 1f)
     }
 
     suspend fun run(height: AnimationSpec<Float>, fadeSpec: AnimationSpec<Float>) = coroutineScope {
@@ -214,7 +215,8 @@ private class TreeReveal {
 
     private fun fresh(at: Long?) = at != null && System.nanoTime() - at < TREE_EXPAND_WAIT_NANOS
 
-    fun sync(lists: List<List<TreeRowData>>, animate: Boolean): List<List<Ghosted<TreeRowData>>> {
+    /** [visibleRows] says how many rows the list shows now; it is read only when a reveal starts. */
+    fun sync(lists: List<List<TreeRowData>>, animate: Boolean, visibleRows: () -> Int): List<List<Ghosted<TreeRowData>>> {
         // A plain recomposition must not drop ghosts that are still animating.
         if (lists == lastInput) return lastWoven
         lastInput = lists
@@ -222,22 +224,39 @@ private class TreeReveal {
         val previous = knownKeys
         knownKeys = keys
         val collapsing = animate && previous != null && fresh(collapsedAtNanos)
-        val woven = lists.mapIndexed { i, rows -> trackers[i].sync(rows, keepGone = collapsing) }
+        var woven = lists.mapIndexed { i, rows -> trackers[i].sync(rows, keepGone = collapsing) }
         lastWoven = woven
         if (previous == null) return woven
         val ghostKeys = woven.flatten().filter { it.ghost }.map { it.item.revealKey() }
         if (collapsing && ghostKeys.isNotEmpty()) {
             collapsedAtNanos = null
-            group = RevealGroup(ghostKeys, entering = false)
+            // Ghosts below the animated rows (and the fold) leave at once: nothing on screen moves for them.
+            val animated = animatedRows(visibleRows)
+            val below = ghostKeys.drop(animated).toHashSet()
+            group = RevealGroup(ghostKeys.take(animated), entering = false)
+            if (below.isNotEmpty()) {
+                woven = woven.map { rows -> rows.filter { !(it.ghost && it.item.revealKey() in below) } }
+                lastWoven = woven
+            }
         } else if (animate) {
             val added = lists.flatten().map { it.revealKey() }.filter { it !in previous }
             if (added.isNotEmpty() && fresh(expandedAtNanos)) {
                 expandedAtNanos = null
-                group = RevealGroup(added, entering = true)
+                val animated = animatedRows(visibleRows)
+                val below = added.drop(animated).toHashSet()
+                group = RevealGroup(added.take(animated), entering = true)
+                if (below.isNotEmpty()) {
+                    // Added back when the animation ends: finish() re-reads the lists.
+                    woven = woven.map { rows -> rows.filter { it.item.revealKey() !in below } }
+                    lastWoven = woven
+                }
             }
         }
         return woven
     }
+
+    private fun animatedRows(visibleRows: () -> Int): Int =
+        Snapshot.withoutReadObservation(visibleRows) + TREE_ANIMATION_MARGIN_ROWS
 
     fun finish(g: RevealGroup) {
         if (group !== g) return
@@ -335,7 +354,10 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
     val uiPrefs = LocalUiPrefs.current
     val treeReveal = remember { TreeReveal() }
     treeReveal.version.intValue // finish() bumps it so the ghosts are dropped
-    val woven = treeReveal.sync(listOf(locations, oneDriveRows, dropboxRows, mountRows, network), uiPrefs.animates(AnimationKind.TreeExpand))
+    val listState = rememberLazyListState()
+    val woven = treeReveal.sync(
+        listOf(locations, oneDriveRows, dropboxRows, mountRows, network), uiPrefs.animates(AnimationKind.TreeExpand),
+    ) { listState.layoutInfo.visibleItemsInfo.size }
     val revealGroup = treeReveal.group
     val growSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val shrinkSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
@@ -346,7 +368,6 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
         withTimeoutOrNull(TREE_GHOST_SAFETY_MS) { g.run(if (g.entering) growSpec else shrinkSpec, if (g.entering) fadeInSpec else fadeOutSpec) }
         treeReveal.finish(g)
     }
-    val listState = rememberLazyListState()
     val locStart = remember { IntArray(1) }
     // A removable drive's root row shows an eject button.
     fun isRemovableRoot(r: TreeRowData) = r.depth == 0 && s.roots.any { it.removable && it.path == r.path }
@@ -731,7 +752,8 @@ private fun TreeItem(
         modifier = Modifier.revealFraction(
             progress = { group?.heightOf(r.revealKey()) ?: 1f },
             vertical = true,
-            fade = { group?.fade?.value ?: 1f },
+            // Opening: the block fades in as one. Closing: each row fades as it shrinks, so nothing is gone before its gap is.
+            fade = { group?.let { g -> if (g.entering) g.fade.value else g.heightOf(r.revealKey()) } ?: 1f },
         ),
     )
 }
