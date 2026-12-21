@@ -1984,3 +1984,46 @@ Then run Phase 4 rows 1, 3, 6, 7, 10 and 12 again.
 ## KDT upgrades
 
 When a KDT release newer than 0.0.90 exists: check that it contains commit `05dbfbdb01252cd39b227343635baa419165fa7d`. If it does, `packaging/kdt-native.sh` can drop the patch (keep building from source, or use KDT's own `kotlin-desktop-toolkit-linux-x64` jar and remove the `exclude`). Bump `KDT_VERSION` in `KdtMode`, the commit in the script, and the dependency, then rerun Phase 4.
+
+---
+
+## Pending phases from earlier plans (added 2026-12-21, not part of the KDT work)
+
+These are the steps still open in [smooth-motion-plan-2.md](smooth-motion-plan-2.md). [drag-out-plan.md](drag-out-plan.md) is closed: it has nothing left, and its remaining problem is what this plan fixes. Each item points to the section with the details: follow that plan's own instructions, not this summary. Bugs they relate to are in [BUG TRACKER.md](../BUG%20TRACKER.md). These phases are independent of Phases 0–7 above and can be done before, after or between them.
+
+### P1: measurements and hand checks (the user's hands)
+
+| # | What | Plan 2 section | Status |
+|---|---|---|---|
+| P1.1 | In-app benchmark 3 times, plus the refocus run; N2 (RSS after use) by hand | Phase 7, step 7.1 | |
+| P1.2 | N6 sidebar tree: the baseline run, then measure after 3.2 and 11.1c | Phase 3 (3.1, 3.2), §11.1 | |
+| P1.3 | N5 and N8 after `install.sh --release` | Phase 4, step 4.2 | |
+| P1.4 | Lower memory mode: in-app benchmark, and look for tearing | Phase 5, step 5.4 | |
+| P1.5 | Look: benchmark result dialog and saved PNG (2.2), copy icon (11.4), Settings → Performance (5.3), Details pane (Phase 9) | 2.2, 5.3, 9, 11.4 | |
+| P1.6 | The clipboard manager shows a copied picture | §11.3 (BT-037) | |
+
+### P2: sidebar stutter, only if N6 still fails after P1.2 (BT-033)
+
+| # | What | Plan 2 section | Status |
+|---|---|---|---|
+| P2.1 | JFR profile of the tree reveal | §11.1b | |
+| P2.2 | Fix what the profile shows; if it's the index update, move it off the UI thread | §11.1c, step 3.3 | |
+
+### P3: New folder dialog with colour and icon (BT-039)
+
+| # | What | Plan 2 section | Status |
+|---|---|---|---|
+| P3.1 | Measure dialog open and close against Polkit; **ask the user** whether to add M3 enter and exit motion | 8.1 | |
+| P3.2 | **Ask the user** where a folder's colour and icon are stored | 8.2 | |
+| P3.3 | Dialog: preview, "Customise" expander, the 8 tag colours plus "none", icon row | 8.3 | |
+| P3.4 | Tests and hand check | 8.5 | |
+| – | Custom colour picker and custom folder icon | 8.4 | Deferred by the user (2026-12-21) |
+
+### P4: finish plan 2
+
+| # | What | Plan 2 section | Status |
+|---|---|---|---|
+| P4.1 | Fill §7's "Final" row and report N1–N10 to the user, target by target | 7.1, 7.2 | |
+| P4.2 | One-line pointer in `docs/smooth-motion-plan.md` | 7.3 | |
+| P4.3 | Update plan 2's Status line (line 3 still says "Nothing is implemented yet") | – | |
+| P4.4 | `./gradlew :app:build` | 7.4 | |
