@@ -364,7 +364,7 @@ class UserBuildCompatibilityTest {
         h.vm.importExternalUrisToDownloads(listOf(uri1, uri2))
 
         h.until(what = "imported files copied to Downloads and tab navigated") {
-            h.s.ops.isEmpty() && h.s.active.path == downloadsDir.path
+            h.vm.ops.value.isEmpty() && h.s.active.path == downloadsDir.path
         }
         h.settle()
 

@@ -4,6 +4,7 @@
 package com.droid.wayfinder.ui.list
 
 import coil3.ImageLoader
+import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.asImage
 import coil3.decode.DataSource
@@ -18,6 +19,7 @@ import com.droid.wayfinder.data.browse.FileKind
 import com.droid.wayfinder.data.media.FreedesktopThumbnails
 import com.droid.wayfinder.data.fs.FsPath
 import com.droid.wayfinder.data.media.MediaThumbnails
+import com.droid.wayfinder.platform.AppDirs
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +79,11 @@ fun installImageLoader(lowMemory: Boolean) {
     }
 }
 
+/** Forgets thumbnails that nothing on screen uses. Shown ones stay: the tiles hold them. */
+fun dropCachedThumbnails() {
+    SingletonImageLoader.get(PlatformContext.INSTANCE).memoryCache?.trimToSize(0)
+}
+
 private class ThumbFetcher(private val thumb: Thumb) : Fetcher {
     object Factory : Fetcher.Factory<Thumb> {
         override fun create(data: Thumb, options: Options, imageLoader: ImageLoader): Fetcher = ThumbFetcher(data)
@@ -92,8 +99,11 @@ private class ThumbFetcher(private val thumb: Thumb) : Fetcher {
         return ImageFetchResult(Bitmap.makeFromImage(image).asImage(), isSampled = false, dataSource = DataSource.DISK)
     }
 
+    // Not Wayfinder's own cache folder: its files are passing ones (the benchmark's pictures), and their thumbnails
+    // would stay in the cache other file managers share.
     private fun isShareable(path: String, size: Int) = size <= FreedesktopThumbnails.MAX_SIZE &&
-        FsPath.isLocalFile(path) && !path.startsWith(FreedesktopThumbnails.root.path + "/")
+        FsPath.isLocalFile(path) && !path.startsWith(FreedesktopThumbnails.root.path + "/") &&
+        !path.startsWith(AppDirs.cache.path + "/")
 
     /** A local file's thumbnail, read from or added to the shared cache. */
     private suspend fun shared(e: FileEntry, size: Int): Image {

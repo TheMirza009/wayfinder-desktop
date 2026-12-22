@@ -170,7 +170,7 @@ class ZipAdvancedUiTest {
         dialogButton("Compress").assertIsEnabled().performClick()
 
         val zipFile = File(harness.root, "proj.zip")
-        harness.until(what = "created encrypted zip") { zipFile.isFile && harness.s.ops.isEmpty() }
+        harness.until(what = "created encrypted zip") { zipFile.isFile && harness.vm.ops.value.isEmpty() }
         idle(harness)
         assertNull(harness.s.dialog)
 
@@ -369,7 +369,7 @@ class ZipAdvancedUiTest {
         dialogField().performTextInput(pw)
         dialogButton("Unlock").performClick()
         val copiedFile = File(harness.root, "copy-dest/note.txt")
-        harness.until(what = "copied decrypted file") { copiedFile.isFile && harness.s.ops.isEmpty() }
+        harness.until(what = "copied decrypted file") { copiedFile.isFile && harness.vm.ops.value.isEmpty() }
         idle(harness)
         assertEquals("decrypted note content", copiedFile.readText())
 
@@ -382,7 +382,7 @@ class ZipAdvancedUiTest {
         dialogField().performTextInput(pw)
         dialogButton("Unlock").performClick()
         val extractedFile = File(harness.root, "locked-extract/note.txt")
-        harness.until(what = "extracted decrypted file") { extractedFile.isFile && harness.s.ops.isEmpty() }
+        harness.until(what = "extracted decrypted file") { extractedFile.isFile && harness.vm.ops.value.isEmpty() }
         idle(harness)
         assertEquals("decrypted note content", extractedFile.readText())
     }

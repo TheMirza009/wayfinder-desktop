@@ -7,6 +7,7 @@ import com.droid.wayfinder.data.browse.NewItemKind
 import com.droid.wayfinder.data.browse.NewTemplate
 import com.droid.wayfinder.data.browse.NewTemplates
 import com.droid.wayfinder.data.fs.FolderWatcher
+import com.droid.wayfinder.ui.benchmark.STEPS
 import com.droid.wayfinder.data.recent.RecentlyUsedXbel
 import com.droid.wayfinder.data.media.MediaThumbnails
 import com.droid.wayfinder.platform.AppChoice
@@ -67,6 +68,7 @@ import com.droid.wayfinder.data.browse.SettingsSection
 import com.droid.wayfinder.data.browse.SidebarModule
 import com.droid.wayfinder.data.browse.SidebarVisibility
 import com.droid.wayfinder.data.browse.SortKey
+import com.droid.wayfinder.data.browse.typeAheadMatch
 import com.droid.wayfinder.data.browse.ThemeMode
 import com.droid.wayfinder.data.fs.Transfer
 import com.droid.wayfinder.data.fs.Trashed
@@ -103,6 +105,11 @@ import com.droid.wayfinder.ui.benchmark.BenchmarkProgress
 import com.droid.wayfinder.ui.chrome.Sidebar
 import com.droid.wayfinder.ui.icuString
 import com.droid.wayfinder.ui.preview.hasQuickLookPreview
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import com.droid.wayfinder.ui.list.visibleColumnsForWidthDp
 
 /**
  * Undo/redo records. Performing a record's inverse yields the record that reverses it again, so the same
@@ -178,12 +185,29 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         refreshDrives()
     }
     /** Drives lsblk reported last (see refreshDrives); loadRoots reads only this, never lsblk itself. */
-    private var blockDevices: List<com.droid.wayfinder.data.fs.BlockDevice> = emptyList()
+    @Volatile private var blockDevices: List<com.droid.wayfinder.data.fs.BlockDevice> = emptyList()
+    /** Reads the drives one at a time: a network mount that hangs holds up later reads, never the window. */
+    private val rootsDispatcher = Dispatchers.IO.limitedParallelism(1)
     internal val vmSessionId: String = java.util.UUID.randomUUID().toString()
-    private val ops = FileOperations(repo, stagingRoot = File(AppDirs.cache, "zip-stage/$vmSessionId"))
+    private val fileOps = FileOperations(repo, stagingRoot = File(AppDirs.cache, "zip-stage/$vmSessionId"))
 
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
+
+    // The sidebar tree lives outside [AppState]: expanding a folder must rebuild the sidebar, not the whole window.
+    private val _tree = MutableStateFlow(TreeState())
+    val tree: StateFlow<TreeState> = _tree.asStateFlow()
+
+    // The address bar's folder index. Outside [AppState], like the tree, and changed off the UI thread.
+    private val _directoryIndex = MutableStateFlow(DirectoryIndex.EMPTY)
+    val directoryIndex: StateFlow<DirectoryIndex> = _directoryIndex.asStateFlow()
+    private val _directoryIndexing = MutableStateFlow(false)
+    val directoryIndexing: StateFlow<Boolean> = _directoryIndexing.asStateFlow()
+    private val indexEdits = Dispatchers.Default.limitedParallelism(1)
+
+    // Running file operations. Outside [AppState]: their progress changes many times a second.
+    private val _ops = MutableStateFlow<List<OpStatus>>(emptyList())
+    val ops: StateFlow<List<OpStatus>> = _ops.asStateFlow()
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
@@ -228,6 +252,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     init {
         com.droid.wayfinder.data.settings.CacheJanitor.registerSession(vmSessionId)
         SharedUi.init()
+        // Read here, on the UI thread: the tabs and the tree need the roots at once.
         val roots = loadRoots()
         val pins = settings.pins ?: defaultPins()
 
@@ -267,7 +292,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             activeId = tabs[initialActiveIdx].id,
             roots = roots, pins = pins, showHidden = settings.showHidden || startShowsHidden,
             sidebarVisible = settings.sidebarVisible, previewVisible = settings.previewVisible,
-            sidebarWidth = settings.sidebarWidth, gridSize = settings.gridSize,
+            gridSize = settings.gridSize,
             marks = SharedUi.marks.value, zoom = settings.zoom.coerceIn(0.7f, 1.6f), theme = SharedUi.theme.value,
             modifiedColumn = settings.modifiedColumn,
             typeColumn = settings.typeColumn,
@@ -342,11 +367,13 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         }
     }
 
-    private fun onFolderChanged(folder: String) {
+    /** Reloads the panes showing [folder] and waits for them, so the watcher can space reloads out. */
+    private suspend fun onFolderChanged(folder: String) {
         val s = _state.value
         listOfNotNull(s.mainTab, s.secondary.takeIf { s.dualPane })
             .filter { it.path == folder }
-            .forEach { load(it.id, keepSelection = true) }
+            .map { load(it.id, keepSelection = true); loadJobs[it.id] }
+            .forEach { it?.join() }
     }
 
     /** Folders under which drives and GVfs mounts appear; /run/media/<user> may not exist yet. */
@@ -393,10 +420,11 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         viewModelScope.launch { applyDrives(withContext(Dispatchers.IO) { com.droid.wayfinder.data.fs.BlockDevices.list() }) }
     }
 
-    private fun applyDrives(drives: List<com.droid.wayfinder.data.fs.BlockDevice>) {
+    private suspend fun applyDrives(drives: List<com.droid.wayfinder.data.fs.BlockDevice>) {
         blockDevices = drives
         _state.update { it.copy(unmountedDrives = drives.filter { drive -> drive.mountPoint == null }) }
-        refreshMounts()
+        // Waits, so a drive just mounted is a sidebar root before its tab opens.
+        refreshMounts().join()
     }
 
     /** Mounts [drive] as Dolphin does: the desktop's Polkit agent may ask for a password. Then opens it in this tab. */
@@ -554,14 +582,12 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             Mount(sv.rootPath, sv.label, "${sv.protocol.label}${if (sv.user.isNotEmpty() && !sv.guest) " · ${sv.user}" else ""}", sv.key)
         }
 
-    private fun refreshMounts() {
+    /** Saved servers and accounts at once; the drives are read off the UI thread, and the returned job ends then. */
+    private fun refreshMounts(): Job {
         val saved = servers.saved()
         val currentMounts = computeMounts(saved)
         val persistedPins = settings.pins
-        val updatedRoots = loadRoots() // drives and mounts can appear at any time
         _state.update { it.copy(
-            // Keep the free space already shown until the new value arrives.
-            roots = updatedRoots.map { root -> root.copy(subtitle = it.roots.firstOrNull { old -> old.path == root.path }?.subtitle) },
             pins = persistedPins ?: it.pins,
             savedServers = saved,
             mounts = currentMounts,
@@ -571,7 +597,14 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             dropboxAccounts = dropboxStore.accounts(),
             dropboxDefaultAppKey = dropboxStore.defaultAppKey,
         ) }
-        refreshFreeSpace(updatedRoots)
+        return viewModelScope.launch {
+            val updatedRoots = withContext(rootsDispatcher) { loadRoots() } // drives and mounts can appear at any time
+            _state.update {
+                // Keep the free space already shown until the new value arrives.
+                it.copy(roots = updatedRoots.map { root -> root.copy(subtitle = it.roots.firstOrNull { old -> old.path == root.path }?.subtitle) })
+            }
+            refreshFreeSpace(updatedRoots)
+        }
     }
 
     /** The Network root listing: mounts first, then servers seen this session or found on the LAN. */
@@ -653,17 +686,11 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 if (recordRecent && _state.value.tabById(id)?.path == path) {
                     noteRecent(path)
                 }
-                if (!FsPath.isVirtual(path) && !FsPath.isZip(path) && !trash.isInTrash(path)) {
-                    _state.update { s ->
-                        val knownRoots = allKnownRootPaths(s)
-                        if (s.tabById(id)?.path != path || !isWithinKnownRoots(path, knownRoots)) {
-                            s
-                        } else {
-                            s.copy(directoryIndex = s.directoryIndex.withChildDirectories(path, list, knownRoots))
-                        }
-                    }
-                }
                 updateTab(id) { t -> applyLoadedEntries(t, path, list, stillLoading = false, keepSelection = keepSelection, select = select) }
+                // After the listing is up, so it never waits for the index.
+                if (!FsPath.isVirtual(path) && !FsPath.isZip(path) && !trash.isInTrash(path)) {
+                    editIndex { index, roots -> if (isWithinKnownRoots(path, roots)) index.withChildDirectories(path, list, roots) else index }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RemoteAuthException) {
@@ -884,8 +911,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         if (t.path == FsPath.RECENTS_ROOT) invalidateRecentsCache()
         refreshDirectoryIndex()
         load(t.id, keepSelection = true)
-        _state.update { s -> s.copy(tree = s.tree.copy(children = s.tree.children.filterKeys { k -> k in s.tree.expanded })) }
-        _state.value.tree.expanded.forEach { ensureChildren(it, force = true) }
+        _tree.update { t -> t.copy(children = t.children.filterKeys { it in t.expanded }) }
+        _tree.value.expanded.forEach { ensureChildren(it, force = true) }
     }
 
     fun refreshAll() {
@@ -899,7 +926,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         }
         load(s.activeId, keepSelection = true)
         if (s.dualPane) s.secondary?.let { load(it.id, keepSelection = true) }
-        s.tree.expanded.forEach { ensureChildren(it, force = true) }
+        _tree.value.expanded.forEach { ensureChildren(it, force = true) }
     }
 
     // ---------------------------------------------------------------- tabs
@@ -912,6 +939,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             s.copy(
                 tabs = s.tabs.toMutableList().also { it.add(if (activate) idx else s.tabs.size, t) },
                 activeId = if (activate) t.id else s.activeId,
+                rightActive = if (activate) false else s.rightActive,
                 addressEditing = if (activate) false else s.addressEditing,
                 addressTabCompletable = if (activate) false else s.addressTabCompletable,
             )
@@ -970,7 +998,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         revealInTree(dup.path)
     }
 
-    fun closeTab(id: Long) {
+    /** [reopenable] = false keeps the tab out of "Reopen closed tab" (tabs the app opened for itself). */
+    fun closeTab(id: Long, reopenable: Boolean = true) {
         val s = _state.value
         if (s.dualPane && s.secondary?.id == id) {
             val sec = s.secondary
@@ -981,7 +1010,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                     dualPane = false,
                     secondary = null,
                     rightActive = false,
-                    closedTabs = (it.closedTabs + sec.path).takeLast(20),
+                    closedTabs = if (reopenable) (it.closedTabs + sec.path).takeLast(20) else it.closedTabs,
                 )
             }
             revealInTree(_state.value.active.path)
@@ -1002,7 +1031,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                         dualPane = false,
                         secondary = null,
                         rightActive = false,
-                        closedTabs = if (closing != null) (it.closedTabs + closing.path).takeLast(20) else it.closedTabs,
+                        closedTabs = if (reopenable && closing != null) (it.closedTabs + closing.path).takeLast(20) else it.closedTabs,
                     )
                 }
                 activateStale(sec.id); persist(); revealInTree(sec.path)
@@ -1023,7 +1052,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             it.copy(
                 tabs = remaining,
                 activeId = if (it.activeId == id) remaining[idx.coerceAtMost(remaining.lastIndex)].id else it.activeId,
-                closedTabs = (it.closedTabs + closing.path).takeLast(20),
+                closedTabs = if (reopenable) (it.closedTabs + closing.path).takeLast(20) else it.closedTabs,
                 addressEditing = if (wasActive) false else it.addressEditing,
                 addressTabCompletable = if (wasActive) false else it.addressTabCompletable,
             )
@@ -1268,27 +1297,17 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     private fun noteRecent(p: String) {
         if (FsPath.isVirtual(p) || trash.isInTrash(p)) return
         val norm = FsPath.normalize(p)
-        _state.update { s ->
-            val rootsNow = allKnownRootPaths(s)
-            val nextIndex = if (
-                DirectoryIndex.isIndexablePath(norm) &&
-                isWithinKnownRoots(norm, rootsNow)
-            ) {
-                val entry = IndexedDirectory(
-                    path = norm,
-                    name = FsPath.name(norm),
-                    isHidden = hasHiddenSegment(norm),
-                    depth = DirectoryIndex.depthRelativeToRoots(norm, rootsNow),
-                    source = DirectorySource.RECENT,
-                )
-                s.directoryIndex.withEntries(listOf(entry))
-            } else {
-                s.directoryIndex
-            }
-            s.copy(
-                recentFolders = (listOf(p) + s.recentFolders.filter { it != p }).take(20),
-                directoryIndex = nextIndex,
+        _state.update { s -> s.copy(recentFolders = (listOf(p) + s.recentFolders.filter { it != p }).take(20)) }
+        editIndex { index, roots ->
+            if (!DirectoryIndex.isIndexablePath(norm) || !isWithinKnownRoots(norm, roots)) return@editIndex index
+            val entry = IndexedDirectory(
+                path = norm,
+                name = FsPath.name(norm),
+                isHidden = hasHiddenSegment(norm),
+                depth = DirectoryIndex.depthRelativeToRoots(norm, roots),
+                source = DirectorySource.RECENT,
             )
+            index.withEntries(listOf(entry))
         }
     }
 
@@ -1485,7 +1504,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 }
                 val dir = File(AppDirs.cache, "$subdir/${cacheKeyFor(path)}").apply { mkdirs() }
                 stagedDir = dir
-                ops.transfer(listOf(path), dir.path, move = false, conflict = Conflict.Replace, onProgress = report)
+                fileOps.transfer(listOf(path), dir.path, move = false, conflict = Conflict.Replace, onProgress = report)
             },
             onPasswordRequired = { e ->
                 promptZipPassword(
@@ -1638,8 +1657,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
 
     fun typeAhead(prefix: String) {
         val t = tab
-        val match = t.visible(hidden).firstOrNull { it.name.startsWith(prefix, ignoreCase = true) } ?: return
-        updateTab(t.id) { it.copy(selection = setOf(match.path), anchor = match.path, focused = match.path) }
+        val path = typeAheadMatch(t.visible(hidden).map { it.path to it.name }, t.focused, prefix, SharedUi.uiPrefs.value.typeAheadCycle) ?: return
+        updateTab(t.id) { it.copy(selection = setOf(path), anchor = path, focused = path) }
     }
 
     fun toggleFocusedSelection() {
@@ -1725,9 +1744,16 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     }
     fun toggleCompactSidebar() = setCompactSidebarOpen(!_state.value.compactSidebarOpen)
     fun togglePreview() { settings.previewVisible = !_state.value.previewVisible; _state.update { it.copy(previewVisible = !it.previewVisible) } }
-    fun setSidebarWidth(w: Float) { settings.sidebarWidth = w; _state.update { it.copy(sidebarWidth = w) } }
+    // The two sizes a resize changes on every step are kept out of AppState, which recomposes most of the UI.
+    /** The sidebar's width in dp. Read it in layout or in handlers, so a drag doesn't recompose. */
+    val sidebarWidth: Float get() = liveSidebarWidth
+    private var liveSidebarWidth by mutableFloatStateOf(settings.sidebarWidth)
+    fun setSidebarWidth(w: Float) { settings.sidebarWidth = w; liveSidebarWidth = w }
     fun setGridSize(s: Float) { val v = s.coerceIn(80f, 280f); settings.gridSize = v; _state.update { it.copy(gridSize = v) } }
-    fun setGridColumns(c: Int, page: Int) { if (c != _state.value.gridColumns || page != _state.value.pageSize) _state.update { it.copy(gridColumns = c, pageSize = page) } }
+    /** Columns and rows on screen, for arrow keys and Page Up/Down. Plain fields: nothing drawn depends on them. */
+    var gridColumns = 1; private set
+    var pageSize = 10; private set
+    fun setGridColumns(c: Int, page: Int) { gridColumns = c; pageSize = page }
     private fun cancelAddressAutocomplete() {
         addressSegmentGen.incrementAndGet()
         addressSegmentJob?.cancel()
@@ -1816,7 +1842,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     fun startBenchmark() {
         if (_state.value.benchmark != null) return
         closeSettings()
-        _state.update { it.copy(benchmark = BenchmarkProgress(0, 8, "Starting")) }
+        _state.update { it.copy(benchmark = BenchmarkProgress(0, STEPS, "Starting")) }
     }
 
     fun updateBenchmark(progress: BenchmarkProgress) = _state.update { if (it.benchmark != null) it.copy(benchmark = progress) else it }
@@ -1910,7 +1936,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                     } else {
                         // Stage remote encrypted archive once under cacheDir/zip-stage/<vmSessionId>/ and reuse across retries.
                         val existing = stagedRemoteZip?.takeIf { it.first == archivePath && it.second.isFile }?.second
-                        existing ?: ops.stageRemoteArchive(archivePath).also { staged ->
+                        existing ?: fileOps.stageRemoteArchive(archivePath).also { staged ->
                             clearStagedRemoteZip()
                             stagedRemoteZip = archivePath to staged
                         }
@@ -2056,22 +2082,24 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         setColumnWidths(updates)
     }
 
+    /** Width in dp of the active Details-view pane (null when there is none) and its font scale. */
+    private var detailsWidthDp by mutableStateOf<Float?>(null)
+    private var detailsFontScale by mutableFloatStateOf(1f)
+
     fun setActiveDetailsViewport(widthDp: Float?, fontScale: Float = 1f) {
-        val cur = _state.value
-        val sameWidth = when {
-            cur.activeDetailsWidthDp == null && widthDp == null -> true
-            cur.activeDetailsWidthDp != null && widthDp != null -> kotlin.math.abs(cur.activeDetailsWidthDp - widthDp) < 0.5f
-            else -> false
-        }
-        if (sameWidth && kotlin.math.abs(cur.activeFontScale - fontScale) < 0.01f) return
-        _state.update { it.copy(activeDetailsWidthDp = widthDp, activeFontScale = fontScale) }
+        detailsWidthDp = widthDp
+        detailsFontScale = fontScale
     }
+
+    /** The metadata columns the active pane shows, which scopes the column-move actions. */
+    fun displayedMetadataColumns(s: AppState = _state.value): List<SortKey> =
+        detailsWidthDp?.let { visibleColumnsForWidthDp(s, it, detailsFontScale) } ?: s.visibleMetadataColumns
 
     fun moveColumn(key: SortKey, delta: Int, scope: List<SortKey>? = null) {
         if (key == SortKey.Name || delta == 0) return
         val s = _state.value
         val order = com.droid.wayfinder.data.settings.normalizeColumnOrder(s.columnOrder).toMutableList()
-        val visible = scope ?: s.displayedMetadataColumns
+        val visible = scope ?: displayedMetadataColumns(s)
         val visIdx = visible.indexOf(key)
         val fromIdx = order.indexOf(key)
         if (fromIdx < 0 || visIdx < 0) return
@@ -2141,10 +2169,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     private fun remapMarks(pairs: List<Pair<String, String>>) {
         if (pairs.isEmpty()) return
         SharedUi.updateMarks { m -> pairs.fold(m) { acc, (a, b) -> acc.renamed(a, b) } }
-        _state.update { s ->
-            val rootsNow = allKnownRootPaths(s)
-            s.copy(directoryIndex = pairs.fold(s.directoryIndex) { idx, (from, to) -> idx.renamed(from, to, rootsNow) })
-        }
+        editIndex { index, roots -> pairs.fold(index) { idx, (from, to) -> idx.renamed(from, to, roots) } }
         val curPins = currentPins()
         if (curPins.isNotEmpty()) {
             val updatedPins = pairs.fold(curPins) { pins, (from, to) ->
@@ -2295,51 +2320,53 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     // ---------------------------------------------------------------- tree & pins
 
     fun toggleTree(path: String) {
-        if (path in _state.value.tree.expanded) {
-            _state.update { it.copy(tree = it.tree.copy(expanded = it.tree.expanded - path)) }
+        if (path in _tree.value.expanded) {
+            _tree.update { it.copy(expanded = it.expanded - path) }
         } else {
-            _state.update { it.copy(tree = it.tree.copy(expanded = it.tree.expanded + path)) }
+            _tree.update { it.copy(expanded = it.expanded + path) }
             ensureChildren(path)
         }
     }
 
+    /** Drops [root] and everything below it from the sidebar tree. */
+    private fun pruneTree(root: String) = _tree.update { t ->
+        t.copy(
+            children = t.children.filterKeys { !FsPath.isWithin(root, it) },
+            expanded = t.expanded.filterTo(HashSet()) { !FsPath.isWithin(root, it) },
+        )
+    }
+
     private fun expandTree(path: String) {
-        _state.update { it.copy(tree = it.tree.copy(expanded = it.tree.expanded + path)) }
+        _tree.update { it.copy(expanded = it.expanded + path) }
         ensureChildren(path)
     }
 
     private fun ensureChildren(path: String, force: Boolean = false) {
-        val t = _state.value.tree
+        val t = _tree.value
         if ((!force && path in t.children) || path in t.loading) return
-        _state.update { it.copy(tree = it.tree.copy(loading = it.tree.loading + path)) }
+        _tree.update { it.copy(loading = it.loading + path) }
         viewModelScope.launch {
             try {
                 val dirs = withContext(Dispatchers.IO) {
                     repo.list(path).filter { it.isDir && !it.isLink }.sortedWith { a, b -> naturalCompare(a.name, b.name) }
                 }
-                _state.update {
-                    val knownRoots = allKnownRootPaths(it)
-                    if (!isWithinKnownRoots(path, knownRoots)) {
-                        it.copy(tree = it.tree.copy(expanded = it.tree.expanded - path, loading = it.tree.loading - path))
-                    } else {
-                        it.copy(
-                            tree = it.tree.copy(children = it.tree.children + (path to dirs), loading = it.tree.loading - path),
-                            directoryIndex = it.directoryIndex.withChildDirectories(path, dirs, knownRoots),
-                        )
-                    }
+                val knownRoots = allKnownRootPaths()
+                if (!isWithinKnownRoots(path, knownRoots)) {
+                    _tree.update { it.copy(expanded = it.expanded - path, loading = it.loading - path) }
+                } else {
+                    _tree.update { it.copy(children = it.children + (path to dirs), loading = it.loading - path) }
+                    editIndex { index, roots -> if (isWithinKnownRoots(path, roots)) index.withChildDirectories(path, dirs, roots) else index }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RemoteAuthException) {
-                _state.update { it.copy(tree = it.tree.copy(expanded = it.tree.expanded - path, loading = it.tree.loading - path)) }
+                _tree.update { it.copy(expanded = it.expanded - path, loading = it.loading - path) }
                 promptAuth(e.host)
             } catch (e: Exception) {
-                _state.update {
-                    if (!isWithinKnownRoots(path, allKnownRootPaths(it))) {
-                        it.copy(tree = it.tree.copy(expanded = it.tree.expanded - path, loading = it.tree.loading - path))
-                    } else {
-                        it.copy(tree = it.tree.copy(children = it.tree.children + (path to emptyList()), loading = it.tree.loading - path))
-                    }
+                val known = isWithinKnownRoots(path, allKnownRootPaths())
+                _tree.update {
+                    if (known) it.copy(children = it.children + (path to emptyList()), loading = it.loading - path)
+                    else it.copy(expanded = it.expanded - path, loading = it.loading - path)
                 }
             }
         }
@@ -2352,7 +2379,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         _state.update { it.copy(treeLocate = it.treeLocate + 1) }
     }
 
-    fun collapseTree() = _state.update { it.copy(tree = it.tree.copy(expanded = emptySet())) }
+    fun collapseTree() = _tree.update { it.copy(expanded = emptySet()) }
 
     private fun revealInTree(p: String) {
         // Inside an archive, reveal the folder that contains the .zip.
@@ -2368,7 +2395,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         if (path in rootPaths || rootPaths.none { FsPath.isWithin(it, path) }) return
         var cur = FsPath.parent(path)
         while (cur != null && cur != FsPath.SMB_ROOT) {
-            if (cur !in _state.value.tree.expanded) expandTree(cur) else ensureChildren(cur)
+            if (cur !in _tree.value.expanded) expandTree(cur) else ensureChildren(cur)
             if (cur in rootPaths) break
             cur = FsPath.parent(cur)
         }
@@ -2495,12 +2522,12 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         after: (T) -> Unit = {},
     ) {
         val id = ++opSeq
-        _state.update { it.copy(ops = it.ops + OpStatus(id, Progress(title))) }
+        _ops.update { it + OpStatus(id, Progress(title)) }
         opJobs[id] = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     com.droid.wayfinder.data.settings.CacheJanitor.pruneIfDue(AppDirs.cache)
-                    work { p -> _state.update { s -> s.copy(ops = s.ops.map { if (it.id == id) it.copy(progress = p) else it }) } }
+                    work { p -> _ops.update { list -> list.map { if (it.id == id) it.copy(progress = p) else it } } }
                 }
                 after(result)
             } catch (e: CancellationException) {
@@ -2513,7 +2540,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 toast(e.message ?: "$title failed")
             } finally {
                 opJobs.remove(id)
-                _state.update { s -> s.copy(ops = s.ops.filter { it.id != id }) }
+                _ops.update { list -> list.filter { it.id != id } }
                 refreshAll()
             }
         }
@@ -2577,7 +2604,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     private fun transferWithPrompt(sources: List<String>, dest: String, move: Boolean) {
         viewModelScope.launch {
             val names = withContext(Dispatchers.IO) {
-                try { ops.conflicts(sources.filter { FsPath.parent(it) != dest }, dest) } catch (_: Exception) { emptyList() }
+                try { fileOps.conflicts(sources.filter { FsPath.parent(it) != dest }, dest) } catch (_: Exception) { emptyList() }
             }
             if (names.isEmpty()) runTransfer(sources, dest, move, Conflict.KeepBoth)
             else showDialog(Dialog.ConflictPrompt(sources, dest, move, names))
@@ -2603,7 +2630,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                         )
                     }
                 }
-                ops.transfer(sources, dest, move, how, report)
+                fileOps.transfer(sources, dest, move, how, report)
             },
             onPasswordRequired = { e ->
                 promptZipPassword(
@@ -2616,12 +2643,9 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             if (res.isNotEmpty()) {
                 record(if (move) Undo.Moves(res) else Undo.Created(res.map { it.target }))
                 if (move) remapMarks(res.map { it.source to it.target })
-                if (move) _state.update { s ->
-                    val rootsNow = allKnownRootPaths(s)
-                    s.copy(
-                        clipboard = null,
-                        directoryIndex = res.fold(s.directoryIndex) { idx, r -> idx.renamed(r.source, r.target, rootsNow) },
-                    )
+                if (move) {
+                    _state.update { it.copy(clipboard = null) }
+                    editIndex { index, roots -> res.fold(index) { idx, r -> idx.renamed(r.source, r.target, roots) } }
                 }
                 // Select the results in whichever visible pane shows the destination (e.g. the other pane after F5/F6).
                 val s = _state.value
@@ -2651,9 +2675,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 return@launchOp
             }
             if (res.isNotEmpty()) record(Undo.TrashOp(res))
-            _state.update { s ->
-                s.copy(directoryIndex = paths.fold(s.directoryIndex) { idx, p -> idx.removedWithin(p) })
-            }
+            editIndex { index, _ -> paths.fold(index) { idx, p -> idx.removedWithin(p) } }
             val moved = if (paths.size == 1) str(com.droid.wayfinder.R.string.toast_moved_single_to_trash, FsPath.name(paths[0]))
             else icuStr(com.droid.wayfinder.R.string.toast_moved_many_to_trash_plural, paths.size)
             // Items that went to another drive's trash are not reported back, so they can't be restored here.
@@ -2668,12 +2690,10 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         dismissDialog()
         val originals = paths.mapNotNull { trash.originalOf(it) }
         launchOp(str(com.droid.wayfinder.R.string.op_deleting), { report ->
-            paths.forEach { p -> if (trash.isInTrash(p)) trash.deletePermanently(p) else ops.deletePermanently(listOf(p), report) }
+            paths.forEach { p -> if (trash.isInTrash(p)) trash.deletePermanently(p) else fileOps.deletePermanently(listOf(p), report) }
         }) {
             pruneDeletedPins(paths + originals)
-            _state.update { s ->
-                s.copy(directoryIndex = paths.fold(s.directoryIndex) { idx, p -> idx.removedWithin(p) })
-            }
+            editIndex { index, _ -> paths.fold(index) { idx, p -> idx.removedWithin(p) } }
         }
     }
 
@@ -2768,7 +2788,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         val paths = selectionPaths().filter { !FsPath.isReadOnly(it) && !trash.isInTrash(it) }
         val t = tab
         if (paths.isEmpty() || FsPath.isReadOnly(t.path) || trash.isInTrash(t.path)) return
-        launchOp("Duplicating", { report -> ops.duplicate(paths, report) }) { out ->
+        launchOp("Duplicating", { report -> fileOps.duplicate(paths, report) }) { out ->
             record(Undo.Created(out))
             updateTab(t.id) { it.copy(selection = out.toSet(), focused = out.lastOrNull(), anchor = out.firstOrNull()) }
         }
@@ -2846,16 +2866,16 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
             record(Undo.Created(listOf(target)))
             if (folder && folderColor != null) toggleTag(folderColor, listOf(target))
             if (folder) {
-                _state.update { s ->
+                editIndex { index, roots ->
                     val norm = FsPath.normalize(target)
                     val entry = IndexedDirectory(
                         path = norm,
                         name = FsPath.name(norm),
                         isHidden = FsPath.name(norm).startsWith(".") || hasHiddenSegment(norm),
-                        depth = DirectoryIndex.depthRelativeToRoots(norm, allKnownRootPaths(s)),
+                        depth = DirectoryIndex.depthRelativeToRoots(norm, roots),
                         source = DirectorySource.VISITED,
                     )
-                    s.copy(directoryIndex = s.directoryIndex.withEntries(listOf(entry)))
+                    index.withEntries(listOf(entry))
                 }
             }
             updateTab(tab.id) { it.copy(selection = setOf(target), focused = target, anchor = target) }
@@ -2876,8 +2896,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         val wanted = name.trim().removeSuffix(".zip") + ".zip"
         FsPath.nameError(wanted)?.let { toast(it); return }
         launchOp("Compressing", { report ->
-            val fileName = ops.uniqueName(dir, wanted)
-            ops.compress(sources, FsPath.child(dir, fileName), options, report)
+            val fileName = fileOps.uniqueName(dir, wanted)
+            fileOps.compress(sources, FsPath.child(dir, fileName), options, report)
         }) { zip ->
             record(Undo.Created(listOf(zip)))
             updateTab(tab.id) { it.copy(selection = setOf(zip), focused = zip) }
@@ -2921,7 +2941,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                         )
                     }
                     try {
-                        newlyDone += ops.extract(
+                        newlyDone += fileOps.extract(
                             zipPath = item.path,
                             destDir = dir,
                             onProgress = report,
@@ -3057,7 +3077,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 }
             }
             val (bytes, items) = withContext(Dispatchers.IO) {
-                try { ops.measure(entries.map { it.path }) } catch (_: Exception) { 0L to 0 }
+                try { fileOps.measure(entries.map { it.path }) } catch (_: Exception) { 0L to 0 }
             }
             patch { it.copy(bytes = bytes, items = items) }
         }
@@ -3141,14 +3161,14 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         is Undo.Renames -> Undo.Renames(applyRenames(u.pairs.map { (from, to) -> to to from }))
         is Undo.Moves -> Undo.Moves(
             u.items.groupBy { FsPath.parent(it.source)!! }.flatMap { (dir, list) ->
-                ops.transfer(list.map { it.target }, dir, true, Conflict.KeepBoth, report)
+                fileOps.transfer(list.map { it.target }, dir, true, Conflict.KeepBoth, report)
             }.also { back -> remapMarks(back.map { it.source to it.target }) },
         )
         is Undo.TrashOp -> Undo.Created(u.items.map { trash.restore(it.trashed) })
         is Undo.Created -> {
             // Local items go to the Trash so the step can be redone; network items are deleted.
             val (remote, local) = u.paths.partition { FsPath.isRemote(it) }
-            if (remote.isNotEmpty()) ops.deletePermanently(remote, report)
+            if (remote.isNotEmpty()) fileOps.deletePermanently(remote, report)
             if (local.isEmpty()) null else Undo.TrashOp(trash.moveToTrash(local))
         }
     }
@@ -3257,6 +3277,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         s.roots.forEach { add(FsPath.normalize(it.path)) }
         s.mounts.forEach { add(FsPath.normalize(it.path)) }
         s.oneDriveAccounts.forEach { add(FsPath.normalize(it.rootPath)) }
+        s.dropboxAccounts.forEach { add(FsPath.normalize(it.rootPath)) }
     }
 
     private fun isWithinKnownRoots(path: String, knownRoots: Collection<String>): Boolean {
@@ -3264,6 +3285,13 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         val checkPath = if (FsPath.isLocal(norm)) FsPath.normalize(FsPath.zipSplit(norm)?.first ?: norm) else norm
         return knownRoots.any { FsPath.isWithin(it, checkPath) }
     }
+
+    /**
+     * Changes the folder index; [edit] gets the index and the sidebar roots of that moment. Edits run one at a time,
+     * in order, so one queued before a server is removed can't bring its folders back afterwards.
+     */
+    private fun editIndex(edit: (DirectoryIndex, List<String>) -> DirectoryIndex): Job =
+        viewModelScope.launch(indexEdits) { _directoryIndex.value = edit(_directoryIndex.value, allKnownRootPaths()) }
 
     private fun seedKnownDirectories(s: AppState): List<IndexedDirectory> {
         val knownRoots = allKnownRootPaths(s)
@@ -3311,19 +3339,15 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         if (!force) {
             val lastMs = lastDirectoryScanCompletedMs.get()
             val recentlyScanned = lastMs >= 0L && directoryScanClockMs() - lastMs < directoryScanMinIntervalMs
-            if (snapshotState.directoryIndexing || recentlyScanned) {
-                _state.update { s -> s.copy(directoryIndex = s.directoryIndex.withEntries(seeds)) }
+            if (_directoryIndexing.value || recentlyScanned) {
+                editIndex { index, _ -> index.withEntries(seeds) }
                 return
             }
         }
         val gen = directoryIndexGen.incrementAndGet()
         directoryIndexJob?.cancel()
-        _state.update { s ->
-            s.copy(
-                directoryIndex = s.directoryIndex.withEntries(seeds),
-                directoryIndexing = true,
-            )
-        }
+        editIndex { index, _ -> index.withEntries(seeds) }
+        _directoryIndexing.value = true
         // Home and removable drives only: never walk the whole file system ("/").
         val localRoots = (listOf(primary) + snapshotState.roots.filter { it.removable }.map { it.path })
             .filter { FsPath.isLocalFile(it) }
@@ -3373,8 +3397,8 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                         includeHidden = true,
                         listSubdirectories = overrideFs?.let { fs -> { dirPath -> fs.list(dirPath) } },
                         onShallowPass = { shallow ->
-                            if (directoryIndexGen.get() == gen) {
-                                _state.update { s -> s.copy(directoryIndex = s.directoryIndex.withEntries(pinsResolved + shallow)) }
+                            editIndex { index, _ ->
+                                if (directoryIndexGen.get() == gen) index.withEntries(pinsResolved + shallow) else index
                             }
                         },
                         isActive = { ioCtx.isActive && directoryIndexGen.get() == gen },
@@ -3383,13 +3407,14 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                 }
                 if (directoryIndexGen.get() == gen) {
                     lastDirectoryScanCompletedMs.set(directoryScanClockMs())
-                    _state.update { s ->
-                        s.copy(directoryIndex = s.directoryIndex.withEntries(pinnedDirs + scanned))
-                    }
+                    // Awaited, so "not indexing" means the index is complete.
+                    editIndex { index, _ ->
+                        if (directoryIndexGen.get() == gen) index.withEntries(pinnedDirs + scanned) else index
+                    }.join()
                 }
             } finally {
                 if (directoryIndexGen.get() == gen) {
-                    _state.update { it.copy(directoryIndexing = false) }
+                    _directoryIndexing.value = false
                 }
             }
         }
@@ -3446,9 +3471,7 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
                         liveListedParents.iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
                     }
                     liveListedParents.add(parentPath)
-                    _state.update { s ->
-                        s.copy(directoryIndex = s.directoryIndex.withChildDirectories(parentPath, children, allKnownRootPaths(s)))
-                    }
+                    editIndex { index, roots -> if (isWithinKnownRoots(parentPath, roots)) index.withChildDirectories(parentPath, children, roots) else index }
                 }
             } finally {
                 if (addressSegmentGen.get() == segGen) {
@@ -3657,11 +3680,9 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         servers.put(host, SmbCred(user, password, domain), remember)
         disconnectKey(host)
         val root = if (host.contains("://")) host else "smb://$host"
-        _state.update { s ->
-            s.copy(tree = s.tree.copy(children = s.tree.children.filterKeys { !FsPath.isWithin(root, it) }))
-        }
+        _tree.update { t -> t.copy(children = t.children.filterKeys { !FsPath.isWithin(root, it) }) }
         (_state.value.tabs + listOfNotNull(_state.value.secondary)).filter { FsPath.isWithin(root, it.path) }.forEach { load(it.id) }
-        _state.value.tree.expanded.filter { FsPath.isWithin(root, it) }.forEach { ensureChildren(it, force = true) }
+        _tree.value.expanded.filter { FsPath.isWithin(root, it) }.forEach { ensureChildren(it, force = true) }
         refreshMounts()
     }
 
@@ -3676,16 +3697,9 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
     private fun leave(root: String) {
         val s = _state.value
         (s.tabs + listOfNotNull(s.secondary)).filter { FsPath.isWithin(root, it.path) }.forEach { navigate(FsPath.SMB_ROOT, it.id) }
-        _state.update { st ->
-            st.copy(
-                tree = st.tree.copy(
-                    children = st.tree.children.filterKeys { !FsPath.isWithin(root, it) },
-                    expanded = st.tree.expanded.filterTo(HashSet()) { !FsPath.isWithin(root, it) },
-                ),
-                recentFolders = st.recentFolders.filter { !FsPath.isWithin(root, it) },
-                directoryIndex = st.directoryIndex.removedWithin(root),
-            )
-        }
+        pruneTree(root)
+        _state.update { st -> st.copy(recentFolders = st.recentFolders.filter { !FsPath.isWithin(root, it) }) }
+        editIndex { index, _ -> index.removedWithin(root) }
     }
 
     /** Eject: disconnects and hides a mount (saved servers stay available in the Connect dialog). */
@@ -3868,16 +3882,9 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         (s.tabs + listOfNotNull(s.secondary))
             .filter { FsPath.isWithin(rootPath, it.path) }
             .forEach { navigate(fallback, it.id) }
-        _state.update { st ->
-            st.copy(
-                tree = st.tree.copy(
-                    children = st.tree.children.filterKeys { !FsPath.isWithin(rootPath, it) },
-                    expanded = st.tree.expanded.filterTo(HashSet()) { !FsPath.isWithin(rootPath, it) },
-                ),
-                recentFolders = st.recentFolders.filter { !FsPath.isWithin(rootPath, it) },
-                directoryIndex = st.directoryIndex.removedWithin(rootPath),
-            )
-        }
+        pruneTree(rootPath)
+        _state.update { st -> st.copy(recentFolders = st.recentFolders.filter { !FsPath.isWithin(rootPath, it) }) }
+        editIndex { index, _ -> index.removedWithin(rootPath) }
         refreshMounts()
         toast(str(com.droid.wayfinder.R.string.toast_onedrive_signed_out, acc?.sidebarTitle ?: accountId))
     }
@@ -4089,14 +4096,9 @@ class BrowserViewModel(private val launch: LaunchOptions = LaunchOptions()) : Vi
         (s.tabs + listOfNotNull(s.secondary))
             .filter { FsPath.isWithin(rootPath, it.path) }
             .forEach { navigate(fallback, it.id) }
-        _state.update { st ->
-            st.copy(
-                tree = st.tree.copy(
-                    children = st.tree.children.filterKeys { !FsPath.isWithin(rootPath, it) },
-                    expanded = st.tree.expanded.filterTo(HashSet()) { !FsPath.isWithin(rootPath, it) },
-                ),
-            )
-        }
+        pruneTree(rootPath)
+        _state.update { st -> st.copy(recentFolders = st.recentFolders.filter { !FsPath.isWithin(rootPath, it) }) }
+        editIndex { index, _ -> index.removedWithin(rootPath) }
         refreshMounts()
         toast(str(com.droid.wayfinder.R.string.toast_dropbox_signed_out, acc?.sidebarTitle ?: accountId))
     }

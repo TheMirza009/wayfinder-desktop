@@ -440,7 +440,6 @@ class ParserFuzzTest {
                 isMounted = true,
             ),
             linuxRootPath = "doc://com.google.android.documents.linux/linux_root",
-            directoryIndex = dirIndex,
         )
         val authorities = listOf(
             "com.google.ambient.streaming.multidevicesync.quickaccess",

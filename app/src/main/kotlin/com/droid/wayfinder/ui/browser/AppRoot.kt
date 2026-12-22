@@ -3,6 +3,7 @@
 
 package com.droid.wayfinder.ui.browser
 
+import com.droid.wayfinder.LocalDragBinder
 import com.droid.wayfinder.LocalFileDragOut
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.ui.draganddrop.DragAndDropEvent
@@ -119,6 +120,7 @@ import com.droid.wayfinder.data.fs.FsPath
 import com.droid.wayfinder.data.browse.ViewMode
 import com.droid.wayfinder.platform.BackHandler
 import com.droid.wayfinder.platform.DesktopOpen
+import com.droid.wayfinder.platform.FileClipboard
 import com.droid.wayfinder.platform.getString
 import com.droid.wayfinder.platform.stringResource
 import kotlinx.coroutines.CoroutineScope
@@ -150,6 +152,8 @@ import com.droid.wayfinder.ui.list.fileMenu
 import com.droid.wayfinder.ui.preview.PreviewPane
 import com.droid.wayfinder.ui.preview.QuickLook
 import com.droid.wayfinder.ui.sameWindowDragBridge
+import androidx.compose.ui.layout.layout
+import com.droid.wayfinder.ui.BoxWithSizeClass
 
 internal class LiveSnackbarVisuals(
     initialMessage: String,
@@ -286,6 +290,7 @@ fun AppRoot(vm: BrowserViewModel) {
     val openWindow = LocalWindowOpener.current
     val closeWindow = LocalWindowCloser.current
     val dragOut = LocalFileDragOut.current
+    val bindDrag = LocalDragBinder.current
     val menu = remember { MenuController() }
     DisposableEffect(menu) {
         BenchmarkTargets.menu = menu
@@ -362,6 +367,7 @@ fun AppRoot(vm: BrowserViewModel) {
     }
 
     SideEffect {
+        bindDrag(drag)
         drag.onDrop = { t, p, copy -> vm.dropOn(t, p, copy) }
         drag.onLeaveWindow = { paths ->
             // Archive entries and network files have no local file another app could read.
@@ -392,8 +398,7 @@ fun AppRoot(vm: BrowserViewModel) {
             when (e) {
                 is UiEvent.OpenFile -> if (e.chooser) vm.showOpenWith(e.path) else DesktopOpen.open(e.path) { msg -> vm.onOpenFailed(e.path, msg) }
                 is UiEvent.CopyText -> {
-                    java.awt.Toolkit.getDefaultToolkit().systemClipboard
-                        .setContents(java.awt.datatransfer.StringSelection(e.text), null)
+                    FileClipboard.writeText(e.text)
                     toasts.show("${e.what} copied")
                 }
                 is UiEvent.NewWindow -> openWindow(e.path)
@@ -507,7 +512,7 @@ fun AppRoot(vm: BrowserViewModel) {
                     }
                 }
             }
-            val cols = if (tab.viewMode == ViewMode.Grid) st.gridColumns else 1
+            val cols = if (tab.viewMode == ViewMode.Grid) vm.gridColumns else 1
             when (k) {
                 Key.Spacebar, Key.Escape, Key.Back -> vm.closeQuickLook()
                 Key.Enter, Key.NumPadEnter -> { vm.closeQuickLook(); vm.openSelection() }
@@ -732,7 +737,7 @@ fun AppRoot(vm: BrowserViewModel) {
                 k == Key.Spacebar -> { vm.toggleFocusedSelection(); return true }
                 k == Key.DirectionDown || k == Key.DirectionUp || k == Key.DirectionLeft || k == Key.DirectionRight -> {
                     if (focusCoord.nonListZoneFocused) return false
-                    val cols = if (tab.viewMode == ViewMode.Grid) st.gridColumns else 1
+                    val cols = if (tab.viewMode == ViewMode.Grid) vm.gridColumns else 1
                     val d = when (k) { Key.DirectionDown -> cols; Key.DirectionUp -> -cols; Key.DirectionRight -> 1; else -> -1 }
                     if (cols == 1 && (k == Key.DirectionLeft || k == Key.DirectionRight)) return false
                     vm.moveFocus(d, extend = shift, keepSelection = true); return true
@@ -781,7 +786,7 @@ fun AppRoot(vm: BrowserViewModel) {
             }
         }
 
-        val cols = if (tab.viewMode == ViewMode.Grid) st.gridColumns else 1
+        val cols = if (tab.viewMode == ViewMode.Grid) vm.gridColumns else 1
         when (k) {
             Key.F2 -> vm.requestRename()
             Key.F3 -> vm.toggleDualPane()
@@ -801,8 +806,8 @@ fun AppRoot(vm: BrowserViewModel) {
             Key.DirectionUp -> vm.moveFocus(-cols, shift)
             Key.DirectionRight -> if (columns) vm.columnEnter() else if (cols > 1) vm.moveFocus(1, shift) else return false
             Key.DirectionLeft -> if (columns) vm.up() else if (cols > 1) vm.moveFocus(-1, shift) else return false
-            Key.PageDown -> vm.moveFocus(st.pageSize.coerceAtLeast(1) * cols, shift)
-            Key.PageUp -> vm.moveFocus(-st.pageSize.coerceAtLeast(1) * cols, shift)
+            Key.PageDown -> vm.moveFocus(vm.pageSize.coerceAtLeast(1) * cols, shift)
+            Key.PageUp -> vm.moveFocus(-vm.pageSize.coerceAtLeast(1) * cols, shift)
             Key.MoveHome -> vm.focusEdge(false, shift)
             Key.MoveEnd -> vm.focusEdge(true, shift)
             Key.Menu -> {
@@ -899,9 +904,10 @@ fun AppRoot(vm: BrowserViewModel) {
                 Box(Modifier.onFocusChanged { toolbarZoneFocused = it.hasFocus }) {
                     Toolbar(vm, s)
                 }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().reclaimFocus(vm, fm, focusCoord, rootFocus)) {
-                    val compact = maxWidth < 600.dp
-                    val previewFits = maxWidth >= 900.dp
+                BoxWithSizeClass(
+                    { it.maxWidth.toDp().let { width -> (width < 600.dp) to (width >= 900.dp) } },
+                    Modifier.weight(1f).fillMaxWidth().reclaimFocus(vm, fm, focusCoord, rootFocus),
+                ) { (compact, previewFits) ->
                     SideEffect {
                         isCompactViewport = compact
                         isPreviewViewport = previewFits
@@ -919,9 +925,15 @@ fun AppRoot(vm: BrowserViewModel) {
                     Row(Modifier.fillMaxSize().padding(end = 8.dp, bottom = 8.dp)) {
                         if (showSidebar) {
                             Box(Modifier.onFocusChanged { sidebarZoneFocused = it.hasFocus }) {
-                                Sidebar(vm, s, Modifier.width(s.sidebarWidth.dp).fillMaxSize())
+                                // The width is read while measuring: a drag relayouts without recomposing.
+                                val width = Modifier.layout { measurable, constraints ->
+                                    val w = vm.sidebarWidth.dp.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                                    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                                }
+                                Sidebar(vm, s, width.fillMaxSize())
                             }
-                            SidebarHandle(s.sidebarWidth) { vm.setSidebarWidth(it) }
+                            SidebarHandle({ vm.sidebarWidth }) { vm.setSidebarWidth(it) }
                         } else Box(Modifier.width(8.dp))
                         ContentCard(vm, s, Modifier.weight(1f).fillMaxSize().onFocusChanged { contentZoneFocused = it.hasFocus })
                         if (showPreview) {

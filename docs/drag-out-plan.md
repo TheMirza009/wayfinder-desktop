@@ -1,6 +1,7 @@
 # Plan 3: dragging files out of Wayfinder into other apps
 
 Status: **closed 2026-12-21. Phase A done, no app change needed** (see Results). This plan replaces step 11.2 of [smooth-motion-plan-2.md](smooth-motion-plan-2.md).
+For Wayland, see [kdt-wayland-plan.md](kdt-wayland-plan.md): a native Wayland window (on by default there) that drags both ways.
 
 **The problem:** dragging files out of Wayfinder into another app (Dolphin, a browser's upload field, a chat app, the desktop) does nothing. Drags *into* Wayfinder work, and so do drags inside the window (onto folders, sidebar items and tabs).
 

@@ -844,8 +844,8 @@ fun Modifier.rubberBand(
 
 // ── Mouse wheel ───────────────────────────────────────────────────────────
 
-/** One wheel "row": the height of a list row and of a sidebar item. */
-private val WheelRowHeight = 48.dp
+/** One wheel "row": the height of a list row with its margins. */
+private val WheelRowHeight = 52.dp
 
 /** Time constant of the smooth wheel glide: it covers ~95 % of the distance in 3× this. */
 private const val WHEEL_GLIDE_MS = 40f

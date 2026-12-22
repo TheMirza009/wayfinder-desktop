@@ -6,6 +6,7 @@ package com.droid.wayfinder.ui.browser
 import androidx.lifecycle.ViewModelStore
 import com.droid.wayfinder.data.browse.NewItemKind
 import com.droid.wayfinder.data.browse.ViewMode
+import com.droid.wayfinder.data.fs.FsPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -72,6 +73,21 @@ class BrowserViewModelDesktopTest {
     private fun names() = vm.state.value.active.entries.map { it.name }
 
     @Test
+    fun newAndReopenedTabsTakeTheFocusFromTheRightPane() {
+        val folder = tmp.newFolder("a").path
+        vm.toggleDualPane()
+        vm.activatePane(true)
+        assertTrue(vm.state.value.rightActive)
+        vm.newTab(folder)
+        assertEquals(folder, vm.state.value.active.path)
+
+        vm.closeTab(vm.state.value.activeId)
+        vm.activatePane(true)
+        vm.reopenClosedTab()
+        assertEquals(folder, vm.state.value.active.path)
+    }
+
+    @Test
     fun systemFoldersLoadWithoutAnError() {
         open("/etc")
         assertEquals("/etc", vm.state.value.active.path)
@@ -84,7 +100,18 @@ class BrowserViewModelDesktopTest {
     fun openingHomeDoesNotExpandTheFileSystemRoot() {
         vm.collapseTree() // the /tmp start folder expanded "/"
         open(System.getProperty("user.home"))
-        assertTrue("/" !in vm.state.value.tree.expanded)
+        assertTrue("/" !in vm.tree.value.expanded)
+    }
+
+    @Test
+    fun folderIndexFollowsOpeningAndDeletingFolders() {
+        val outer = tmp.newFolder("outer")
+        val inner = File(outer, "inner").apply { mkdir() }
+        fun indexed() = FsPath.normalize(inner.path) in vm.directoryIndex.value.entriesByPath
+        open(outer.path)
+        await { indexed() }
+        vm.confirmDelete(listOf(inner.path))
+        await { !indexed() }
     }
 
     @Test

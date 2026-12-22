@@ -9,6 +9,8 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -16,6 +18,7 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.util.zip.CRC32
 
@@ -197,9 +200,30 @@ object FileInfo {
         return !Files.exists(root, LinkOption.NOFOLLOW_LINKS)
     }
 
+    /** Recreates the symbolic link [src] at [dst]; false when the destination can't store links (FAT, exFAT). */
+    fun copyLink(src: String, dst: String): Boolean = try {
+        Files.createSymbolicLink(Path.of(dst), Files.readSymbolicLink(Path.of(src)))
+        true
+    } catch (e: FileAlreadyExistsException) {
+        throw e
+    } catch (_: FileSystemException) {
+        false
+    }
+
+    /** Gives [dst] the permissions of [src], plus [extra]. Best effort: FAT and some network mounts have none. */
+    fun copyPermissions(src: String, dst: String, extra: Set<PosixFilePermission> = emptySet()) {
+        runCatching { Files.setPosixFilePermissions(Path.of(dst), Files.getPosixFilePermissions(Path.of(src)) + extra) }
+    }
+
+    /** Gives the finished copy [dst] the modified date and permissions of [src]. Best effort, as [copyPermissions]. */
+    fun copyDateAndPermissions(src: String, dst: String) {
+        runCatching { Files.setLastModifiedTime(Path.of(dst), Files.getLastModifiedTime(Path.of(src))) }
+        copyPermissions(src, dst)
+    }
+
     /**
-     * Copies [src] to [dst] recursively without following or recreating symbolic links.
-     * [dst] must not exist.
+     * Copies [src] to [dst] recursively, recreating the symbolic links inside it without following them.
+     * [src] itself must not be a link, and [dst] must not exist.
      */
     fun copyTree(src: File, dst: File) {
         val from = src.toPath()
@@ -213,9 +237,14 @@ object FileInfo {
             }
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (attrs.isSymbolicLink) return FileVisitResult.CONTINUE
                 val target = to.resolve(from.relativize(file).toString())
                 Files.copy(file, target, StandardCopyOption.COPY_ATTRIBUTES, LinkOption.NOFOLLOW_LINKS)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                if (exc != null) throw exc
+                copyDateAndPermissions(dir.toString(), to.resolve(from.relativize(dir).toString()).toString())
                 return FileVisitResult.CONTINUE
             }
         })

@@ -53,6 +53,15 @@ class BenchmarkReportTest {
         assertEquals(Grade.Poor, report(14.0).grade)
     }
 
+    @Test fun aScenarioCanCarryItsOwnWorkLimits() {
+        assertEquals(WorkLimits(Grading.GOOD_WORK_MS, Grading.FAIR_WORK_MS), BenchmarkScenario("w", "Work", workMs = 1.0).limits)
+        val open = WorkLimits(goodMs = 100.0, fairMs = 250.0)
+        assertEquals(Grade.Good, Grading.work(100.0, open))
+        assertEquals(Grade.Fair, Grading.work(100.1, open))
+        assertEquals(Grade.Fair, Grading.work(250.0, open))
+        assertEquals(Grade.Poor, Grading.work(250.1, open))
+    }
+
     @Test fun jsonHoldsEveryScenario() {
         val json = JSONObject(report(1.234).toJson())
         assertEquals("Wayfinder", json.getString("app"))

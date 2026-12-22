@@ -122,9 +122,9 @@ class AddressAutocompleteSecurityTest {
         harness.vm.pin(privatePrefsDir.path)
         harness.vm.refreshDirectoryIndex()
         harness.settle()
-        harness.until(what = "indexing idle") { !harness.s.directoryIndexing }
-        assertFalse(symOutside.path in harness.s.directoryIndex.entriesByPath)
-        assertFalse(privatePrefsDir.path in harness.s.directoryIndex.entriesByPath)
+        harness.until(what = "indexing idle") { !harness.vm.directoryIndexing.value }
+        assertFalse(symOutside.path in harness.vm.directoryIndex.value.entriesByPath)
+        assertFalse(privatePrefsDir.path in harness.vm.directoryIndex.value.entriesByPath)
 
         // 4. Typing through a symlink or private path in onAddressInputChanged never lists its children
         harness.vm.setAddressEditing(true)
@@ -134,7 +134,7 @@ class AddressAutocompleteSecurityTest {
         harness.vm.onAddressInputChanged("${deviceProtectedDir.path}/Sec")
         harness.settle()
         assertTrue(
-            harness.s.directoryIndex.entriesByPath.keys.none {
+            harness.vm.directoryIndex.value.entriesByPath.keys.none {
                 it.contains("LinkToOutside") || it.contains("LinkToPrivate") ||
                     it.contains("HiddenVault") || it.contains("SecretTokenDir") ||
                     FsPath.isWithin(harness.app.applicationInfo.dataDir, it) ||
@@ -385,10 +385,10 @@ class AddressAutocompleteSecurityTest {
         }
         workers.forEach { it.join() }
         harness.until(what = "directoryIndexing settles to false after concurrent refreshes") {
-            !harness.s.directoryIndexing
+            !harness.vm.directoryIndexing.value
         }
-        assertFalse(harness.s.directoryIndexing)
-        assertTrue(ringtones.path in harness.s.directoryIndex.entriesByPath)
+        assertFalse(harness.vm.directoryIndexing.value)
+        assertTrue(ringtones.path in harness.vm.directoryIndex.value.entriesByPath)
     }
 
     @Test
@@ -409,7 +409,7 @@ class AddressAutocompleteSecurityTest {
         assertNotNull("load() must report error on symlink escape", harness.s.active.error)
         assertTrue(
             "Private subfolders must never enter directoryIndex or recentFolders",
-            harness.s.directoryIndex.entriesByPath.keys.none { it.contains("MirrorBridge") || it.contains("SecretSubDir") } &&
+            harness.vm.directoryIndex.value.entriesByPath.keys.none { it.contains("MirrorBridge") || it.contains("SecretSubDir") } &&
                 harness.s.recentFolders.none { it.contains("MirrorBridge") || it.contains("shared_prefs") },
         )
 
@@ -477,19 +477,19 @@ class AddressAutocompleteSecurityTest {
         harness.navigate("smb://10.0.0.42/corp_vault/SubFolder")
         harness.vm.pin("smb://10.0.0.42/corp_vault/SubFolder")
         assertTrue(harness.s.recentFolders.any { it.startsWith("smb://10.0.0.42") })
-        assertTrue(harness.s.directoryIndex.entriesByPath.keys.any { it.startsWith("smb://10.0.0.42") })
+        assertTrue(harness.vm.directoryIndex.value.entriesByPath.keys.any { it.startsWith("smb://10.0.0.42") })
 
         val mount = harness.s.mounts.first { it.path.startsWith("smb://10.0.0.42") }
         harness.vm.forgetMount(mount)
         harness.settle()
         harness.vm.refreshDirectoryIndex(force = true)
         harness.settle()
-        harness.until(what = "indexing idle after forgetMount") { !harness.s.directoryIndexing }
+        harness.until(what = "indexing idle after forgetMount") { !harness.vm.directoryIndexing.value }
 
         assertTrue("forgetMount must prune recentFolders", harness.s.recentFolders.none { it.startsWith("smb://10.0.0.42") })
         assertTrue(
             "Unmounted pin must not re-enter directoryIndex after refresh",
-            harness.s.directoryIndex.entriesByPath.keys.none { it.startsWith("smb://10.0.0.42") },
+            harness.vm.directoryIndex.value.entriesByPath.keys.none { it.startsWith("smb://10.0.0.42") },
         )
 
         // Ad-hoc server session forgotten via forgetServer also prunes recentFolders & index
@@ -498,7 +498,7 @@ class AddressAutocompleteSecurityTest {
         harness.vm.forgetServer("10.0.0.99")
         harness.settle()
         assertTrue("forgetServer must prune recentFolders", harness.s.recentFolders.none { it.startsWith("smb://10.0.0.99") })
-        assertTrue("forgetServer must prune directoryIndex", harness.s.directoryIndex.entriesByPath.keys.none { it.startsWith("smb://10.0.0.99") })
+        assertTrue("forgetServer must prune directoryIndex", harness.vm.directoryIndex.value.entriesByPath.keys.none { it.startsWith("smb://10.0.0.99") })
 
         // OneDrive sign-out prunes recentFolders & index
         harness.navigate("onedrive://alice@outlook.com/SubFolder")
@@ -506,7 +506,7 @@ class AddressAutocompleteSecurityTest {
         harness.vm.signOutOneDrive("alice@outlook.com")
         harness.settle()
         assertTrue("signOutOneDrive must prune recentFolders", harness.s.recentFolders.none { it.startsWith("onedrive://alice@outlook.com") })
-        assertTrue("signOutOneDrive must prune directoryIndex", harness.s.directoryIndex.entriesByPath.keys.none { it.startsWith("onedrive://alice@outlook.com") })
+        assertTrue("signOutOneDrive must prune directoryIndex", harness.vm.directoryIndex.value.entriesByPath.keys.none { it.startsWith("onedrive://alice@outlook.com") })
 
         // 2. PickerMode scoping filters DirectoryIndex.suggest
         val root = "/storage/emulated/0"
@@ -569,7 +569,7 @@ class AddressAutocompleteSecurityTest {
         val ringtones = harness.dir("Ringtones")
         harness.vm.refreshDirectoryIndex(force = true)
         harness.settle()
-        harness.until(what = "initial index ready") { !harness.s.directoryIndexing }
+        harness.until(what = "initial index ready") { !harness.vm.directoryIndexing.value }
 
         // 1. "~" and "~/Download/Invoices" resolve to primary storage root
         assertEquals(harness.root.path, resolveAddress("~", harness.s))
@@ -591,10 +591,10 @@ class AddressAutocompleteSecurityTest {
         harness.navigate(harness.pathOf("RingtonessTypo"))
         assertNotNull(harness.s.active.error)
         assertFalse("Missing folder must not enter recentFolders", harness.s.recentFolders.any { it.contains("RingtonessTypo") })
-        assertFalse("Missing folder must not poison directoryIndex", harness.s.directoryIndex.entriesByPath.keys.any { it.contains("RingtonessTypo") })
+        assertFalse("Missing folder must not poison directoryIndex", harness.vm.directoryIndex.value.entriesByPath.keys.any { it.contains("RingtonessTypo") })
         assertEquals(
             ringtones.path,
-            harness.s.directoryIndex.suggest("Ring", harness.s.rootLabels, compactRootPath = harness.s.primaryRootPath).firstOrNull()?.path,
+            harness.vm.directoryIndex.value.suggest("Ring", harness.s.rootLabels, compactRootPath = harness.s.primaryRootPath).firstOrNull()?.path,
         )
     }
 
@@ -634,21 +634,21 @@ class AddressAutocompleteSecurityTest {
         // Run one forced scan at t = 100_000ms
         harness.vm.refreshDirectoryIndex(force = true)
         harness.settle()
-        harness.until(what = "forced scan done") { !harness.s.directoryIndexing }
+        harness.until(what = "forced scan done") { !harness.vm.directoryIndexing.value }
 
         // Create a brand new folder on disk; non-forced refresh within 60s skips re-walking local storage
         val lateFolder = harness.dir("CreatedDuringCooldown")
         fakeNowMs.set(110_000L)
         harness.vm.refreshDirectoryIndex(force = false)
         harness.settle()
-        assertFalse("Throttled refresh must skip full local walk", lateFolder.path in harness.s.directoryIndex.entriesByPath)
+        assertFalse("Throttled refresh must skip full local walk", lateFolder.path in harness.vm.directoryIndex.value.entriesByPath)
 
         // Advancing past 60s allows non-forced refresh to scan and discover the folder
         fakeNowMs.set(165_000L)
         harness.vm.refreshDirectoryIndex(force = false)
         harness.settle()
-        harness.until(what = "post-cooldown scan done") { !harness.s.directoryIndexing }
-        assertTrue("Refresh after cooldown must discover new folder", lateFolder.path in harness.s.directoryIndex.entriesByPath)
+        harness.until(what = "post-cooldown scan done") { !harness.vm.directoryIndexing.value }
+        assertTrue("Refresh after cooldown must discover new folder", lateFolder.path in harness.vm.directoryIndex.value.entriesByPath)
 
         // Mount SMB share and verify remote onAddressInputChanged supports smb:// with debounce
         harness.vm.connectMount(
@@ -662,7 +662,7 @@ class AddressAutocompleteSecurityTest {
         harness.vm.onAddressInputChanged("smb://10.0.0.77/projects/Al")
         harness.vm.onAddressInputChanged("smb://10.0.0.77/projects/Alpha/Sp")
         harness.until(what = "debounced SMB child indexed") {
-            "smb://10.0.0.77/projects/Alpha/Specs" in harness.s.directoryIndex.entriesByPath
+            "smb://10.0.0.77/projects/Alpha/Specs" in harness.vm.directoryIndex.value.entriesByPath
         }
         assertEquals("Rapidly superseded remote parent listing should be debounced to 1 call", 1, remoteListCalls.get())
     }

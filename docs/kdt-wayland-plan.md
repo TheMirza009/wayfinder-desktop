@@ -1,6 +1,8 @@
 # Plan 4: a native Wayland window through kotlin-desktop-toolkit (KDT)
 
-Status: **not started** (written 2026-12-21). Follows [drag-out-plan.md](drag-out-plan.md).
+Status: **Phases 0–3, 5 and 6.1 done (2026-12-21); Phase 4 (feature checks), the hand parts of Phase 6 and Phase 7 (acceptance numbers) are waiting for the user's hands.** Follows [drag-out-plan.md](drag-out-plan.md).
+
+**Decision 2026-12-21 (the user): the native window is on by default** on a Wayland session, not off as the code below says. In the repo `UiPrefs.nativeWayland` defaults to `true` (`Settings.kt` reads it with default `true`), `KdtModeTest` and `UiPrefsTest` cover that, and the Settings card is called "Native Wayland window" (no "experimental"). It still falls back to the X11 window whenever the library is missing, the session isn't Wayland, Lower memory mode is on, `-Dwayfinder.backend=x11` is given, or the setting is turned off. Where this plan says "off by default", read "on by default".
 
 **The problem:** on Hyprland, files can't be dragged between Wayfinder and other apps in either direction. Wayfinder runs as an X11 client under XWayland, and Hyprland 0.57.2 doesn't pass drags between XWayland and Wayland windows (proved in drag-out-plan.md: Java, Qt and GTK X11 clients all fail the same way). Copy and paste works and stays the fallback.
 
@@ -158,9 +160,9 @@ If it still says `0.0.90`, continue. If newer: **stop and ask**. A newer release
 
 | Step | Status | Notes |
 |---|---|---|
-| 0.1 approval | | |
-| 0.2 KDT version | | |
-| 0.3 tools | | |
+| 0.1 approval | Done | The user said "PROCEED WITH IMPLEMENTATION" (2026-12-21) |
+| 0.2 KDT version | Done | Newest release is still 0.0.90 |
+| 0.3 tools | Done | cargo 1.100.0, python 3.14; wayland and xkbcommon pkg-config files present |
 
 ---
 
@@ -265,11 +267,11 @@ The first run downloads Rust crates from crates.io. If cargo stops with a pkg-co
 
 | Step | Status | Notes |
 |---|---|---|
-| 1.1–1.2 Gradle | | |
-| 1.3 native library | | |
-| 1.4 ProGuard | | |
-| 1.5 notices | | |
-| Build | | |
+| 1.1–1.2 Gradle | Done | Dependency resolves to 0.0.90 with no `-linux-x64` |
+| 1.3 native library | Done | Built in about 2 minutes; 6.2 MB; packed into `app.jar` as `/kdt/libdesktop_linux_x64.so` |
+| 1.4 ProGuard | Done | |
+| 1.5 notices | Done | |
+| Build | Done | `./gradlew :app:build` passes |
 
 ---
 
@@ -1546,14 +1548,14 @@ class KdtPlatformTest {
 
 | Step | Status | Notes |
 |---|---|---|
-| 2.1 setting | | |
-| 2.2–2.4 mode, dispatcher, shadow | | |
-| 2.5 keys | | |
-| 2.6–2.7 clipboard | | |
-| 2.8–2.9 window, host | | |
-| 2.10–2.11 Trace, MemoryReturn | | |
-| 2.12 tests | | |
-| Build + X11 check | | |
+| 2.1 setting | Done | Default `true` (user decision, see Status) |
+| 2.2–2.4 mode, dispatcher, shadow | Done | Code copied from this plan unchanged |
+| 2.5 keys | Done | |
+| 2.6–2.7 clipboard | Done | `FileClipboard.read` re-indented for the new block body |
+| 2.8–2.9 window, host | Done | |
+| 2.10–2.11 Trace, MemoryReturn | Done | |
+| 2.12 tests | Done | `KdtModeTest` changed for the new default (`onWhenTheSettingIsOn`, `offWhenTheSettingIsOff`); `UiPrefsTest` round-trips `nativeWayland = false` |
+| Build + X11 check | Done | Build passes. The X11 window is checked by Phase 5's `nativeWayland=false` run: no `kdt` line, clean exit |
 
 ---
 
@@ -1803,12 +1805,12 @@ Before steps 3–5: the native library must exist (`ls app/build/kdt-native/kdt/
 
 | Step | Status | Notes |
 |---|---|---|
-| 3.1 Main.kt | | |
-| 3.2 AppRoot | | |
-| 3.3 BenchmarkUi | | |
-| Build | | |
-| X11 check | | |
-| KDT starts / closes | | |
+| 3.1 Main.kt | Done | Code copied from this plan unchanged |
+| 3.2 AppRoot | Done | |
+| 3.3 BenchmarkUi | Done | |
+| Build | Done | |
+| X11 check | Done (automatic) | Training run on X11 ends with code 0. "Copy path" into a terminal is a hand check |
+| KDT starts / closes | Done (automatic) | Training run (Verify 4): rc=0, 0 exceptions, `settings.json` written, trace shows `kdt host ready`, `window created`, `window shown`, `first frame after listing`. The user still has to look at the window and close it by hand (Verify 5) |
 
 ---
 
@@ -1855,7 +1857,7 @@ Start a KDT instance with throwaway folders (section 0) in a folder that has a f
 
 | Row | Result | Fix / notes |
 |---|---|---|
-| 1–22 | | |
+| 1–22 | Waiting for the user | Nothing here can be scripted: it needs real drags, clicks and a second app. Start an instance as in section 0 (the backend is KDT by default now), then go through the table |
 
 ---
 
@@ -1891,9 +1893,9 @@ Import `com.droid.wayfinder.platform.kdt.KdtMode`.
 
 | Step | Status | Notes |
 |---|---|---|
-| Toggle | | |
-| Build | | |
-| On / off / low memory | | |
+| Toggle | Done | "Window" card in Settings → Performance, after "Memory"; shown only when `WAYLAND_DISPLAY` is set |
+| Build | Done | |
+| On / off / low memory | Done (automatic) | Fresh config: native window. `{"nativeWayland":false}`: X11. `{"lowMemory":true}`: X11. Each run ended with code 0. Clicking the switch and the "Restart Wayfinder to apply." text is a hand check |
 
 ---
 
@@ -1935,10 +1937,10 @@ Then repeat Phase 4 rows 1, 7, 10, 12 and 17 with the release build (user's hand
 
 | Step | Status | Notes |
 |---|---|---|
-| 6.1 workflow | | |
-| 6.2 release build | | |
-| 6.3 KDT release run | | |
-| 6.4 X11 release run | | |
+| 6.1 workflow | Done | `.github/workflows/release.yml` builds the library before Gradle |
+| 6.2 release build | Done | `createReleaseDistributable` passed in 6m 17s |
+| 6.3 KDT release run | Done (automatic) | Training run: rc=0, `kdt host ready`, no fallback line, no shadow-class warning, 0 exceptions, `settings.json` written. Phase 4 rows 1, 7, 10, 12, 17 on the release build are the user's hands |
+| 6.4 X11 release run | Done (automatic) | `nativeWayland=false`: no `kdt` line, rc=0 |
 
 ---
 
@@ -1988,6 +1990,8 @@ When a KDT release newer than 0.0.90 exists: check that it contains commit `05db
 ---
 
 ## Pending phases from earlier plans (added 2026-12-21, not part of the KDT work)
+
+**Moved on 2026-12-22:** what is still open here is now in [handoff-plan.md](handoff-plan.md) (Parts C to F and H). P2 is done (BT-033).
 
 These are the steps still open in [smooth-motion-plan-2.md](smooth-motion-plan-2.md). [drag-out-plan.md](drag-out-plan.md) is closed: it has nothing left, and its remaining problem is what this plan fixes. Each item points to the section with the details: follow that plan's own instructions, not this summary. Bugs they relate to are in [BUG TRACKER.md](../BUG%20TRACKER.md). These phases are independent of Phases 0–7 above and can be done before, after or between them.
 

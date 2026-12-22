@@ -5,7 +5,6 @@ package com.droid.wayfinder.ui.browser
 
 import com.droid.wayfinder.data.fs.Checksums
 import com.droid.wayfinder.data.remote.ConnectConfig
-import com.droid.wayfinder.data.fs.DirectoryIndex
 import com.droid.wayfinder.data.remote.SavedServer
 import com.droid.wayfinder.data.fs.Conflict
 import com.droid.wayfinder.data.cloud.DropboxAccount
@@ -21,7 +20,6 @@ import com.droid.wayfinder.data.fs.PosixInfo
 import com.droid.wayfinder.data.fs.Progress
 import com.droid.wayfinder.data.browse.ThemeMode
 import com.droid.wayfinder.ui.benchmark.BenchmarkProgress
-import com.droid.wayfinder.ui.list.visibleColumnsForWidthDp
 
 data class RootVolume(val path: String, val label: String, val removable: Boolean, val subtitle: String? = null)
 
@@ -128,10 +126,7 @@ data class AppState(
     val showHidden: Boolean = false,
     val sidebarVisible: Boolean = true,
     val previewVisible: Boolean = false,
-    val sidebarWidth: Float = 248f,
     val gridSize: Float = 128f,
-    val tree: TreeState = TreeState(),
-    val ops: List<OpStatus> = emptyList(),
     val dialog: Dialog? = null,
     /** Set while the Settings benchmark runs. */
     val benchmark: BenchmarkProgress? = null,
@@ -139,8 +134,6 @@ data class AppState(
     val textFocus: Boolean = false,
     val canUndo: Boolean = false,
     val closedTabs: List<String> = emptyList(),
-    val gridColumns: Int = 1,
-    val pageSize: Int = 10,
     val focusSearch: Int = 0,
     /** Path shown in the Quick Look overlay (Space), or null when closed. */
     val quickLook: String? = null,
@@ -201,16 +194,8 @@ data class AppState(
     val dropboxAuthError: String? = null,
     /** Active no-redirect PKCE code-paste session in the ConnectDropbox dialog, if any. */
     val dropboxCodeSession: DropboxCodeSession? = null,
-    /** Width in dp of the active Details-view pane when mounted, used to scope column-move actions to displayed columns. */
-    val activeDetailsWidthDp: Float? = null,
-    /** Effective font scale of the active Details-view pane. */
-    val activeFontScale: Float = 1f,
     /** Visibility flags for optional sidebar integrations and sections. */
     val sidebarVisibility: com.droid.wayfinder.data.browse.SidebarVisibility = com.droid.wayfinder.data.browse.SidebarVisibility(),
-    /** Bounded directory index backing omnibox-style autocomplete in the toolbar address bar. */
-    val directoryIndex: DirectoryIndex = DirectoryIndex.EMPTY,
-    /** True while a background directory index scan is actively running. */
-    val directoryIndexing: Boolean = false,
     /** True while the address bar has an active suggestion that `Tab` should complete rather than moving focus. */
     val addressTabCompletable: Boolean = false,
 ) {
@@ -273,10 +258,6 @@ data class AppState(
 
     val visibleMetadataColumns: List<com.droid.wayfinder.data.browse.SortKey>
         get() = com.droid.wayfinder.data.settings.normalizeColumnOrder(columnOrder).filter { isColumnVisible(it) }
-
-    val displayedMetadataColumns: List<com.droid.wayfinder.data.browse.SortKey>
-        get() = activeDetailsWidthDp?.let { w -> visibleColumnsForWidthDp(this, w, activeFontScale) }
-            ?: visibleMetadataColumns
 }
 
 val Conflict.label: String

@@ -3,6 +3,8 @@
 
 package com.droid.wayfinder.ui
 
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,6 +23,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -71,5 +74,17 @@ class BenchmarkResultDialogTest {
         compose.onNodeWithText("Save as image").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(SAVE_NAME_TAG).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Cancel").performClick()
+    }
+
+    @Test fun scoreAndDeviceStayInTheHeaderWhileTheReportScrolls() {
+        val vm = BrowserViewModel(LaunchOptions(startPath = tmp.root.path, secondaryWindow = true))
+        store.put("vm", vm)
+        compose.setContent { WayfinderTheme(false) { BenchmarkResultDialog(vm, report, onDismiss = {}) } }
+
+        fun scrolls(text: String) =
+            compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().let { hasAnyAncestor(hasScrollAction()).matches(it) }
+        assertFalse(scrolls("Smoothness score, out of 100"))
+        assertFalse(scrolls("Device"))
+        assertTrue(scrolls("Engine"))
     }
 }

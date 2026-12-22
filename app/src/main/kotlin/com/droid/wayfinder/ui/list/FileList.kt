@@ -46,7 +46,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -93,6 +92,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
@@ -165,6 +165,24 @@ import com.droid.wayfinder.ui.browser.focusRing
 import com.droid.wayfinder.ui.browser.keyboardFocusableItem
 import com.droid.wayfinder.ui.browser.trackContentAuxFocus
 import com.droid.wayfinder.ui.hoverHighlight
+import com.droid.wayfinder.ui.BoxWithSizeClass
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.flow.filter
+import androidx.compose.runtime.mutableIntStateOf
+
+/** Empty space around each item. Clicking it clears the selection, so it must be wide enough to hit. */
+private val TILE_MARGIN = 6.dp
+private val ROW_MARGIN = 2.dp
+
+/** What a grid cell adds to the tile size the user picked. */
+private val TILE_CELL_EXTRA = TILE_MARGIN * 2 + 6.dp
+
+/** Space beside the grid; the end leaves room for the scrollbar. */
+private val GRID_PADDING_START = 12.dp
+private val GRID_PADDING_END = 16.dp
+
+/** Height of a list row with its margins. */
+private const val ROW_HEIGHT_DP = 52f
 
 /** Holds per-tab scroll state so switching tabs keeps your place. */
 /** Keeps one viewport of rows ahead and half a viewport behind already composed. */
@@ -178,6 +196,7 @@ class ScrollStates {
 
 @Composable
 fun ContentCard(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
+    val ops by vm.ops.collectAsState()
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Column(Modifier.fillMaxSize()) {
             val sec = s.secondary
@@ -189,11 +208,11 @@ fun ContentCard(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             } else {
                 Box(Modifier.weight(1f).fillMaxWidth()) { FolderView(vm, s, s.active, active = true) }
             }
-            if (s.statusBarVisible || s.ops.isNotEmpty()) {
+            if (s.statusBarVisible || ops.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 val statusTab = s.active
                 val statusVisible = statusTab.visibleEntries(s.showHidden)
-                val statusSlice = remember(statusVisible, statusTab.selection, statusTab.searching, s.ops) {
+                val statusSlice = remember(statusVisible, statusTab.selection, statusTab.searching, ops) {
                     val selectedFiles = statusTab.selectedEntries(s.showHidden)
                     StatusSlice(
                         itemCount = statusVisible.entries.size,
@@ -201,7 +220,7 @@ fun ContentCard(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                         selectedFileBytes = selectedFiles.filter { !it.isDir }.sumOf { it.size },
                         selectionHasFiles = selectedFiles.any { !it.isDir },
                         searching = statusTab.searching,
-                        ops = s.ops,
+                        ops = ops,
                     )
                 }
                 Box(Modifier.trackContentAuxFocus("status_bar")) {
@@ -277,11 +296,20 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
     val folderReveal = remember(tab.path) { Animatable(if (shownFolders[0]++ > 0 && fadeFolders) 0f else 1f) }
     val showsLoader = tab.loading && (tab.entries.isEmpty() || (tab.path == FsPath.RECENTS_ROOT && visible.isEmpty())) && tab.searchResults == null
     LaunchedEffect(folderReveal, showsLoader) { if (!showsLoader) folderReveal.animateTo(1f, folderFadeSpec) }
+    // Reported outside composition, so resizing the pane doesn't recompose it.
+    var paneWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current.density
+    LaunchedEffect(active, tab.viewMode, fontScale, density) {
+        if (active) snapshotFlow { paneWidthPx }.filter { it > 0 }.collect {
+            vm.setActiveDetailsViewport(if (tab.viewMode == ViewMode.Details) it / density else null, fontScale)
+        }
+    }
     Column(Modifier.fillMaxSize()) {
-        BoxWithConstraints(
+        Box(
             // The loader is never faded: only the listing that replaces it. Files dropped on empty space land in
             // this folder; rows, being smaller targets, still win (DragController.hit).
             Modifier.weight(1f).fillMaxWidth().dropTarget(tab.path.takeIf { !FsPath.isVirtual(it) })
+                .onSizeChanged { paneWidthPx = it.width }
                 .graphicsLayer { alpha = if (showsLoader) 1f else folderReveal.value }.then(
                 if (emptyPaneFocusable) {
                     Modifier.focusRequester(emptyPaneRequester).focusProperties { canFocus = true }.focusRing(RoundedCornerShape(12.dp)).focusable()
@@ -290,12 +318,6 @@ private fun FolderView(vm: BrowserViewModel, s: AppState, tab: TabState, active:
                 },
             ),
         ) {
-            val paneWidthDp = maxWidth.value
-            LaunchedEffect(active, tab.viewMode, paneWidthDp, fontScale) {
-                if (active) {
-                    vm.setActiveDetailsViewport(if (tab.viewMode == ViewMode.Details) paneWidthDp else null, fontScale)
-                }
-            }
             when {
                 tab.viewMode == ViewMode.Columns && tab.searchResults == null && tab.error == null -> MillerColumns(vm, s, tab, visible, active)
                 tab.error != null && visible.isEmpty() -> ErrorView(vm, tab)
@@ -548,7 +570,7 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
             val first = info.firstOrNull()?.index ?: 0
             val last = info.lastOrNull()?.index ?: 0
             if (idx < first) gridState.animateScrollToItem(idx)
-            else if (idx > last - 1) gridState.animateScrollToItem((idx - (last - first) + s.gridColumns).coerceAtLeast(0))
+            else if (idx > last - 1) gridState.animateScrollToItem((idx - (last - first) + vm.gridColumns).coerceAtLeast(0))
         } else {
             val info = listState.layoutInfo.visibleItemsInfo
             val first = info.firstOrNull()?.index ?: 0
@@ -558,8 +580,27 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
         }
     }
 
-    BoxWithConstraints(
+    val details = tab.viewMode == ViewMode.Details
+    val listFontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+    // Read by the header's drag handlers only.
+    val listWidthPx = remember { IntArray(1) }
+    BoxWithSizeClass(
+        { constraints ->
+            val height = constraints.maxHeight / this.density
+            if (tab.viewMode == ViewMode.Grid) {
+                // Counted in pixels exactly as GridCells.FixedSize counts, so the keys move by the columns on screen.
+                val room = constraints.maxWidth - GRID_PADDING_START.roundToPx() - GRID_PADDING_END.roundToPx()
+                val cols = (room / (s.gridSize.dp + TILE_CELL_EXTRA).roundToPx()).coerceAtLeast(1)
+                ListFit(cols, (height / 120f).toInt().coerceAtLeast(3), emptyList())
+            } else {
+                ListFit(
+                    1, (height / ROW_HEIGHT_DP).toInt().coerceAtLeast(3),
+                    if (details) visibleColumnsForWidth(s, constraints.maxWidth.toDp(), listFontScale) else emptyList(),
+                )
+            }
+        },
         Modifier.fillMaxSize()
+            .onSizeChanged { listWidthPx[0] = it.width }
             .pointerInput(Unit) {
                 // Ctrl + scroll zooms the grid.
                 awaitPointerEventScope {
@@ -573,13 +614,11 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                     }
                 }
             },
-    ) {
-        val width = maxWidth
+    ) { fit ->
         when (tab.viewMode) {
             ViewMode.Grid -> {
-                val cell = s.gridSize.dp + 12.dp
-                val cols = (with(density) { constraints.maxWidth.toDp() } / cell).toInt().coerceAtLeast(1)
-                LaunchedEffect(cols, constraints.maxHeight, active) { if (active) vm.setGridColumns(cols, (constraints.maxHeight / density.density / 120f).toInt().coerceAtLeast(3)) }
+                val cell = s.gridSize.dp + TILE_CELL_EXTRA
+                LaunchedEffect(fit.columns, fit.pageSize, active) { if (active) vm.setGridColumns(fit.columns, fit.pageSize) }
                 Box(Modifier.fillMaxSize()) {
                     Box(
                         Modifier.fillMaxSize().rubberBand(
@@ -597,8 +636,10 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                         ),
                     ) {
                         LazyVerticalGrid(
-                            GridCells.Adaptive(cell), Modifier.fillMaxSize().wheelScroll(gridState, uiPrefs.wheelRows, smoothWheel), gridState,
-                            contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 16.dp, bottom = 96.dp),
+                            // Tiles keep their size and the space between them grows: a resize then only moves tiles (BT-066).
+                            GridCells.FixedSize(cell), Modifier.fillMaxSize().wheelScroll(gridState, uiPrefs.wheelRows, smoothWheel), gridState,
+                            contentPadding = PaddingValues(start = GRID_PADDING_START, top = 12.dp, end = GRID_PADDING_END, bottom = 96.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             items(entries, key = { it.path }) { e ->
                                 GridCell(vm, tab.id, e, rowLook(s, e, e.path in tab.selection, e.path == tab.focused, null, cutPaths), gridCellPx, rb, isRovingTarget = active && e.path == rovingPath)
@@ -610,10 +651,9 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                 }
             }
             else -> {
-                val details = tab.viewMode == ViewMode.Details
-                LaunchedEffect(active, details) { if (active) vm.setGridColumns(1, (constraints.maxHeight / density.density / (if (details) 48f else 44f)).toInt().coerceAtLeast(3)) }
+                LaunchedEffect(active, details) { if (active) vm.setGridColumns(1, fit.pageSize) }
                 Column(Modifier.fillMaxSize()) {
-                    if (details) DetailsHeader(vm, s, tab, width)
+                    if (details) DetailsHeader(vm, s, tab, fit.detailsColumns) { with(density) { listWidthPx[0].toDp() } }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         Box(
                             Modifier.fillMaxSize().rubberBand(
@@ -631,10 +671,8 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
                             ),
                         ) {
                             // The visible columns are the same for every row: work them out once per list.
-                            val listFontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
                             val listColumns = if (details) {
-                                val columns = visibleColumnsForWidth(s, width, listFontScale)
-                                DetailsColumns(columns, columns.map { (s.columnWidth(it) * listFontScale).dp })
+                                DetailsColumns(fit.detailsColumns, fit.detailsColumns.map { (s.columnWidth(it) * listFontScale).dp })
                             } else null
                             LazyColumn(Modifier.fillMaxSize().wheelScroll(listState, uiPrefs.wheelRows, smoothWheel), listState, contentPadding = PaddingValues(vertical = 4.dp)) {
                                 items(entries, key = { it.path }) { e ->
@@ -652,6 +690,9 @@ private fun EntryList(vm: BrowserViewModel, s: AppState, tab: TabState, entries:
         }
     }
 }
+
+/** What the list's size decides: grid columns, rows per page and the Details columns that fit. */
+private data class ListFit(val columns: Int, val pageSize: Int, val detailsColumns: List<SortKey>)
 
 // Spacer item that gives rubber-band/context-click room below the last row.
 private fun Modifier.fillParentMaxHeightCompat(): Modifier = this.height(160.dp)
@@ -692,13 +733,12 @@ private val COLUMN_END_PAD = 4.dp
 private fun createColumnResizePointerIcon(): PointerIcon = PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR))
 
 @Composable
-private fun DetailsHeader(vm: BrowserViewModel, s: AppState, tab: TabState, width: Dp) {
+private fun DetailsHeader(vm: BrowserViewModel, s: AppState, tab: TabState, visibleCols: List<SortKey>, width: () -> Dp) {
     val cs = MaterialTheme.colorScheme
     val menu = LocalMenu.current
     val density = LocalDensity.current
     val fontScale = density.fontScale.coerceIn(1f, 1.35f)
     val resizeCursor = remember { createColumnResizePointerIcon() }
-    val visibleCols = visibleColumnsForWidth(s, width, fontScale)
     var origin by remember { androidx.compose.runtime.mutableStateOf(Offset.Zero) }
     Column {
         Row(
@@ -723,7 +763,7 @@ private fun DetailsHeader(vm: BrowserViewModel, s: AppState, tab: TabState, widt
                 } else {
                     Modifier
                         .onGloballyPositioned { coordsHolder[0] = it }
-                        .pointerInput(key, fontScale, width) {
+                        .pointerInput(key, fontScale) {
                             val minTriggerPx = 40.dp.toPx()
                             awaitEachGesture {
                                 val down = awaitAnyDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -749,7 +789,7 @@ private fun DetailsHeader(vm: BrowserViewModel, s: AppState, tab: TabState, widt
                                         change.consume()
                                         val dxPx = curRootX - anchorRootX
                                         val curState = vm.state.value
-                                        val curVisible = visibleColumnsForWidth(curState, width, fontScale)
+                                        val curVisible = visibleColumnsForWidth(curState, width(), fontScale)
                                         val idx = curVisible.indexOf(key)
                                         if (idx >= 0) {
                                             if (dxPx >= minTriggerPx && idx < curVisible.lastIndex) {
@@ -818,7 +858,7 @@ private fun ColumnDividerHandle(
     col: SortKey,
     label: String,
     fontScale: Float,
-    containerWidth: Dp,
+    containerWidth: () -> Dp,
     resizeCursor: PointerIcon,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -832,7 +872,7 @@ private fun ColumnDividerHandle(
             .pointerHoverIcon(resizeCursor)
             .onGloballyPositioned { coordsHolder[0] = it }
             .semantics { contentDescription = handleDesc }
-            .pointerInput(col, fontScale, containerWidth) {
+            .pointerInput(col, fontScale) {
                 var lastTapUpUptimeMs = -10_000L
                 awaitEachGesture {
                     val down = awaitAnyDown(requireUnconsumed = false)
@@ -840,7 +880,7 @@ private fun ColumnDividerHandle(
                     val downTime = down.uptimeMillis
                     val startRootX = (coordsHolder[0]?.positionInRoot()?.x ?: 0f) + down.position.x
                     val initState = vm.state.value
-                    val curVisible = visibleColumnsForWidth(initState, containerWidth, fontScale)
+                    val curVisible = visibleColumnsForWidth(initState, containerWidth(), fontScale)
                     val colIdx = curVisible.indexOf(col)
                     val leftCol = if (colIdx > 0) curVisible[colIdx - 1] else SortKey.Name
                     val startRightW = initState.columnWidth(col)
@@ -848,7 +888,7 @@ private fun ColumnDividerHandle(
                     val maxFirstColW = if (leftCol == SortKey.Name) {
                         val otherColsLogicalDp = curVisible.filter { it != col }
                             .sumOf { initState.columnWidth(it).toDouble() }.toFloat()
-                        val availableLogicalDp = ((containerWidth.value - ROW_FIXED_OVERHEAD_DP - MIN_NAME_COLUMN_WIDTH_DP)
+                        val availableLogicalDp = ((containerWidth().value - ROW_FIXED_OVERHEAD_DP - MIN_NAME_COLUMN_WIDTH_DP)
                             .coerceAtLeast(0f)) / fontScale
                         val maxFromAvailable = (availableLogicalDp - otherColsLogicalDp)
                             .coerceIn(MIN_COLUMN_WIDTH_DP, MAX_COLUMN_WIDTH_DP)
@@ -1091,7 +1131,7 @@ private fun EntryRow(vm: BrowserViewModel, tabId: Long, e: FileEntry, look: RowL
     val shape = RoundedCornerShape(if (details) 20.dp else 16.dp)
     val keyboardMode = LocalFocusCoordinator.current.keyboardFocusVisible
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = ROW_MARGIN).heightIn(min = 48.dp)
             .alpha(if (cut) 0.5f else 1f)
             .clip(shape).background(bg).hoverHighlight(cs.onSurface.copy(alpha = 0.06f), shape, enabled = bg == Color.Transparent)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
@@ -1170,7 +1210,7 @@ private fun GridCell(vm: BrowserViewModel, tabId: Long, e: FileEntry, look: RowL
         else -> Color.Transparent
     }
     Column(
-        Modifier.padding(3.dp).alpha(if (cut) 0.5f else 1f).clip(shape).background(bg).hoverHighlight(cs.onSurface.copy(alpha = 0.06f), shape, enabled = bg == Color.Transparent)
+        Modifier.padding(TILE_MARGIN).alpha(if (cut) 0.5f else 1f).clip(shape).background(bg).hoverHighlight(cs.onSurface.copy(alpha = 0.06f), shape, enabled = bg == Color.Transparent)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
             .entryInteractions(vm, tabId, selected, e, rb, focusShape = shape, isRovingTarget = isRovingTarget).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1217,9 +1257,8 @@ private fun StatusBar(vm: BrowserViewModel, slice: StatusSlice) {
         if (slice.searching) append("  •  $searchingLabel")
     }
     val cancelDesc = stringResource(R.string.tooltip_cancel_operation)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val roomForHint = maxWidth > 720.dp && LocalDensity.current.fontScale <= 1.3f
-        val compactOp = maxWidth < 520.dp
+    BoxWithSizeClass({ it.maxWidth.toDp().let { width -> (width > 720.dp) to (width < 520.dp) } }, Modifier.fillMaxWidth()) { (wide, compactOp) ->
+        val roomForHint = wide && LocalDensity.current.fontScale <= 1.3f
         val op = slice.ops.firstOrNull()
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1537,7 +1576,7 @@ private fun MillerRow(
         else -> Color.Transparent
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(min = 48.dp).alpha(if (cut) 0.5f else 1f)
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = ROW_MARGIN).heightIn(min = 48.dp).alpha(if (cut) 0.5f else 1f)
             .clip(shape).background(bg).hoverHighlight(cs.onSurface.copy(alpha = 0.06f), shape, enabled = bg == Color.Transparent)
             .then(if (focused && keyboardMode) Modifier.border(2.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
             .then(modifier).padding(horizontal = 10.dp, vertical = 4.dp),

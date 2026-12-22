@@ -9,6 +9,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
 import java.util.zip.ZipInputStream
 import com.droid.wayfinder.data.archive.ZipCompressOptions
 import com.droid.wayfinder.data.archive.ZipCrypto
@@ -259,7 +260,7 @@ class FileOperations(
                     val stagedName = uniqueName(destDir, buildTempSiblingName("wf-stage", name))
                     val stagedTarget = FsPath.child(destDir, stagedName)
                     try {
-                        state = copyTree(src, stagedTarget, state, onProgress)
+                        state = copyTree(src, stagedTarget, state, onProgress, move)
                         commitStagedReplacement(
                             destFs = destFs,
                             destDir = destDir,
@@ -274,7 +275,7 @@ class FileOperations(
                         throw t
                     }
                 } else {
-                    state = copyTree(src, target, state, onProgress)
+                    state = copyTree(src, target, state, onProgress, move)
                 }
                 if (move) repo.fs(src).delete(src)
             }
@@ -355,27 +356,47 @@ class FileOperations(
         }
     }
 
-    private suspend fun copyTree(src: String, dst: String, start: Progress, onProgress: (Progress) -> Unit, depth: Int = 0): Progress {
+    /**
+     * Copies [src] to [dst], which must not exist. Between local folders, links stay links and dates and permissions
+     * are kept. With [move] the caller deletes [src] afterwards, so a link that can't be kept is an error, not skipped.
+     */
+    private suspend fun copyTree(
+        src: String, dst: String, start: Progress, onProgress: (Progress) -> Unit, move: Boolean = false, depth: Int = 0,
+    ): Progress {
         check()
         var state = start
         val sfs = repo.fs(src)
         val dfs = repo.fs(dst)
         val st = sfs.stat(src) ?: throw IOException("${FsPath.name(src)} no longer exists")
+        val localCopy = FsPath.isLocalFile(src) && FsPath.isLocalFile(dst) && FileRepository.localTestOverride == null
+        if (st.isLink && localCopy && FileInfo.copyLink(src, dst)) {
+            state = state.copy(doneBytes = state.doneBytes + st.size, doneItems = state.doneItems + 1, current = st.name)
+            onProgress(state)
+            return state
+        }
         if (st.isDir) {
             // Linked folders are only followed when selected directly: nested links could loop or escape the tree.
-            if (depth > 0 && st.isLink) return state
+            if (depth > 0 && st.isLink) {
+                if (move) throw IOException("Can't move \"${st.name}\": it links to a folder, and the destination can't store links")
+                return state
+            }
             if (depth >= FsPath.MAX_DEPTH) throw IOException("Folders are nested too deeply")
             dfs.mkdir(dst)
+            // Private from the start, but writable until everything is inside.
+            if (localCopy) FileInfo.copyPermissions(src, dst, setOf(PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
             for (c in sfs.list(src)) {
                 // Names come from (possibly hostile) servers: never let them climb out of the destination.
                 if (!FsPath.isSafeName(c.name)) continue
-                state = copyTree(c.path, FsPath.child(dst, c.name), state, onProgress, depth + 1)
+                state = copyTree(c.path, FsPath.child(dst, c.name), state, onProgress, move, depth + 1)
             }
+            if (localCopy) FileInfo.copyDateAndPermissions(src, dst)
             return state
         }
         sfs.openInput(src).use { input ->
             try {
                 dfs.openOutput(dst).useCommit { output ->
+                    // Before the first byte: a private file's copy is never readable by others.
+                    if (localCopy) FileInfo.copyPermissions(src, dst)
                     val buf = ByteArray(256 * 1024)
                     var lastReport = 0L
                     while (true) {
@@ -393,6 +414,7 @@ class FileOperations(
                 throw t
             }
         }
+        if (localCopy) FileInfo.copyDateAndPermissions(src, dst)
         state = state.copy(doneItems = state.doneItems + 1, current = st.name)
         onProgress(state)
         return state

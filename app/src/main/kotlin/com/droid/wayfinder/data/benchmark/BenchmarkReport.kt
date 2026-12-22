@@ -83,12 +83,15 @@ object Grading {
         else -> Grade.Poor
     }
 
-    fun work(ms: Double): Grade = when {
-        ms <= GOOD_WORK_MS -> Grade.Good
-        ms <= FAIR_WORK_MS -> Grade.Fair
+    fun work(ms: Double, limits: WorkLimits = WorkLimits()): Grade = when {
+        ms <= limits.goodMs -> Grade.Good
+        ms <= limits.fairMs -> Grade.Fair
         else -> Grade.Poor
     }
 }
+
+/** The longest times that still grade a piece of timed work as good, and as fair. */
+data class WorkLimits(val goodMs: Double = Grading.GOOD_WORK_MS, val fairMs: Double = Grading.FAIR_WORK_MS)
 
 /** One line of the report: a motion scenario ([frames] set) or a timed piece of work ([workMs] set). */
 data class BenchmarkScenario(
@@ -97,6 +100,7 @@ data class BenchmarkScenario(
     val frames: FrameSummary? = null,
     val workMs: Double? = null,
     val note: String = "",
+    val limits: WorkLimits = WorkLimits(),
 )
 
 /** The result of one benchmark run: the machine, the scenarios and a smoothness score. */

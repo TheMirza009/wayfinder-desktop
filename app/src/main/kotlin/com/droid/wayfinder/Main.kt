@@ -3,13 +3,16 @@
 
 package com.droid.wayfinder
 
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material.ripple.RippleAlpha
 import com.droid.wayfinder.data.browse.AnimationKind
 import com.droid.wayfinder.platform.FileDragOut
 import com.droid.wayfinder.platform.MemoryReturn
+import com.droid.wayfinder.platform.kdt.KdtHost
+import com.droid.wayfinder.platform.kdt.KdtMode
+import com.droid.wayfinder.ui.list.DragController
+import kotlin.system.exitProcess
 import androidx.compose.runtime.Composable
 import com.droid.wayfinder.ui.LocalUiPrefs
 import com.droid.wayfinder.ui.theme.wayfinderColorScheme
@@ -19,6 +22,7 @@ import java.util.concurrent.FutureTask
 import kotlinx.coroutines.withTimeoutOrNull
 import com.droid.wayfinder.ui.icuString
 import com.droid.wayfinder.ui.benchmark.TRAINING_STEP_MS
+import com.droid.wayfinder.ui.list.dropCachedThumbnails
 import com.droid.wayfinder.ui.list.installImageLoader
 import com.droid.wayfinder.ui.benchmark.runAotTraining
 import com.droid.wayfinder.platform.AppDirs
@@ -60,6 +64,7 @@ import com.droid.wayfinder.platform.LocalBackDispatcher
 import com.droid.wayfinder.platform.Prefs
 import com.droid.wayfinder.platform.Trace
 import com.droid.wayfinder.ui.browser.AppRoot
+import com.droid.wayfinder.ui.chrome.LocalWindowControls
 import com.droid.wayfinder.ui.browser.BrowserViewModel
 import com.droid.wayfinder.ui.browser.LaunchOptions
 import com.droid.wayfinder.ui.SharedUi
@@ -91,6 +96,9 @@ val LocalWindowCloser = staticCompositionLocalOf<() -> Unit> { {} }
 /** Starts a native drag of local files out of the current window. */
 val LocalFileDragOut = staticCompositionLocalOf<(List<String>) -> Unit> { {} }
 
+/** Gives the window host this window's DragController, so drops from other apps reach it (KDT windows only). */
+val LocalDragBinder = staticCompositionLocalOf<(DragController) -> Unit> { {} }
+
 /** Ripples off: no press wave and no focus or drag layer, but M3 buttons and menu items still show their hover highlight. */
 private val NoRipple = RippleConfiguration(rippleAlpha = RippleAlpha(draggedAlpha = 0f, focusedAlpha = 0f, hoveredAlpha = 0.08f, pressedAlpha = 0f))
 
@@ -100,6 +108,8 @@ private data class WindowSpec(val id: Int, val options: LaunchOptions)
 
 fun main(args: Array<String>) {
     Trace.mark("main")
+    // First, before anything touches AWT: the native Wayland window needs a headless AWT (docs/kdt-wayland-plan.md).
+    KdtMode.start(Settings().uiPrefs)
     Runtime.getRuntime().addShutdownHook(Thread { Prefs.flush() })
     val startPath = args.firstOrNull()?.let(FileUris::startPath)
     // Slow first-time work runs beside window creation.
@@ -119,9 +129,12 @@ fun main(args: Array<String>) {
     if (SharedUi.lowMemoryAtStart) System.setProperty("skiko.renderApi", "SOFTWARE_FAST")
     installImageLoader(SharedUi.lowMemoryAtStart)
     // SharedUi.init() above already read the Matugen palette, so the first native colour is the final one.
-    setNativeBackground(wayfinderColorScheme(isDark(SharedUi.theme.value, prefs.dark), SharedUi.matugen.value))
-    nameWindowClass()
-    MemoryReturn.install(collectWhenIdle = SharedUi.lowMemoryAtStart)
+    if (!KdtMode.active) {
+        setNativeBackground(windowBackground(wayfinderColorScheme(isDark(SharedUi.theme.value, prefs.dark), SharedUi.matugen.value)).toArgb())
+        nameWindowClass()
+    }
+    MemoryReturn.install(collectWhenIdle = SharedUi.lowMemoryAtStart, dropThumbnails = ::dropCachedThumbnails)
+    if (KdtMode.active) runOnKdt(startPath, prefs)
     application {
         val windows = remember { mutableStateListOf(WindowSpec(0, LaunchOptions(startPath = startPath, deferBackgroundWork = true))) }
         val openWindow: (String?) -> Unit = { path ->
@@ -156,6 +169,22 @@ private fun nameWindowClass() {
 private fun windowIcon(): BitmapPainter? = object {}.javaClass.getResourceAsStream("/wayfinder.png")
     ?.use { BitmapPainter(SkiaImage.makeFromEncoded(it.readBytes()).toComposeImageBitmap()) }
 
+/** What the window around [WindowContent] provides: the AWT window (X11) or a KDT window (native Wayland). */
+private class WindowHost(
+    /** Takes Escape that nothing inside the window used. */
+    val back: BackDispatcher,
+    /** True once the window is on screen (the startup fade waits for it). */
+    val isShowing: () -> Boolean,
+    /** The first folder is composed: the AWT window, hidden until now, may show. */
+    val onShown: () -> Unit,
+    /** Gives a floating window that came up tiny its normal size. */
+    val ensureUsableSize: () -> Unit,
+    /** The colour shown where Compose hasn't drawn yet (ARGB). */
+    val setBackground: (argb: Int) -> Unit,
+    /** Hands an in-window drag that left the window to the desktop. */
+    val startDragOut: (paths: List<String>, onFailure: (String) -> Unit) -> Unit,
+)
+
 @Composable
 private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWindow: (String?) -> Unit, onClose: () -> Unit) {
     val back = remember { BackDispatcher() }
@@ -179,73 +208,116 @@ private fun WayfinderWindow(options: LaunchOptions, prefs: DesktopPrefs, openWin
         // onKeyEvent (not onPreviewKeyEvent): runs only when nothing inside the window used the key (D17).
         onKeyEvent = { e -> e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch() },
     ) {
-        Trace.mark("window created")
-        val vm = rememberWindowViewModel { BrowserViewModel(options) }
-        Trace.mark("view model ready")
-        LaunchedEffect(vm) {
-            vm.state.first { it.tabs.isNotEmpty() && !it.active.loading }
-            visible = true
+        val host = remember {
+            WindowHost(
+                back = back,
+                isShowing = { window.isShowing },
+                onShown = { visible = true },
+                // A window rule that floats Wayfinder leaves it at the size first asked for.
+                ensureUsableSize = { if (window.width < 200 || window.height < 200) windowState.size = WINDOW_SIZE },
+                setBackground = ::setNativeBackground,
+                startDragOut = { paths, onFailure -> FileDragOut.start(window.rootPane, paths, onFailure = onFailure) },
+            )
         }
-        LaunchedEffect(vm) {
-            withTimeoutOrNull(3_000) { vm.state.first { it.tabs.isNotEmpty() && it.active.entries.isNotEmpty() } }
-            withFrameNanos {}
-            Trace.mark("first listing shown")
-            withFrameNanos {}
-            Trace.mark("first frame after listing")
-            delay(1_000)
-            vm.startBackgroundWork()
-            // A window rule that floats Wayfinder leaves it at the size first asked for.
-            if (window.width < 200 || window.height < 200) windowState.size = WINDOW_SIZE
-            delay(2_000)
-            Trace.thumbnailsSettled()
-        }
-        if (java.lang.Boolean.getBoolean("wayfinder.training")) LaunchedEffect(vm) {
-            runAotTraining(vm, java.lang.Long.getLong("wayfinder.trainingStepMs", TRAINING_STEP_MS))
-            onClose()
-        }
-        val mode by SharedUi.theme.collectAsState()
-        val uiPrefs by SharedUi.uiPrefs.collectAsState()
-        val matugen by SharedUi.matugen.collectAsState()
-        val dark = isDark(mode, prefs.dark)
-        val scheme = remember(dark, matugen) { wayfinderColorScheme(dark, matugen) }
-        CompositionLocalProvider(
-            LocalBackDispatcher provides back,
-            LocalWindowOpener provides openWindow,
-            LocalWindowCloser provides onClose,
-            LocalFileDragOut provides { paths -> FileDragOut.start(window.rootPane, paths, onFailure = vm::showToast) },
-            LocalUiPrefs provides uiPrefs,
-        ) {
-            WayfinderTheme(dark, scheme, wayfinderMotionScheme(uiPrefs.motionStyle, uiPrefs.animations)) {
-                SideEffect { setNativeBackground(scheme) }
-                // The UI fades in from the window colour, starting with the first frame that is on screen:
-                // the window appears well before that, so a fade started with the window would be over.
-                val reveal = remember { Animatable(if (prefs.animations && uiPrefs.animates(AnimationKind.StartupFade)) 1f else 0f) }
-                val firstDraw = remember { CompletableDeferred<Unit>() }
-                val spec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-                LaunchedEffect(Unit) {
-                    firstDraw.await()
-                    Trace.mark("first content frame")
-                    reveal.animateTo(0f, spec)
-                }
-                val overlay = windowBackground(scheme)
-                Box(
-                    Modifier.fillMaxSize().drawWithContent {
-                        drawContent()
-                        if (!firstDraw.isCompleted && window.isShowing) firstDraw.complete(Unit)
-                        // Read in the draw phase only: animating redraws and never recomposes.
-                        val alpha = reveal.value
-                        if (alpha > 0f) drawRect(overlay, alpha = alpha)
-                    },
-                ) {
-                    // "Click ripples" (or Animations) off: no M3 button draws a ripple either. Inside the theme, so
-                    // MaterialTheme can't override it.
-                    CompositionLocalProvider(
-                        LocalRippleConfiguration provides if (uiPrefs.animates(AnimationKind.Ripple)) RippleConfiguration() else NoRipple,
-                    ) { AppRoot(vm) }
-                }
+        WindowContent(options, prefs, openWindow, onClose, host)
+    }
+}
+
+/** KDT mode: every Wayfinder window is a native Wayland window. Returns only by ending the process. */
+private fun runOnKdt(startPath: String?, prefs: DesktopPrefs): Nothing {
+    fun open(options: LaunchOptions) {
+        KdtHost.openWindow(WINDOW_SIZE.width.value.toInt(), WINDOW_SIZE.height.value.toInt()) { window ->
+            val host = remember(window) {
+                WindowHost(
+                    back = window.back,
+                    isShowing = { true }, // a KDT window draws only once it is on screen
+                    onShown = {},
+                    ensureUsableSize = {}, // opened at WINDOW_SIZE; a tiling compositor resizes it
+                    setBackground = { argb -> window.background = argb },
+                    startDragOut = window::startDragOut,
+                )
             }
-            SideEffect { Trace.mark("first composition") }
+            val openWindow: (String?) -> Unit = { path ->
+                // After the current event: this is called from inside this window's own input handling.
+                KdtHost.post { open(LaunchOptions(startPath = path, secondaryWindow = true, deferBackgroundWork = true)) }
+            }
+            CompositionLocalProvider(LocalDragBinder provides { drag -> window.drag = drag }, LocalWindowControls provides window.controls) {
+                WindowContent(options, prefs, openWindow, window::close, host)
+            }
         }
+    }
+    KdtHost.run { open(LaunchOptions(startPath = startPath, deferBackgroundWork = true)) }
+    exitProcess(0) // runs the shutdown hook (Prefs.flush); every scene is already closed
+}
+
+/** One Wayfinder window's UI, whichever window hosts it. */
+@Composable
+private fun WindowContent(options: LaunchOptions, prefs: DesktopPrefs, openWindow: (String?) -> Unit, onClose: () -> Unit, host: WindowHost) {
+    Trace.mark("window created")
+    val vm = rememberWindowViewModel { BrowserViewModel(options) }
+    Trace.mark("view model ready")
+    LaunchedEffect(vm) {
+        vm.state.first { it.tabs.isNotEmpty() && !it.active.loading }
+        host.onShown()
+    }
+    LaunchedEffect(vm) {
+        withTimeoutOrNull(3_000) { vm.state.first { it.tabs.isNotEmpty() && it.active.entries.isNotEmpty() } }
+        withFrameNanos {}
+        Trace.mark("first listing shown")
+        withFrameNanos {}
+        Trace.mark("first frame after listing")
+        delay(1_000)
+        vm.startBackgroundWork()
+        host.ensureUsableSize()
+        delay(2_000)
+        Trace.thumbnailsSettled()
+    }
+    if (java.lang.Boolean.getBoolean("wayfinder.training")) LaunchedEffect(vm) {
+        runAotTraining(vm, java.lang.Long.getLong("wayfinder.trainingStepMs", TRAINING_STEP_MS))
+        onClose()
+    }
+    val mode by SharedUi.theme.collectAsState()
+    val uiPrefs by SharedUi.uiPrefs.collectAsState()
+    val matugen by SharedUi.matugen.collectAsState()
+    val dark = isDark(mode, prefs.dark)
+    val scheme = remember(dark, matugen) { wayfinderColorScheme(dark, matugen) }
+    CompositionLocalProvider(
+        LocalBackDispatcher provides host.back,
+        LocalWindowOpener provides openWindow,
+        LocalWindowCloser provides onClose,
+        LocalFileDragOut provides { paths -> host.startDragOut(paths, vm::showToast) },
+        LocalUiPrefs provides uiPrefs,
+    ) {
+        WayfinderTheme(dark, scheme, wayfinderMotionScheme(uiPrefs.motionStyle, uiPrefs.animations)) {
+            SideEffect { host.setBackground(windowBackground(scheme).toArgb()) }
+            // The UI fades in from the window colour, starting with the first frame that is on screen:
+            // the window appears well before that, so a fade started with the window would be over.
+            val reveal = remember { Animatable(if (prefs.animations && uiPrefs.animates(AnimationKind.StartupFade)) 1f else 0f) }
+            val firstDraw = remember { CompletableDeferred<Unit>() }
+            val spec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            LaunchedEffect(Unit) {
+                firstDraw.await()
+                Trace.mark("first content frame")
+                reveal.animateTo(0f, spec)
+            }
+            val overlay = windowBackground(scheme)
+            Box(
+                Modifier.fillMaxSize().drawWithContent {
+                    drawContent()
+                    if (!firstDraw.isCompleted && host.isShowing()) firstDraw.complete(Unit)
+                    // Read in the draw phase only: animating redraws and never recomposes.
+                    val alpha = reveal.value
+                    if (alpha > 0f) drawRect(overlay, alpha = alpha)
+                },
+            ) {
+                // "Click ripples" (or Animations) off: no M3 button draws a ripple either. Inside the theme, so
+                // MaterialTheme can't override it.
+                CompositionLocalProvider(
+                    LocalRippleConfiguration provides if (uiPrefs.animates(AnimationKind.Ripple)) RippleConfiguration() else NoRipple,
+                ) { AppRoot(vm) }
+            }
+        }
+        SideEffect { Trace.mark("first composition") }
     }
 }
 
@@ -257,8 +329,8 @@ private fun isDark(mode: ThemeMode, systemDark: Boolean) =
  * resizes it. The native window takes it from Swing's "control" colour (light grey) when it is created,
  * and later changes to the component's background don't reach it.
  */
-private fun setNativeBackground(scheme: ColorScheme) {
-    UIManager.put("control", java.awt.Color(windowBackground(scheme).toArgb()))
+private fun setNativeBackground(argb: Int) {
+    UIManager.put("control", java.awt.Color(argb))
 }
 
 /** One ViewModelStore per window, cleared (so the view model's onCleared runs) when the window closes. */

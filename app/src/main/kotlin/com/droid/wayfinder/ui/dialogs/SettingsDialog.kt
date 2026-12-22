@@ -88,6 +88,7 @@ import com.droid.wayfinder.data.browse.AnimationKind
 import com.droid.wayfinder.data.settings.MatugenPalette
 import com.droid.wayfinder.data.browse.MotionStyle
 import com.droid.wayfinder.data.browse.UiPrefs
+import com.droid.wayfinder.platform.kdt.KdtMode
 import com.droid.wayfinder.platform.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -181,7 +182,7 @@ fun SettingsDialog(
                     Row(Modifier.fillMaxSize()) {
                         Column(
                             modifier = Modifier
-                                .width(236.dp)
+                                .width(264.dp)
                                 .fillMaxHeight()
                                 .background(cs.surfaceContainerLow)
                                 .padding(horizontal = 12.dp, vertical = 16.dp),
@@ -218,11 +219,13 @@ fun SettingsDialog(
                                         modifier = Modifier.size(20.dp),
                                         tint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
                                     )
+                                    // Wraps rather than cutting the name off: "Sidebar & Integrations" is the longest.
                                     Text(
                                         text = section.label(),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (selected) cs.onSecondaryContainer else cs.onSurface,
-                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
@@ -714,6 +717,13 @@ private fun FilesAndViewSettingsContent(vm: BrowserViewModel, s: AppState) {
             checked = s.showHidden,
             onCheckedChange = { if (s.showHidden != it) vm.toggleHidden() },
         )
+        SettingsToggleRow(
+            title = "Repeat a letter to step through matches",
+            subtitle = "Typing S, then S again, jumps to the next file starting with S (like Windows Explorer and Dolphin). " +
+                "Typing several different letters still finds the name that starts with all of them.",
+            checked = LocalUiPrefs.current.typeAheadCycle,
+            onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(typeAheadCycle = on) } },
+        )
     }
 
     val uiPrefs = LocalUiPrefs.current
@@ -925,6 +935,25 @@ private fun PerformanceSettingsContent() {
             onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(lowMemory = on) } },
         )
     }
+
+    // WINDOW
+    if (!System.getenv("WAYLAND_DISPLAY").isNullOrEmpty()) {
+        // What the next start will use, to say when a restart is needed.
+        val nextStartUsesKdt = KdtMode.decide(
+            System.getProperty("wayfinder.backend"), uiPrefs.nativeWayland, uiPrefs.lowMemory,
+            System.getenv("WAYLAND_DISPLAY"), System.getProperty("os.arch"),
+        )
+        SettingsCard(title = "Window") {
+            SettingsToggleRow(
+                title = "Native Wayland window",
+                subtitle = "Lets you drag files between Wayfinder and other apps on Hyprland and other Wayland desktops. " +
+                    "Not used in Lower memory mode." +
+                    if (nextStartUsesKdt != KdtMode.active) " Restart Wayfinder to apply." else "",
+                checked = uiPrefs.nativeWayland,
+                onCheckedChange = { on -> SharedUi.updateUiPrefs { it.copy(nativeWayland = on) } },
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -980,7 +1009,7 @@ private fun SystemAndAboutSettingsContent(vm: BrowserViewModel, s: AppState) {
             Column(Modifier.weight(1f)) {
                 Text("Run benchmark", style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
                 Text(
-                    "Takes about 20 seconds. Scrolls a temporary folder of 3,000 files and times common work; nothing of yours is touched.",
+                    "Takes about 30 seconds. Scrolls a temporary folder of 3,000 files and times common work; nothing of yours is touched.",
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                 )
             }

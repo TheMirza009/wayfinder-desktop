@@ -37,6 +37,11 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Written by hand for each version (AGENTS.md, "Release notes"). Checked first, before the long build.
+          if [ ! -s "docs/release-notes/$version.md" ]; then
+            echo "::error::Write docs/release-notes/$version.md before releasing $version"
+            exit 1
+          fi
 
       # This JDK's runtime is also the one bundled into the app.
       - name: Set up JDK 25
@@ -62,6 +67,14 @@ jobs:
       - name: Install test tools
         run: sudo apt-get update && sudo apt-get install -y ffmpeg libglib2.0-bin xdg-utils
 
+      # The native Wayland window's library (docs/kdt-wayland-plan.md). KDT pins Rust 1.97.1.
+      - name: Build KDT native library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev pkg-config
+          rustup toolchain install 1.97.1 --profile minimal
+          RUSTUP_TOOLCHAIN=1.97.1 packaging/kdt-native.sh
+
       # createReleaseDistributable shrinks and optimises with ProGuard (app/proguard-rules.pro).
       - name: Test and build
         run: ./gradlew :app:build :app:createReleaseDistributable --stacktrace
@@ -76,6 +89,10 @@ jobs:
           cp packaging/install.sh packaging/wayfinder.png LICENSE NOTICE THIRD_PARTY_NOTICES.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          {
+            cat "docs/release-notes/$VERSION.md"
+            printf '\n## Install\n\nLinux x86_64. Extract the archive and run `./install.sh`. Java is bundled.\n'
+          } > dist/release-notes.md
 
       - name: Upload build
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -84,6 +101,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.sha256
+            dist/release-notes.md
           if-no-files-found: error
           retention-days: 1
 
@@ -110,8 +128,8 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             tag="v$VERSION-$GITHUB_RUN_NUMBER"
           fi
-          gh release create "$tag" dist/* \
+          gh release create "$tag" dist/*.tar.gz dist/*.sha256 \
             --target "$GITHUB_SHA" \
             --title "Wayfinder Desktop $tag" \
-            --notes "Linux x86_64. Extract the archive and run \`./install.sh\`." \
+            --notes-file dist/release-notes.md \
             --generate-notes

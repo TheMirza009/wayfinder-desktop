@@ -36,10 +36,12 @@ class UiPrefsTest {
         assertTrue(UiPrefs().openTerminalHere)
         assertFalse(UiPrefs().createNewAsSubmenu)
         assertFalse(UiPrefs().lowMemory)
+        assertTrue(UiPrefs().nativeWayland)
+        assertTrue(UiPrefs().typeAheadCycle)
         val changed = UiPrefs(
             matugenColors = true, motionStyle = MotionStyle.Standard, animations = false,
             animationsOff = setOf(AnimationKind.Ripple), wheelRows = 5, openTerminalHere = false, createNewAsSubmenu = true,
-            lowMemory = true,
+            lowMemory = true, nativeWayland = false, typeAheadCycle = false,
         )
         settings.uiPrefs = changed
         assertEquals(changed, settings.uiPrefs)

@@ -4,6 +4,19 @@
 package com.droid.wayfinder.ui.dialogs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.key
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
@@ -523,6 +536,9 @@ internal fun propertiesValueTextStyle(base: TextStyle, mono: Boolean): TextStyle
 
 private val LocalPropertiesStacked = compositionLocalOf { false }
 
+/** True inside a Properties tab, where the tab already names the section. */
+private val LocalPropertiesTabbed = compositionLocalOf { false }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompressDialog(
@@ -854,74 +870,181 @@ private fun ZipPasswordDialog(
     )
 }
 
+// ── Properties dialog: Control Panel ───────────────────────────────────────
+/** Tallest the Properties dialog gets (the height of an image's properties). Taller content goes in tabs. */
+private val PROPERTIES_MAX_HEIGHT = 920.dp
+
+/** Kept free above and below the dialog when the window is shorter than [PROPERTIES_MAX_HEIGHT]. */
+private val PROPERTIES_WINDOW_MARGIN = 24.dp
+
+/** The vertical gap between rows, on one page and inside a tab. */
+private val PROPERTIES_ROW_GAP = 6.dp
+
+/** The tab row, its divider and the gap under it: what a tab's page loses from the height. */
+private val PROPERTIES_TAB_CHROME = 64.dp
+
+internal const val PROPERTIES_TABS_TAG = "propertiesTabs"
+
 @Composable
-private fun PropertiesDialog(d: Dialog.Properties, onDismiss: () -> Unit, onCopy: (text: String, what: String) -> Unit) {
+internal fun PropertiesDialog(d: Dialog.Properties, onDismiss: () -> Unit, onCopy: (text: String, what: String) -> Unit) {
     val e = d.entries
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth(),
+        modifier = Modifier
+            .layout { measurable, constraints ->
+                val limit = minOf(PROPERTIES_MAX_HEIGHT.roundToPx(), constraints.maxHeight - (PROPERTIES_WINDOW_MARGIN * 2).roundToPx())
+                val placeable = measurable.measure(constraints.copy(maxHeight = limit.coerceAtLeast(constraints.minHeight)))
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }
+            .padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth(),
         title = { Text(if (e.size == 1) e[0].name else formatItemCount(e.size)) },
         text = { PropertiesBody(d, onCopy) },
         confirmButton = { TextButton(onDismiss) { Text(stringResource(R.string.action_close)) } },
     )
 }
 
+/** One part of the Properties dialog: a tab when the dialog is too tall for one page, a block of it otherwise. */
+/** [alone]: always a tab of its own (Media), never shared with another section. */
+private class PropertiesPage(val title: String, val alone: Boolean = false, val content: @Composable () -> Unit)
+
+/**
+ * The Properties rows. All of them sit on one page while they fit in the height they are given; when they don't
+ * (a video's Media section), each section becomes a Material 3 tab that can also be swiped to.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PropertiesBody(d: Dialog.Properties, onCopy: (text: String, what: String) -> Unit) {
     val e = d.entries
     val fontScale = LocalDensity.current.fontScale
-    val propScroll = rememberScrollState()
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val stacked = shouldStackPropertiesRows(maxWidth.value, fontScale)
-        CompositionLocalProvider(LocalPropertiesStacked provides stacked) {
-            ScrollableDialogBody(propScroll, "propertiesDialog", verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (e.size == 1) {
-                    Row2(stringResource(R.string.properties_name_label), e[0].name)
-                    Row2(stringResource(R.string.properties_kind_label), e[0].typeLabel)
-                    Row2(stringResource(R.string.properties_modified_label), formatDateFull(e[0].modified))
+    val generalTitle = "General"
+    val posixTitle = stringResource(R.string.properties_posix_section)
+    val mediaTitle = stringResource(R.string.properties_media_section)
+    val imageTitle = stringResource(R.string.properties_image_section)
+    val checksumsTitle = stringResource(R.string.properties_checksums_section)
+    // PAGES
+    val pages = buildList {
+        add(PropertiesPage(generalTitle) {
+            if (e.size == 1) {
+                Row2(stringResource(R.string.properties_name_label), e[0].name)
+                Row2(stringResource(R.string.properties_kind_label), e[0].typeLabel)
+                Row2(stringResource(R.string.properties_modified_label), formatDateFull(e[0].modified))
+            }
+            Row2(stringResource(R.string.properties_size_label), d.bytes?.let { "${formatSize(it)} (${icuStringResource(R.string.byte_count_plural, it)})" } ?: stringResource(R.string.properties_calculating))
+            d.items?.let { if (e.size > 1 || e[0].isDir) Row2(stringResource(R.string.properties_files_label), formatLocalizedNumber(it.toLong())) }
+            if (e.size > 1) Row2(
+                stringResource(R.string.properties_contains_label),
+                stringResource(
+                    R.string.properties_contains_format,
+                    icuStringResource(R.string.folder_count_plural, e.count { it.isDir }),
+                    icuStringResource(R.string.file_count_plural, e.count { !it.isDir }),
+                ),
+            )
+            d.space?.let { sp ->
+                Row2(stringResource(R.string.properties_volume_label), stringResource(R.string.properties_volume_free_of_total, formatSize(sp.free), formatSize(sp.total)))
+            }
+            if (e.size == 1) {
+                val shownPath = e[0].path
+                val pathLabel = stringResource(R.string.properties_path_label)
+                Row2(pathLabel, shownPath, mono = true) { onCopy(shownPath, pathLabel) }
+            }
+        })
+        d.posix?.let { p ->
+            add(PropertiesPage(posixTitle) {
+                PropertiesSectionHeader(posixTitle)
+                Row2(stringResource(R.string.properties_permissions_label), "${FileInfo.posixString(p.mode)}  (${FileInfo.octal(p.mode)})", mono = true)
+                Row2(stringResource(R.string.properties_inode_label), p.inode.toString(), mono = true)
+                Row2(stringResource(R.string.properties_links_label), p.links.toString(), mono = true)
+                Row2(stringResource(R.string.properties_owner_label), "uid ${p.uid}  •  gid ${p.gid}", mono = true)
+            })
+        }
+        if (d.mediaLoading || d.mediaInfo != null || d.mediaError != null) {
+            add(PropertiesPage(mediaTitle, alone = true) { MediaPropertiesSection(d.mediaInfo, d.mediaLoading, d.mediaError, onCopy) })
+        }
+        if (d.imageLoading || d.imageInfo != null || d.imageError != null) {
+            add(PropertiesPage(imageTitle) { ImagePropertiesSection(d.imageInfo, d.imageLoading, d.imageError, onCopy) })
+        }
+        // A single regular file always gets both rows, so they don't move when the hashes arrive.
+        if (e.size == 1 && !e[0].isDir && !e[0].isServer && !e[0].isShare) {
+            add(PropertiesPage(checksumsTitle) {
+                PropertiesSectionHeader(checksumsTitle)
+                val pending = d.hashProgress ?: stringResource(R.string.properties_calculating)
+                listOf("SHA-256" to d.checksums?.sha256, "CRC32" to d.checksums?.crc32).forEach { (name, sum) ->
+                    Row2(name, sum ?: pending, mono = true, copyEnabled = sum != null) { sum?.let { onCopy(it, name) } }
                 }
-                Row2(stringResource(R.string.properties_size_label), d.bytes?.let { "${formatSize(it)} (${icuStringResource(R.string.byte_count_plural, it)})" } ?: stringResource(R.string.properties_calculating))
-                d.items?.let { if (e.size > 1 || e[0].isDir) Row2(stringResource(R.string.properties_files_label), formatLocalizedNumber(it.toLong())) }
-                if (e.size > 1) Row2(
-                    stringResource(R.string.properties_contains_label),
-                    stringResource(
-                        R.string.properties_contains_format,
-                        icuStringResource(R.string.folder_count_plural, e.count { it.isDir }),
-                        icuStringResource(R.string.file_count_plural, e.count { !it.isDir }),
-                    ),
-                )
-                d.space?.let { sp ->
-                    Row2(stringResource(R.string.properties_volume_label), stringResource(R.string.properties_volume_free_of_total, formatSize(sp.free), formatSize(sp.total)))
+            })
+        }
+    }
+    SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+        val stacked = shouldStackPropertiesRows(constraints.maxWidth.toDp().value, fontScale)
+        val gap = PROPERTIES_ROW_GAP.roundToPx()
+        val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        // — probe: how tall is each section? Measured, never shown, and invisible to accessibility.
+        val pageHeights = pages.mapIndexed { index, page ->
+            subcompose("probe $index") {
+                CompositionLocalProvider(LocalPropertiesStacked provides stacked) {
+                    Column(Modifier.clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(PROPERTIES_ROW_GAP)) { page.content() }
                 }
-                if (e.size == 1) {
-                    val shownPath = e[0].path
-                    val pathLabel = stringResource(R.string.properties_path_label)
-                    Row2(pathLabel, shownPath, mono = true) { onCopy(shownPath, pathLabel) }
-                }
-                d.posix?.let { p ->
-                    PropertiesSectionHeader(stringResource(R.string.properties_posix_section))
-                    Row2(stringResource(R.string.properties_permissions_label), "${FileInfo.posixString(p.mode)}  (${FileInfo.octal(p.mode)})", mono = true)
-                    Row2(stringResource(R.string.properties_inode_label), p.inode.toString(), mono = true)
-                    Row2(stringResource(R.string.properties_links_label), p.links.toString(), mono = true)
-                    Row2(stringResource(R.string.properties_owner_label), "uid ${p.uid}  •  gid ${p.gid}", mono = true)
-                }
-                if (d.mediaLoading || d.mediaInfo != null || d.mediaError != null) {
-                    MediaPropertiesSection(d.mediaInfo, d.mediaLoading, d.mediaError, onCopy)
-                }
-                if (d.imageLoading || d.imageInfo != null || d.imageError != null) {
-                    ImagePropertiesSection(d.imageInfo, d.imageLoading, d.imageError, onCopy)
-                }
-                // A single regular file always gets both rows, so they don't move when the hashes arrive.
-                if (e.size == 1 && !e[0].isDir && !e[0].isServer && !e[0].isShare) {
-                    PropertiesSectionHeader(stringResource(R.string.properties_checksums_section))
-                    val pending = d.hashProgress ?: stringResource(R.string.properties_calculating)
-                    listOf("SHA-256" to d.checksums?.sha256, "CRC32" to d.checksums?.crc32).forEach { (name, sum) ->
-                        Row2(name, sum ?: pending, mono = true, copyEnabled = sum != null) { sum?.let { onCopy(it, name) } }
-                    }
+            }.maxOf { it.measure(loose).height }
+        }
+        val onePageHeight = pageHeights.sum() + gap * (pages.size - 1)
+        // — route: one page when it fits, otherwise tabs
+        val tabbed = pages.size > 1 && onePageHeight > constraints.maxHeight
+        // — group: sections share a tab while they fit together under the tab row (Media is always alone)
+        val budget = constraints.maxHeight - PROPERTIES_TAB_CHROME.roundToPx()
+        val groups = mutableListOf<MutableList<Int>>()
+        val groupHeights = mutableListOf<Int>()
+        if (tabbed) pages.indices.forEach { i ->
+            val last = groups.lastOrNull()
+            if (last != null && !pages[i].alone && !pages[last.last()].alone && groupHeights.last() + gap + pageHeights[i] <= budget) {
+                last += i
+                groupHeights[groupHeights.lastIndex] += gap + pageHeights[i]
+            } else {
+                groups += mutableListOf(i)
+                groupHeights += pageHeights[i]
+            }
+        }
+        val tabPages = groups.map { group ->
+            PropertiesPage(pages[group.first()].title) {
+                group.forEachIndexed { n, i ->
+                    // The first section is named by the tab; later ones keep their heading.
+                    CompositionLocalProvider(LocalPropertiesTabbed provides (n == 0)) { pages[i].content() }
                 }
             }
         }
+        // The dialog is as tall as its tallest tab, and keeps that height on every tab.
+        val tabsHeight = ((groupHeights.maxOrNull() ?: 0) + PROPERTIES_TAB_CHROME.roundToPx()).coerceAtMost(constraints.maxHeight)
+        val shown = subcompose(if (tabbed) "tabs" else "page") {
+            CompositionLocalProvider(LocalPropertiesStacked provides stacked, LocalPropertiesTabbed provides tabbed) {
+                if (tabbed) {
+                    val pager = rememberPagerState { tabPages.size }
+                    val scope = rememberCoroutineScope()
+                    val scrolls = tabPages.map { key(it.title) { rememberScrollState() } }
+                    Column(Modifier.fillMaxSize().testTag(PROPERTIES_TABS_TAG)) {
+                        // NAVIGATION / TABS
+                        PrimaryTabRow(selectedTabIndex = pager.currentPage, containerColor = Color.Transparent) {
+                            tabPages.forEachIndexed { index, page ->
+                                Tab(
+                                    selected = pager.currentPage == index,
+                                    onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                                    text = { Text(page.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+                        // PAGES (swipe sideways to change tab; each page scrolls on its own)
+                        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.Top) { index ->
+                            ScrollableDialogBody(
+                                scrolls[index], "propertiesDialog",
+                                Modifier.padding(top = 8.dp), Arrangement.spacedBy(PROPERTIES_ROW_GAP),
+                            ) { tabPages[index].content() }
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(PROPERTIES_ROW_GAP)) { pages.forEach { it.content() } }
+                }
+            }
+        }.map { it.measure(if (tabbed) Constraints.fixed(constraints.maxWidth, tabsHeight) else constraints.copy(minHeight = 0)) }
+        layout(shown.maxOf { it.width }, shown.maxOf { it.height }) { shown.forEach { it.placeRelative(0, 0) } }
     }
 }
 
@@ -931,16 +1054,21 @@ private fun PropertiesSectionHeader(
     copyDescription: String? = null,
     onCopy: (() -> Unit)? = null,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        androidx.compose.material3.HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-        )
+    val inTab = LocalPropertiesTabbed.current
+    // In a tab the tab names the section: only a copy button is left to show.
+    if (inTab && (onCopy == null || copyDescription == null)) return
+    Column(Modifier.fillMaxWidth().padding(top = if (inTab) 0.dp else 6.dp)) {
+        if (!inTab) {
+            androidx.compose.material3.HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            )
+        }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = if (inTab) Arrangement.End else Arrangement.SpaceBetween,
         ) {
-            Text(
+            if (!inTab) Text(
                 title,
                 Modifier.semantics { heading() },
                 style = MaterialTheme.typography.labelLarge,

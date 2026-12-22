@@ -81,6 +81,10 @@ data class UiPrefs(
     val createNewAsSubmenu: Boolean = false,
     /** Lower memory mode (Settings → Performance): CPU drawing, fewer thumbnails in memory. Applies from the next start. */
     val lowMemory: Boolean = false,
+    /** Settings → Window: a native Wayland window (docs/kdt-wayland-plan.md), used on Wayland sessions. Applies on restart. */
+    val nativeWayland: Boolean = true,
+    /** Typing the same letter again steps to the next file starting with it (Windows Explorer, Dolphin). */
+    val typeAheadCycle: Boolean = true,
 ) {
     /** True when the master switch and [kind]'s own switch are both on. */
     fun animates(kind: AnimationKind): Boolean = animations && kind !in animationsOff

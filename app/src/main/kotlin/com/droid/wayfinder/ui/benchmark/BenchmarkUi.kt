@@ -8,8 +8,6 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.PlainTooltip
-import java.awt.datatransfer.StringSelection
-import java.awt.Toolkit
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.foundation.background
@@ -71,6 +69,7 @@ import com.droid.wayfinder.data.benchmark.BenchmarkReport
 import com.droid.wayfinder.data.benchmark.Grade
 import com.droid.wayfinder.data.benchmark.Grading
 import com.droid.wayfinder.platform.AppDirs
+import com.droid.wayfinder.platform.FileClipboard
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -138,7 +137,7 @@ internal fun BenchmarkRunning(vm: BrowserViewModel, s: AppState, modifier: Modif
                 trackColor = cs.inverseOnSurface.copy(alpha = 0.2f),
             )
             Text(
-                "Please leave the window alone until it finishes: it scrolls and moves the focus by itself.",
+                "Please leave the window alone until it finishes: it opens, scrolls and resizes things by itself.",
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.inverseOnSurface.copy(alpha = 0.75f),
             )
@@ -171,8 +170,6 @@ private val COPY_BUTTON_SIZE = 32.dp
 private val COPY_ICON_SIZE = 18.dp
 private const val COPY_ICON_ALPHA = 0.6f
 private val CHIP_SHAPE = RoundedCornerShape(8.dp)
-/** Engine bars are full at this many milliseconds. */
-private const val ENGINE_BAR_FULL_MS = 50.0
 private const val TARGET_FPS = 60.0
 
 // Ring and bar colour for a grade.
@@ -229,7 +226,7 @@ internal fun BenchmarkResultDialog(vm: BrowserViewModel, report: BenchmarkReport
     }
 
     fun copyReport() {
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(report.toJson()), null)
+        FileClipboard.writeText(report.toJson())
         vm.showToast("Copied the benchmark results")
     }
 
@@ -262,36 +259,7 @@ internal fun BenchmarkResultDialog(vm: BrowserViewModel, report: BenchmarkReport
                         "Version ${report.appVersion}  ·  ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(report.startedAtMs))}  ·  took ${report.durationMs / 1000} s",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                     )
-                }
-                // COPY
-                Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp)) {
-                    TooltipBox(
-                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-                        tooltip = { PlainTooltip { Text("Copy results") } },
-                        state = rememberTooltipState(),
-                    ) {
-                        IconButton(onClick = ::copyReport, modifier = Modifier.size(COPY_BUTTON_SIZE)) {
-                            Icon(
-                                Icons.Outlined.ContentCopy, "Copy results",
-                                Modifier.size(COPY_ICON_SIZE), tint = cs.onSurfaceVariant.copy(alpha = COPY_ICON_ALPHA),
-                            )
-                        }
-                    }
-                }
-                }
-                // REPORT: scrolls only when the window is too short; captured by "Save as image"
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Column(
-                        Modifier
-                            .drawWithContent {
-                                bodyLayer.record { this@drawWithContent.drawContent() }
-                                drawLayer(bodyLayer)
-                            }
-                            .background(cs.surfaceContainerHigh)
-                            .fillMaxWidth()
-                            .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(COLUMN_GAP),
-                    ) {
+                    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
                         // SCORE
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                             Box(Modifier.size(SCORE_RING_SIZE), contentAlignment = Alignment.Center) {
@@ -331,7 +299,38 @@ internal fun BenchmarkResultDialog(vm: BrowserViewModel, report: BenchmarkReport
                         if (deviceOpen) {
                             Text("${report.java}\n${report.maxHeapMb} MB heap limit", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
-                        HorizontalDivider(color = cs.outlineVariant)
+                    }
+                }
+                // COPY
+                Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp)) {
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                        tooltip = { PlainTooltip { Text("Copy results") } },
+                        state = rememberTooltipState(),
+                    ) {
+                        IconButton(onClick = ::copyReport, modifier = Modifier.size(COPY_BUTTON_SIZE)) {
+                            Icon(
+                                Icons.Outlined.ContentCopy, "Copy results",
+                                Modifier.size(COPY_ICON_SIZE), tint = cs.onSurfaceVariant.copy(alpha = COPY_ICON_ALPHA),
+                            )
+                        }
+                    }
+                }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = cs.outlineVariant)
+                // REPORT: scrolls only when the window is too short; captured by "Save as image"
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    Column(
+                        Modifier
+                            .drawWithContent {
+                                bodyLayer.record { this@drawWithContent.drawContent() }
+                                drawLayer(bodyLayer)
+                            }
+                            .background(cs.surfaceContainerHigh)
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(COLUMN_GAP),
+                    ) {
                         // ENGINE
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
                             Text("Engine", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -342,9 +341,9 @@ internal fun BenchmarkResultDialog(vm: BrowserViewModel, report: BenchmarkReport
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
                                 Text(scenario.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                                 LinearProgressIndicator(
-                                    progress = { (ms / ENGINE_BAR_FULL_MS).toFloat().coerceIn(0f, 1f) },
+                                    progress = { (ms / scenario.limits.fairMs).toFloat().coerceIn(0f, 1f) },
                                     modifier = Modifier.width(ROW_BAR_WIDTH).height(ROW_BAR_HEIGHT),
-                                    color = cs.accentFor(Grading.work(ms)),
+                                    color = cs.accentFor(Grading.work(ms, scenario.limits)),
                                     trackColor = cs.surfaceVariant,
                                     gapSize = 0.dp,
                                     drawStopIndicator = {},
@@ -353,9 +352,9 @@ internal fun BenchmarkResultDialog(vm: BrowserViewModel, report: BenchmarkReport
                             }
                         }
                         HorizontalDivider(color = cs.outlineVariant)
-                        // SCROLLING AND INPUT
+                        // MOTION AND INPUT
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
-                            Text("Scrolling and input", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Text("Motion and input", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                             Text("fps", Modifier.width(ROW_BAR_WIDTH + COLUMN_GAP + VALUE_WIDTH), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
                             Text("p95 ms", Modifier.width(VALUE_WIDTH), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
                             Text("worst", Modifier.width(VALUE_WIDTH), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
@@ -391,7 +390,7 @@ internal fun BenchmarkResultDialog(vm: BrowserViewModel, report: BenchmarkReport
                         }
                         // FOOTER
                         Text(
-                            "Missed frames are counted at 60 Hz; p95 and worst are frame times in ms. Timed work is the median of 9 runs on a generated folder of 3,000 empty files.",
+                            "Missed frames are counted at 60 Hz; p95 and worst are frame times in ms. Timed work is the median of 9 runs (5 for opening the folder) on a generated folder of 3,000 empty files; engine bars are full at the limit of a fair result.",
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                         )
                     }

@@ -98,7 +98,7 @@ class FileSystemSecurityTest {
         val out = File(sandbox, "out").apply { mkdirs() }
         ops.transfer(listOf(src.path), out.path, move = false, conflict = com.droid.wayfinder.data.fs.Conflict.KeepBoth) {}
         assertEquals("data", File(out, "src/f.txt").readText())
-        assertFalse("nested linked folder not copied", File(out, "src/victim/precious.txt").exists())
+        assertTrue("nested linked folder stays a link, its contents are not copied", FileInfo.isSymlink(File(out, "src/victim").path))
         // Moving (= copy + delete across file systems here is a rename, so force the copy path via duplicate).
         ops.duplicate(listOf(src.path)) {}
         assertVictimIntact()
@@ -196,17 +196,16 @@ class FileSystemSecurityTest {
     }
 
     @Test
-    fun copyTreeSkipsNestedSymlinks() {
+    fun copyTreeRecreatesNestedSymlinksWithoutFollowingThem() {
         val src = File(work, "tree").apply { mkdirs(); File(this, "ok.txt").writeText("ok") }
         link(File(src, "sym_file"), File(victim, "precious.txt"))
         link(File(src, "sym_dir"), victim)
         val dst = File(work, "tree_copy")
         FileInfo.copyTree(src, dst)
         assertEquals("ok", File(dst, "ok.txt").readText())
-        assertFalse(FileInfo.isSymlink(File(dst, "sym_file").path))
-        assertFalse(File(dst, "sym_file").exists())
-        assertFalse(FileInfo.isSymlink(File(dst, "sym_dir").path))
-        assertFalse(File(dst, "sym_dir").exists())
+        assertEquals(File(victim, "precious.txt").toPath(), Files.readSymbolicLink(File(dst, "sym_file").toPath()))
+        assertEquals(victim.toPath(), Files.readSymbolicLink(File(dst, "sym_dir").toPath()))
+        assertVictimIntact()
     }
 
     // ------------------------------------------------------------------ WebDAV XML

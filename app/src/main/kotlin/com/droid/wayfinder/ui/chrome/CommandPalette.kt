@@ -73,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -304,7 +305,7 @@ fun paletteCommands(
         add(c(if (s.tagsColumn) vm.str(R.string.palette_hide_tags_column) else vm.str(R.string.palette_show_tags_column), vm.str(R.string.palette_details_column_desc), null, Icons.AutoMirrored.Outlined.Label) { vm.toggleTagsColumn() })
         add(c(if (s.permsColumn) vm.str(R.string.palette_hide_perms_column) else vm.str(R.string.palette_show_perms_column), vm.str(R.string.palette_details_column_desc), null, Icons.Outlined.Lock) { vm.togglePermsColumn() })
         if (tab.viewMode == ViewMode.Details) {
-            val visibleCols = s.displayedMetadataColumns
+            val visibleCols = vm.displayedMetadataColumns(s)
             visibleCols.forEachIndexed { idx, col ->
                 val label = col.headerLabel
                 if (idx > 0) {
@@ -366,6 +367,8 @@ fun CommandPalette(
     var index by remember { mutableIntStateOf(0) }
     val fr = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    // Follows the pane width, but changes only when a column appears or disappears.
+    val displayedColumns by remember(s) { derivedStateOf { vm.displayedMetadataColumns(s) } }
     val commands = remember(
         s.tabs,
         s.activeId,
@@ -392,8 +395,7 @@ fun CommandPalette(
         s.columnOrder,
         s.columnWidths,
         s.sidebarVisibility,
-        s.activeDetailsWidthDp,
-        s.activeFontScale,
+        displayedColumns,
         s.statusBarVisible,
         isRtl,
     ) {

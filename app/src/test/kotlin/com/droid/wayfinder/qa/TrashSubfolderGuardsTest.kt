@@ -234,7 +234,7 @@ class TrashSubfolderGuardsTest {
         assertFalse("canPickFolder must reject trashed folders", harness.vm.canPickFolder(trashedNestedPath))
         assertTrue("recentFolders must exclude .Wayfinder-Trash paths", harness.s.recentFolders.none { it.contains(".Wayfinder-Trash") })
         harness.vm.locateInTree()
-        assertTrue("Sidebar tree must never expand .Wayfinder-Trash or slot dirs", harness.s.tree.expanded.none { it.contains(".Wayfinder-Trash") })
+        assertTrue("Sidebar tree must never expand .Wayfinder-Trash or slot dirs", harness.vm.tree.value.expanded.none { it.contains(".Wayfinder-Trash") })
 
         // Navigating to raw .Wayfinder-Trash or calling showInEnclosingFolder on top-level Trash item redirects to trash://
         harness.vm.showInEnclosingFolder(trashedProjectPath)

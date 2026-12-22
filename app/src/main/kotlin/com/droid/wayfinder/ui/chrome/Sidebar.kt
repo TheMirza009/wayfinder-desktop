@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.UnfoldLess
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -61,6 +63,7 @@ import com.droid.wayfinder.data.browse.AnimationKind
 import com.droid.wayfinder.data.browse.ColorTag
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -120,6 +123,7 @@ import com.droid.wayfinder.ui.browser.AppState
 import com.droid.wayfinder.ui.browser.BrowserViewModel
 import com.droid.wayfinder.ui.browser.LocalFocusCoordinator
 import com.droid.wayfinder.ui.browser.Mount
+import com.droid.wayfinder.ui.browser.TreeState
 import com.droid.wayfinder.ui.browser.label
 import com.droid.wayfinder.ui.list.DropboxIcon
 import com.droid.wayfinder.ui.list.LocalDrag
@@ -160,12 +164,17 @@ private const val TREE_EXPAND_WAIT_NANOS = 5_000_000_000L
 private const val TREE_GHOST_SAFETY_MS = 600L
 
 /**
- * Rows of a reveal that animate: the ones on screen, plus this many more as a margin. The rest are below the fold.
- * On expand they are added only when the animation ends, so the lazy list doesn't compose dozens of zero-height rows
- * and grow them all at once, and they never show under the folder while it opens. On collapse they leave at once.
+ * Rows of a reveal that animate: those that fit below the clicked folder, plus this many more as a margin. The rest
+ * are below the fold: on expand they join the list when the animation ends, on collapse they leave at once.
  * Too few animated rows would make rows that are on screen jump.
  */
-private const val TREE_ANIMATION_MARGIN_ROWS = 6
+private const val TREE_ANIMATION_MARGIN_ROWS = 1
+
+/** An opening block gets its rows as its edge reaches them, this many early, so one frame never builds them all. */
+private const val TREE_REVEAL_LEAD_ROWS = 2
+
+/** The least height of a tree row: a guess that is too low only animates a row or two too many. */
+private val TREE_ROW_MIN_HEIGHT = 48.dp
 
 /** The rows of one user-triggered expand or collapse. They move as ONE block, like the Settings tile, not row by row. */
 private class RevealGroup(val keys: List<String>, val entering: Boolean) {
@@ -173,7 +182,14 @@ private class RevealGroup(val keys: List<String>, val entering: Boolean) {
     val progress = Animatable(if (entering) 0f else 1f)
     val fade = Animatable(if (entering) 0f else 1f)
 
+    private val reached by derivedStateOf {
+        if (entering) ceil(progress.value * keys.size).toInt() + TREE_REVEAL_LEAD_ROWS else keys.size
+    }
+
     fun covers(key: String) = key in index
+
+    /** False for a row of an opening block that its edge hasn't come near yet: the list doesn't have it so far. */
+    fun isReached(key: String): Boolean = (index[key] ?: -1) < reached
 
     /** Share of this row's height shown. Rows fill top-down, so the block's edge sweeps like expandVertically. */
     fun heightOf(key: String): Float {
@@ -200,6 +216,7 @@ private class TreeReveal {
     private var lastWoven: List<List<Ghosted<TreeRowData>>> = emptyList()
     private var expandedAtNanos: Long? = null
     private var collapsedAtNanos: Long? = null
+    private var toggledPath: String? = null
     var group: RevealGroup? = null
         private set
     val version = mutableIntStateOf(0)
@@ -209,14 +226,21 @@ private class TreeReveal {
 
     /** Expands or collapses [path] the way a click does: marks the click, so the rows animate, then toggles. */
     fun toggle(vm: BrowserViewModel, path: String) {
-        if (path in vm.state.value.tree.expanded) collapseClicked() else expandClicked()
+        toggledPath = path
+        if (path in vm.tree.value.expanded) collapseClicked() else expandClicked()
         vm.toggleTree(path)
     }
 
     private fun fresh(at: Long?) = at != null && System.nanoTime() - at < TREE_EXPAND_WAIT_NANOS
 
-    /** [visibleRows] says how many rows the list shows now; it is read only when a reveal starts. */
-    fun sync(lists: List<List<TreeRowData>>, animate: Boolean, visibleRows: () -> Int): List<List<Ghosted<TreeRowData>>> {
+    /** The rows the list shows now: all of [rows], except those an opening block hasn't reached yet. */
+    fun shown(rows: List<Ghosted<TreeRowData>>): List<Ghosted<TreeRowData>> {
+        val g = group ?: return rows
+        return rows.filter { g.isReached(it.item.revealKey()) }
+    }
+
+    /** [roomBelow] says how many rows fit on screen below a folder's row; it is read only when a reveal starts. */
+    fun sync(lists: List<List<TreeRowData>>, animate: Boolean, roomBelow: (String?) -> Int): List<List<Ghosted<TreeRowData>>> {
         // A plain recomposition must not drop ghosts that are still animating.
         if (lists == lastInput) return lastWoven
         lastInput = lists
@@ -231,7 +255,7 @@ private class TreeReveal {
         if (collapsing && ghostKeys.isNotEmpty()) {
             collapsedAtNanos = null
             // Ghosts below the animated rows (and the fold) leave at once: nothing on screen moves for them.
-            val animated = animatedRows(visibleRows)
+            val animated = animatedRows(roomBelow)
             val below = ghostKeys.drop(animated).toHashSet()
             group = RevealGroup(ghostKeys.take(animated), entering = false)
             if (below.isNotEmpty()) {
@@ -242,7 +266,7 @@ private class TreeReveal {
             val added = lists.flatten().map { it.revealKey() }.filter { it !in previous }
             if (added.isNotEmpty() && fresh(expandedAtNanos)) {
                 expandedAtNanos = null
-                val animated = animatedRows(visibleRows)
+                val animated = animatedRows(roomBelow)
                 val below = added.drop(animated).toHashSet()
                 group = RevealGroup(added.take(animated), entering = true)
                 if (below.isNotEmpty()) {
@@ -255,8 +279,8 @@ private class TreeReveal {
         return woven
     }
 
-    private fun animatedRows(visibleRows: () -> Int): Int =
-        Snapshot.withoutReadObservation(visibleRows) + TREE_ANIMATION_MARGIN_ROWS
+    private fun animatedRows(roomBelow: (String?) -> Int): Int =
+        Snapshot.withoutReadObservation { roomBelow(toggledPath) } + TREE_ANIMATION_MARGIN_ROWS
 
     fun finish(g: RevealGroup) {
         if (group !== g) return
@@ -269,18 +293,29 @@ private class TreeReveal {
 
 private fun TreeRowData.revealKey() = "$depth:$path"
 
+/** Every tree row's key in the list starts with this, so [rowsBelow] can tell them from pins and tags. */
+private const val TREE_KEY = "tree"
+
+/** How many tree rows fit on screen below the row of the folder [path]; all that fit when its row isn't on screen. */
+private fun LazyListState.rowsBelow(path: String?, rowHeightPx: Float): Int {
+    val info = layoutInfo
+    val row = info.visibleItemsInfo.firstOrNull { (it.key as? String)?.run { startsWith(TREE_KEY) && endsWith(":$path") } == true }
+    val top = row?.let { it.offset + it.size } ?: info.viewportStartOffset
+    return ceil((info.viewportEndOffset - top) / rowHeightPx).toInt().coerceAtLeast(0)
+}
+
 private fun flatten(
-    path: String, label: String, icon: ImageVector, tint: Color?, depth: Int, s: AppState, out: MutableList<TreeRowData>,
+    path: String, label: String, icon: ImageVector, tint: Color?, depth: Int, s: AppState, tree: TreeState, out: MutableList<TreeRowData>,
     subtitle: String? = null,
     oneDriveAccount: com.droid.wayfinder.data.cloud.OneDriveAccount? = null,
     dropboxAccount: com.droid.wayfinder.data.cloud.DropboxAccount? = null,
 ) {
-    val expanded = path in s.tree.expanded
-    val kids = s.tree.children[path]
-    out += TreeRowData(path, label, icon, tint, depth, expanded, path in s.tree.loading, kids == null || kids.isNotEmpty(), subtitle, oneDriveAccount, dropboxAccount)
+    val expanded = path in tree.expanded
+    val kids = tree.children[path]
+    out += TreeRowData(path, label, icon, tint, depth, expanded, path in tree.loading, kids == null || kids.isNotEmpty(), subtitle, oneDriveAccount, dropboxAccount)
     if (expanded && kids != null) {
         kids.filter { s.showHidden || !it.isHidden }.forEach {
-            flatten(it.path, it.name, if (it.isShare) Icons.Outlined.FolderShared else Icons.Outlined.Folder, null, depth + 1, s, out)
+            flatten(it.path, it.name, if (it.isShare) Icons.Outlined.FolderShared else Icons.Outlined.Folder, null, depth + 1, s, tree, out)
         }
     }
 }
@@ -292,18 +327,19 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
     val fm = LocalFocusManager.current
     val focusCoord = LocalFocusCoordinator.current
     val scope = rememberCoroutineScope()
+    val tree by vm.tree.collectAsState()
     val activePath = s.active.path
     // Inside an archive the tree highlights the folder that holds the .zip.
     val treePath = FsPath.zipSplit(activePath)?.first?.let { FsPath.parent(it) } ?: activePath
     val vis = s.sidebarVisibility
-    val locations = remember(s.roots, s.tree, s.showHidden) {
+    val locations = remember(s.roots, tree, s.showHidden) {
         buildList {
             s.roots.forEach {
-                flatten(it.path, it.label, rootIcon(it.removable), null, 0, s, this, it.subtitle)
+                flatten(it.path, it.label, rootIcon(it.removable), null, 0, s, tree, this, it.subtitle)
             }
         }
     }
-    val oneDriveRows = remember(s.oneDriveAccounts, s.tree, s.showHidden, vis.oneDrive) {
+    val oneDriveRows = remember(s.oneDriveAccounts, tree, s.showHidden, vis.oneDrive) {
         if (!vis.oneDrive) emptyList() else buildList {
             s.oneDriveAccounts.forEach { acc ->
                 flatten(
@@ -313,6 +349,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     null,
                     0,
                     s,
+                    tree,
                     this,
                     acc.sidebarSubtitle,
                     oneDriveAccount = acc,
@@ -320,7 +357,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
             }
         }
     }
-    val dropboxRows = remember(s.dropboxAccounts, s.tree, s.showHidden, vis.dropbox) {
+    val dropboxRows = remember(s.dropboxAccounts, tree, s.showHidden, vis.dropbox) {
         if (!vis.dropbox) emptyList() else buildList {
             s.dropboxAccounts.forEach { acc ->
                 flatten(
@@ -330,6 +367,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     null,
                     0,
                     s,
+                    tree,
                     this,
                     acc.sidebarSubtitle,
                     dropboxAccount = acc,
@@ -338,26 +376,27 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
         }
     }
     // Saved servers first (with eject buttons)
-    val mountRows = remember(s.mounts, s.tree, s.showHidden, vis.networkAndCloud) {
+    val mountRows = remember(s.mounts, tree, s.showHidden, vis.networkAndCloud) {
         if (!vis.networkAndCloud) emptyList() else buildList {
             s.mounts.forEach { m ->
-                flatten(m.path, m.label, Icons.Outlined.Dns, null, 0, s, this)
+                flatten(m.path, m.label, Icons.Outlined.Dns, null, 0, s, tree, this)
             }
         }
     }
-    val network = remember(s.network, s.mounts, s.tree, s.showHidden, vis.networkAndCloud) {
+    val network = remember(s.network, s.mounts, tree, s.showHidden, vis.networkAndCloud) {
         if (!vis.networkAndCloud) emptyList() else {
             val mounted = s.mounts.mapTo(HashSet()) { it.path }
-            buildList { s.network.filter { it.path !in mounted }.forEach { flatten(it.path, it.name, it.icon(), null, 0, s, this) } }
+            buildList { s.network.filter { it.path !in mounted }.forEach { flatten(it.path, it.name, it.icon(), null, 0, s, tree, this) } }
         }
     }
     val uiPrefs = LocalUiPrefs.current
     val treeReveal = remember { TreeReveal() }
     treeReveal.version.intValue // finish() bumps it so the ghosts are dropped
     val listState = rememberLazyListState()
+    val rowHeightPx = with(LocalDensity.current) { TREE_ROW_MIN_HEIGHT.toPx() }
     val woven = treeReveal.sync(
         listOf(locations, oneDriveRows, dropboxRows, mountRows, network), uiPrefs.animates(AnimationKind.TreeExpand),
-    ) { listState.layoutInfo.visibleItemsInfo.size }
+    ) { path -> listState.rowsBelow(path, rowHeightPx) }
     val revealGroup = treeReveal.group
     val growSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val shrinkSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
@@ -500,7 +539,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
         }; n++
         locStart[0] = n
         // Roots nest (Home is also under "/"), so one folder can show twice, always at different depths.
-        items(woven[0], key = { "loc${it.item.depth}:${it.item.path}" }) { g -> TreeItem(vm, g.item, treePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost) }
+        items(treeReveal.shown(woven[0]), key = { "${TREE_KEY}0:${it.item.revealKey()}" }) { g -> TreeItem(vm, g.item, treePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost) }
         // Drives that are not mounted: a click mounts one (the Polkit agent may ask for a password) and opens it.
         items(s.unmountedDrives, key = { "drive${it.device}" }) { drive ->
             SidebarItem(
@@ -542,7 +581,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     )
                 }
             } else {
-                items(woven[1], key = { "onedrive${it.item.depth}${it.item.path}" }) { g ->
+                items(treeReveal.shown(woven[1]), key = { "${TREE_KEY}1:${it.item.revealKey()}" }) { g ->
                     TreeItem(vm, g.item, activePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost)
                 }
             }
@@ -577,7 +616,7 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     )
                 }
             } else {
-                items(woven[2], key = { "dropbox${it.item.depth}${it.item.path}" }) { g ->
+                items(treeReveal.shown(woven[2]), key = { "${TREE_KEY}2:${it.item.revealKey()}" }) { g ->
                     TreeItem(vm, g.item, activePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost)
                 }
             }
@@ -597,11 +636,11 @@ fun Sidebar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
                     },
                 )
             }
-            items(woven[3], key = { "mnt${it.item.depth}${it.item.path}" }) { g ->
+            items(treeReveal.shown(woven[3]), key = { "${TREE_KEY}3:${it.item.revealKey()}" }) { g ->
                 val r = g.item
                 TreeItem(vm, r, activePath, menu, pinned = r.path in s.pins, removableRoot = isRemovableRoot(r), mount = if (r.depth == 0) s.mounts.firstOrNull { it.path == r.path } else null, treeReveal = treeReveal, ghost = g.ghost)
             }
-            items(woven[4], key = { "net${it.item.path}" }) { g -> TreeItem(vm, g.item, activePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost) }
+            items(treeReveal.shown(woven[4]), key = { "${TREE_KEY}4:${it.item.revealKey()}" }) { g -> TreeItem(vm, g.item, activePath, menu, pinned = g.item.path in s.pins, removableRoot = isRemovableRoot(g.item), treeReveal = treeReveal, ghost = g.ghost) }
             item {
                 SidebarItem("Connect to Server…", Icons.Outlined.Add, 0, false, null, null, onClick = { vm.showConnectDialog() })
             }
@@ -1007,14 +1046,14 @@ internal fun BetaBadge(text: String, selected: Boolean = false) {
 
 /** Draggable divider that resizes the sidebar. */
 @Composable
-fun SidebarHandle(width: Float, onWidth: (Float) -> Unit) {
+fun SidebarHandle(width: () -> Float, onWidth: (Float) -> Unit) {
     val density = LocalDensity.current
     val cur = remember { PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR)) }
     val current by androidx.compose.runtime.rememberUpdatedState(width)
-    var w = width
+    var w = 0f
     Box(
         Modifier.width(6.dp).fillMaxHeight().pointerHoverIcon(cur).pointerInput(Unit) {
-            detectHorizontalDragGestures(onDragStart = { w = current }) { change, dx ->
+            detectHorizontalDragGestures(onDragStart = { w = current() }) { change, dx ->
                 change.consume()
                 w = (w + dx / density.density).coerceIn(160f, 420f)
                 onWidth(w)

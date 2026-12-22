@@ -86,8 +86,8 @@ class AddressBarAutocompleteUiTest {
         rule.waitForIdle()
         awaitCondition {
             val st = harness.s
-            !st.directoryIndexing &&
-                st.ops.isEmpty() &&
+            !harness.vm.directoryIndexing.value &&
+                harness.vm.ops.value.isEmpty() &&
                 st.tabs.none { it.loading } &&
                 st.secondary?.loading != true &&
                 !st.active.searching
@@ -335,7 +335,7 @@ class AddressBarAutocompleteUiTest {
         rule.onNodeWithContentDescription("Address bar")
             .performTextInput("L1/L2/L3/L4/L5/L6/Deep")
         awaitCondition {
-            deepDir.path in harness.s.directoryIndex.entriesByPath
+            deepDir.path in harness.vm.directoryIndex.value.entriesByPath
         }
         idle(harness)
 

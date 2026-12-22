@@ -12,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.captionBar
@@ -74,6 +73,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +166,7 @@ import com.droid.wayfinder.data.browse.selectionToolbarState
 import com.droid.wayfinder.platform.BackHandler
 import com.droid.wayfinder.platform.stringResource
 import com.droid.wayfinder.ui.ActionTooltip
+import com.droid.wayfinder.ui.BoxWithSizeClass
 import com.droid.wayfinder.ui.HorizontalScrollbar
 import com.droid.wayfinder.ui.browser.AppState
 import com.droid.wayfinder.ui.browser.BrowserViewModel
@@ -186,6 +187,19 @@ import com.droid.wayfinder.ui.browser.focusRing
 import com.droid.wayfinder.ui.list.dropTarget
 import com.droid.wayfinder.ui.list.trimDividersPublic
 
+/** Below this width the toolbar uses its phone layout. */
+private val COMPACT_TOOLBAR_WIDTH = 600.dp
+
+/** Every width at which the toolbar, the selection bar or the Recents filters look different. */
+private val TOOLBAR_BREAKPOINTS = listOf(360, 440, 480, 600, 760, 960, 1000, 1120, 1160).map { it.dp }
+
+/** [width] rounded so that it only changes at a breakpoint, yet is below, at or above each one just like [width]. */
+internal fun toolbarWidthClass(width: Dp, fontScale: Float): Dp {
+    val recents = (RECENTS_INLINE_CATEGORY_MIN_WIDTH_DP * fontScale.coerceIn(1f, 2f)).dp
+    val passed = (TOOLBAR_BREAKPOINTS + recents).filter { it <= width }.maxOrNull() ?: return 0.dp
+    return if (passed == width) passed else passed + 0.5.dp
+}
+
 @Composable
 fun Toolbar(
     vm: BrowserViewModel,
@@ -199,9 +213,8 @@ fun Toolbar(
     var searchFocusPending by remember { mutableStateOf(false) }
     var searchFieldFocused by remember { mutableStateOf(false) }
     var lastHandledFocusSearch by remember { mutableStateOf(s.focusSearch) }
-    BoxWithConstraints(Modifier.fillMaxWidth().background(cs.surfaceContainerLow)) {
-        val wide = maxWidth
-        val isCompact = wide < 600.dp
+    BoxWithSizeClass({ toolbarWidthClass(it.maxWidth.toDp(), fontScale) }, Modifier.fillMaxWidth().background(cs.surfaceContainerLow)) { wide ->
+        val isCompact = wide < COMPACT_TOOLBAR_WIDTH
         val isNarrowCompact = wide < 480.dp
         LaunchedEffect(s.focusSearch) {
             if (s.focusSearch > lastHandledFocusSearch) {
@@ -445,6 +458,7 @@ private fun PathBar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
     val shape = RoundedCornerShape(24.dp)
     val addressBarA11yLabel = stringResource(R.string.a11y_address_bar)
     if (s.addressEditing) {
+        val directoryIndex by vm.directoryIndex.collectAsState()
         val fr = remember { FocusRequester() }
         val focusManager = LocalFocusManager.current
         val density = LocalDensity.current
@@ -460,9 +474,9 @@ private fun PathBar(vm: BrowserViewModel, s: AppState, modifier: Modifier) {
         var barSize by remember { mutableStateOf(IntSize.Zero) }
         var hadFocus by remember(tab.id) { mutableStateOf(false) }
 
-        val suggestions = remember(tf.text, userEdited, s.directoryIndex, s.rootLabels, s.primaryRootPath, tab.path, s.showHidden) {
+        val suggestions = remember(tf.text, userEdited, directoryIndex, s.rootLabels, s.primaryRootPath, tab.path, s.showHidden) {
             if (!userEdited) emptyList()
-            else s.directoryIndex.suggest(
+            else directoryIndex.suggest(
                 query = tf.text,
                 rootLabels = s.rootLabels,
                 currentPath = tab.path,
@@ -1456,6 +1470,7 @@ private fun ViewModeButton(vm: BrowserViewModel, mode: ViewMode) {
     }
 }
 
+// The selection pill is exactly this wide too (five 48 dp buttons plus 4 dp of padding), so nothing beside it moves.
 private val VIEW_TOGGLE_SLOT_WIDTH = 244.dp
 
 @Composable
@@ -1472,6 +1487,7 @@ private fun SelectionActions(vm: BrowserViewModel, actions: SelectionToolbarStat
                 .background(cs.secondaryContainer)
                 .padding(2.dp),
         ) {
+            ClearSelectionButton(vm, colors)
             SelectionActionButtons(vm, actions, colors)
         }
     }
@@ -1492,6 +1508,8 @@ private fun CompactSelectionBar(
         disabledContentColor = cs.onSecondaryContainer.copy(alpha = 0.38f),
     )
     val selectedLabel = icuStringResource(R.string.selected_count_plural, actions.selectedCount)
+    // A phone-width bar starts with the X; a wider one keeps it beside the actions.
+    val clearFirst = wide < COMPACT_TOOLBAR_WIDTH
     val showCutInline = wide >= 360.dp
     val showCompressInline = wide >= 480.dp
     val showCompactNumber = wide < 440.dp && !actions.inTrash
@@ -1507,13 +1525,7 @@ private fun CompactSelectionBar(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SelectionActionButton(
-            icon = Icons.Outlined.Close,
-            tooltip = stringResource(R.string.tooltip_clear_selection),
-            contentDesc = stringResource(R.string.palette_clear_selection),
-            enabled = true,
-            colors = colors,
-        ) { vm.clearSelection() }
+        if (clearFirst) ClearSelectionButton(vm, colors)
         Text(
             text = displayedCount,
             style = MaterialTheme.typography.titleMedium,
@@ -1522,12 +1534,13 @@ private fun CompactSelectionBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 4.dp)
+                .padding(start = if (clearFirst) 4.dp else 12.dp, end = 4.dp)
                 .then(
                     if (showCompactNumber) Modifier.semantics { contentDescription = selectedLabel }
                     else Modifier,
                 ),
         )
+        if (!clearFirst) ClearSelectionButton(vm, colors)
         SelectionActionButtons(
             vm = vm,
             actions = actions,
@@ -1619,6 +1632,15 @@ private fun SelectionMoreButton(
         }
     }
 }
+
+@Composable
+private fun ClearSelectionButton(vm: BrowserViewModel, colors: IconButtonColors) = SelectionActionButton(
+    icon = Icons.Outlined.Close,
+    tooltip = stringResource(R.string.tooltip_clear_selection),
+    contentDesc = stringResource(R.string.palette_clear_selection),
+    enabled = true,
+    colors = colors,
+) { vm.clearSelection() }
 
 @Composable
 private fun SelectionActionButtons(

@@ -34,6 +34,7 @@ The Linux download (`wayfinder-<version>-linux-x86_64.tar.gz`) bundles a Java ru
 | OpenJDK runtime (trimmed by jlink) | Built from the JDK 25 used for packaging | GPL-2.0 with the Classpath Exception; its own notices ship in `lib/runtime/legal/` |
 | Compose Multiplatform for desktop (runtime, UI, foundation, Material, Material 3, Material Icons, animation, resources) | `org.jetbrains.compose.*` | Apache-2.0 |
 | Skiko (Skia for Kotlin), including its native library | `org.jetbrains.skiko:*` | Apache-2.0 |
+| kotlin-desktop-toolkit, including its native library (built from source with one upstream fix) | `org.jetbrains.kotlin-desktop-toolkit:*` | Apache-2.0 |
 | AndroidX multiplatform libraries (Lifecycle, SavedState, Collection, Annotation, Graphics Shapes, NavigationEvent) | `androidx.*` | Apache-2.0 |
 | kotlinx.datetime, kotlinx.serialization, atomicfu, JetBrains annotations | `org.jetbrains.kotlinx:*`, `org.jetbrains:annotations` | Apache-2.0 |
 | JetBrains Runtime API | `org.jetbrains.runtime:jbr-api` | Apache-2.0 |

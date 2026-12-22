@@ -3,6 +3,7 @@
 
 package com.droid.wayfinder.platform
 
+import com.droid.wayfinder.platform.kdt.KdtMode
 import java.awt.AWTEvent
 import java.awt.EventQueue
 import java.awt.Toolkit
@@ -44,7 +45,7 @@ object Trace {
 
     /** Logs every UI-thread event (frames are dispatched as events) that overruns one 60 Hz frame. */
     fun timeUiThread() {
-        if (!enabled) return
+        if (!enabled || KdtMode.active) return
         Toolkit.getDefaultToolkit().systemEventQueue.push(object : EventQueue() {
             override fun dispatchEvent(event: AWTEvent) {
                 val start = System.nanoTime()
@@ -53,5 +54,12 @@ object Trace {
                 if (ms > FRAME_BUDGET_MS) println("trace: slow ui event ${ms}ms at ${uptime()}")
             }
         })
+    }
+
+    /** The same check for the KDT event loop (platform/kdt), which has no AWT event queue. */
+    fun uiEventDone(startNanos: Long) {
+        if (!enabled) return
+        val ms = (System.nanoTime() - startNanos) / 1_000_000
+        if (ms > FRAME_BUDGET_MS) println("trace: slow ui event ${ms}ms at ${uptime()}")
     }
 }

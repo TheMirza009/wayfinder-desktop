@@ -46,6 +46,11 @@ dependencies {
   implementation("org.apache.commons:commons-compress:1.27.1")
   // XmlPullParser implementation for the WebDAV multistatus parser (Android had one built in).
   implementation("net.sf.kxml:kxml2:2.3.0")
+  // Native Wayland window (docs/kdt-wayland-plan.md). Its native library is Wayfinder's patched build
+  // (packaging/kdt-native.sh), never KDT's own: 0.0.90's crashes when a drag out ends on Hyprland.
+  implementation("org.jetbrains.kotlin-desktop-toolkit:kotlin-desktop-toolkit-common:0.0.90") {
+    exclude(group = "org.jetbrains.kotlin-desktop-toolkit", module = "kotlin-desktop-toolkit-linux-x64")
+  }
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
@@ -53,6 +58,10 @@ dependencies {
   testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
   testImplementation("org.apache.ftpserver:ftpserver-core:1.2.0")
 }
+
+// The patched KDT native library: packaging/kdt-native.sh writes build/kdt-native/kdt/libdesktop_linux_x64.so,
+// which the jar then carries as /kdt/libdesktop_linux_x64.so. Missing (script not run): no native Wayland window.
+sourceSets.main.configure { resources.srcDir(layout.buildDirectory.dir("kdt-native")) }
 
 configurations.all {
   // dcerpc drags in an old BouncyCastle that clashes with bcprov-jdk18on.
@@ -91,11 +100,15 @@ compose.desktop.application {
     "-XX:MinHeapFreeRatio=10",
     "-XX:MaxHeapFreeRatio=30",
     "-XX:+UseCompactObjectHeaders",
+    // Map the startup cache (packaging/install.sh) where it was made for, instead of at a random address: moving it
+    // makes a private copy of about 27 MB. Java falls back to moving it when that address is taken.
+    "-XX:+UnlockDiagnosticVMOptions",
+    "-XX:ArchiveRelocationMode=0",
   )
   nativeDistributions {
     targetFormats(TargetFormat.AppImage)
     packageName = "wayfinder"
-    packageVersion = "3.3.0"
+    packageVersion = "3.4.0"
     // `./gradlew :app:suggestRuntimeModules` plus what is only loaded through reflection or service lookup.
     // A missing module fails at run time, so check every protocol and preview after changing this.
     modules(

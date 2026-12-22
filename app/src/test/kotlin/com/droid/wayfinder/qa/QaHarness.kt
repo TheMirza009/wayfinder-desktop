@@ -79,7 +79,7 @@ class VmHarness(private val startExtras: Map<String, Any?> = emptyMap()) {
         while (true) {
             shadowOf(Looper.getMainLooper()).idle()
             val st = vm.state.value
-            val quiet = st.ops.isEmpty() && st.tabs.none { it.loading } && st.secondary?.loading != true && st.active.searching.not() && !vm.isOpeningPin
+            val quiet = vm.ops.value.isEmpty() && st.tabs.none { it.loading } && st.secondary?.loading != true && st.active.searching.not() && !vm.isOpeningPin
             val now = System.currentTimeMillis()
             if (quiet) { if (since < 0) since = now; if (now - since >= stableMs) return } else since = -1
             if (now > end) throw AssertionError("Timed out settling; state=${summary()}")
@@ -99,7 +99,7 @@ class VmHarness(private val startExtras: Map<String, Any?> = emptyMap()) {
 
     private fun summary(): String {
         val st = vm.state.value
-        return "path=${st.active.path} loading=${st.active.loading} ops=${st.ops.map { it.progress.title }} dialog=${st.dialog} err=${st.active.error}"
+        return "path=${st.active.path} loading=${st.active.loading} ops=${vm.ops.value.map { it.progress.title }} dialog=${st.dialog} err=${st.active.error}"
     }
 
     fun close() {

@@ -27,6 +27,10 @@ dependencyResolutionManagement {
     }
     maven("https://maven-central.storage-download.googleapis.com/maven2/")
     mavenCentral()
+    // kotlin-desktop-toolkit (native Wayland window, docs/kdt-wayland-plan.md). Only its group comes from here.
+    maven("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies") {
+      content { includeGroup("org.jetbrains.kotlin-desktop-toolkit") }
+    }
   }
 }
 

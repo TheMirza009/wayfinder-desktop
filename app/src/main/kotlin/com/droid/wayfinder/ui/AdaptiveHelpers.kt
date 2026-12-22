@@ -114,6 +114,8 @@ fun ActionTooltip(
     val density = LocalDensity.current
     var pointerInside by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
+    // A click has shown what the button does: no tooltip again until the pointer comes back.
+    val clicked = remember { booleanArrayOf(false) }
 
     LaunchedEffect(pointerInside, enabled, text) {
         if (pointerInside && enabled && text.isNotBlank()) {
@@ -143,11 +145,17 @@ fun ActionTooltip(
                                     it.type == androidx.compose.ui.input.pointer.PointerType.Stylus ||
                                     PointerSource.precise
                             }
-                            if (isMouseOrStylus && event.changes.none { it.pressed }) {
+                            if (isMouseOrStylus && !clicked[0] && event.changes.none { it.pressed }) {
                                 pointerInside = true
                             }
                         }
-                        PointerEventType.Exit, PointerEventType.Press, PointerEventType.Release -> {
+                        PointerEventType.Press -> {
+                            clicked[0] = true
+                            pointerInside = false
+                        }
+                        PointerEventType.Release -> pointerInside = false
+                        PointerEventType.Exit -> {
+                            clicked[0] = false
                             pointerInside = false
                         }
                     }

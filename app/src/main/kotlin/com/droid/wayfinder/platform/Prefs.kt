@@ -15,6 +15,7 @@ import java.util.concurrent.Executors
  */
 class Prefs private constructor(private val file: File) {
     private val values: MutableMap<String, Any> = load()
+    private var writePending = false // guarded by values
 
     val all: Map<String, Any> get() = synchronized(values) { HashMap(values) }
     fun contains(key: String) = synchronized(values) { key in values }
@@ -32,11 +33,15 @@ class Prefs private constructor(private val file: File) {
         fun putFloat(key: String, value: Float) = apply { changes[key] = value }
         fun remove(key: String) = apply { changes[key] = null }
         fun apply() {
-            val snapshot = synchronized(values) {
+            synchronized(values) {
                 changes.forEach { (key, value) -> if (value == null) values.remove(key) else values[key] = value }
-                JSONObject(values).toString()
+                if (writePending) return
+                writePending = true
             }
-            writer.execute { write(snapshot) }
+            // Changes made before the writer gets here go out in the same write.
+            writer.execute {
+                write(synchronized(values) { writePending = false; JSONObject(values).toString() })
+            }
         }
     }
 

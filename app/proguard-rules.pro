@@ -35,3 +35,12 @@
 -dontwarn net.engio.mbassy.**
 -dontwarn com.google.common.**
 -dontwarn com.rapid7.client.**
+# kotlin-desktop-toolkit (platform/kdt): its Kotlin side and its native library call each other by name.
+-keep class org.jetbrains.desktop.** { *; }
+-dontwarn org.jetbrains.desktop.**
+# platform/kdt replaces this Compose class with app/src/main/kotlin/androidx/compose/ui/Actuals.desktop.kt;
+# KdtMode checks its WAYFINDER_SHADOW field to know which one loaded.
+-keep class androidx.compose.ui.Actuals_desktopKt { *; }
+# Used by name from platform/kdt/KdtWindow.kt.
+-keep class androidx.compose.ui.input.key.KeyEvent_desktopKt { *; }
+-keep class androidx.compose.ui.input.pointer.AwtCursor { *; }

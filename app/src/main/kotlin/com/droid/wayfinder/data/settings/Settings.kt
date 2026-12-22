@@ -175,6 +175,8 @@ class Settings(private val p: Prefs = Prefs.open("settings")) {
             openTerminalHere = p.getBoolean("openTerminalHere", true),
             createNewAsSubmenu = p.getBoolean("createNewAsSubmenu", false),
             lowMemory = p.getBoolean("lowMemory", false),
+            nativeWayland = p.getBoolean("nativeWayland", true),
+            typeAheadCycle = p.getBoolean("typeAheadCycle", true),
         )
         set(v) = p.edit()
             .putBoolean("matugenColors", v.matugenColors)
@@ -185,6 +187,8 @@ class Settings(private val p: Prefs = Prefs.open("settings")) {
             .putBoolean("openTerminalHere", v.openTerminalHere)
             .putBoolean("createNewAsSubmenu", v.createNewAsSubmenu)
             .putBoolean("lowMemory", v.lowMemory)
+            .putBoolean("nativeWayland", v.nativeWayland)
+            .putBoolean("typeAheadCycle", v.typeAheadCycle)
             .apply()
 
     /** Applications recently used to open each MIME type (see [RecentApps]). */
